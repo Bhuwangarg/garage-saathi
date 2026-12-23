@@ -226,8 +226,9 @@ with one.
 from `GET /photos/<name>`, to whoever shows the pass that signing in and every pull give (a cookie that opens pictures and
 nothing else: `photo_store.py`, `docs/v2/plan/saathi-next-photos-signed-in-ui.md`). `GET /uploads/<name>` follows the same rule.
 Saathi Next asks for every picture there. **Left to do, by the owner, some days after that is live:** close the bucket's public
-address in Cloudflare. Until then an old address still opens; from then on it does not, and the two older apps show no
-pictures. What follows is how it stood before.
+address in Cloudflare, once `/health` says `"read": "ok"` under `r2` and the log has had no "read by its public address" for some
+days. Until then an old address still opens; from then on it does not, and the two older apps show no pictures, nor does a
+version of Saathi Next from before this (open the address again before going back to one). What follows is how it stood before.
 
 **Severity: medium-high.** Verified in source, not relayed.
 

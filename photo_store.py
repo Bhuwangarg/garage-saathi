@@ -24,6 +24,7 @@ PASS_SEC = 36 * 3600                    # how long a pass is good: over a night 
 RENEW_BELOW_SEC = 24 * 3600             # with less than this left, the next pull brings a new one
 STORE = "https://%s.r2.cloudflarestorage.com"
 TIMEOUT = 10                            # seconds the store has to answer in
+QUIET_SEC = 15                          # after a silence of that length, how long nobody else waits for it (_open)
 _EMPTY = hashlib.sha256(b"").hexdigest()
 
 
@@ -49,7 +50,7 @@ def make_pass(key, uid, now=None):
 def _read_pass(key, value, now):
     """(login id, seconds left) of a good pass, else (None, 0)."""
     parts = (value or "").rsplit(".", 2)
-    if len(parts) != 3 or not (parts[1].isascii() and parts[1].isdigit()):
+    if len(parts) != 3 or not (parts[1].isascii() and parts[1].isdigit() and len(parts[1]) < 16):
         return None, 0
     uid, left = urllib.parse.unquote(parts[0]), int(parts[1]) - (time.time() if now is None else now)
     if left <= 0 or not hmac.compare_digest(_sig(key, uid, parts[1]).encode(), parts[2].encode("utf-8", "surrogatepass")):
@@ -115,6 +116,34 @@ def _tls():
     return _TLS
 
 
+_quiet = {}             # an address of the store -> until when (time.monotonic) nobody waits for it
+
+
+def _open(base, req):
+    """The bytes behind `req`, at the store's address `base`.
+
+    An address that kept somebody waiting the whole TIMEOUT for nothing is not waited for again in the next QUIET_SEC. A
+    browser has six lines to this server where it speaks HTTP/1.1 (behind a virus scanner or a proxy that opens https), and
+    a page of faces took all six for as long as the store was silent: the records waited behind them, one pull in 34 s
+    where there had been nine. After that quiet one request asks, for all."""
+    now = time.monotonic()
+    if _quiet.get(base, 0) > now:
+        raise TimeoutError
+    if base in _quiet:
+        _quiet[base] = now + TIMEOUT
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT, context=_tls() if base.startswith("https:") else None) as r:
+            raw = r.read()
+    except Exception as e:
+        if isinstance(getattr(e, "reason", None) or e, TimeoutError):
+            _quiet[base] = time.monotonic() + QUIET_SEC
+        else:
+            _quiet.pop(base, None)
+        raise
+    _quiet.pop(base, None)
+    return raw
+
+
 def read(account, bucket, access, secret, name):
     """The bytes of one picture. `name` is one this server gave (sync_server._UPLOAD_NAME): it goes in the address as it is."""
     base = STORE % account if "%s" in STORE else STORE
@@ -122,8 +151,7 @@ def read(account, bucket, access, secret, name):
     req = urllib.request.Request(base + path, headers=signed_headers(
         urllib.parse.urlsplit(base).netloc, path, access, secret))
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT, context=_tls() if base.startswith("https:") else None) as r:
-            return r.read()
+        return _open(base, req)
     except urllib.error.HTTPError as e:
         e.close()
         if e.code == 404:
@@ -138,8 +166,6 @@ def read_public(base, name):
     if not base:
         return None
     try:
-        with urllib.request.urlopen(urllib.request.Request(base + "/" + name, headers={"User-Agent": "garage-saathi"}), timeout=TIMEOUT,
-                                    context=_tls() if base.startswith("https:") else None) as r:
-            return r.read()
+        return _open(base, urllib.request.Request(base + "/" + name, headers={"User-Agent": "garage-saathi"}))
     except (OSError, http.client.HTTPException):            # HTTPError is an OSError
         return None

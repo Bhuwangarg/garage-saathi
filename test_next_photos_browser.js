@@ -3,13 +3,15 @@
  * The records hold the old address (the store's public one), as the fleet's records do.
  *   S  after sign-in these are really seen, each from /photos/<name>: faces on People and on a person's page; a person's
  *      paper, front and back; a job card's before and after pictures; a gate check's pictures, and the selfie just taken;
- *      a supplier's bill photo. The store's public side was asked nothing.
+ *      a supplier's bill photo. The store's public side was asked nothing. A paper that is a PDF has a link that opens it
  *   N  with no signal, and the app opened again, a picture once seen is there again
  *   P  a phone signed in that has no pass for pictures is opened again: faces and an open paper come by themselves once
  *      the first pull has answered, with nothing pressed
  *   G  a picture that was deleted: the face leaves the initials, no broken mark, and the server is asked for it at most twice
  *   O  signed out from Me: the pass is gone, the picture's address in that same browser says to sign in (not the kept
- *      picture), and the app still opens with no signal, on its sign-in page
+ *      picture), and the app still opens with no signal, on its sign-in page. Signed out with no signal: the same, as
+ *      soon as the signal is back
+ *   L  a login that is deleted: at its phone's next pull the pictures that phone had seen open no more
  *   X  nothing went wrong on any page
  *
  * Run: node test_next_photos_browser.js        (exits non-zero on any failure)
@@ -33,13 +35,13 @@ const own = fs.mkdtempSync(path.join(os.tmpdir(), 'next-photos-'));
 process.on('exit', () => { try { fs.rmSync(own, { recursive: true, force: true }); } catch (e) { /* Chrome may still hold a lock file */ } });
 
 const name = (ext) => crypto.randomBytes(16).toString('hex') + '.' + (ext || 'jpg');
-const P = { face1: name(), face2: name('png'), gone: name(), front: name(), back: name('png'), before: name(), after: name(), gac: name(), gbl: name(), gcab: name(), bill: name() };
+const P = { face1: name(), face2: name('png'), gone: name(), front: name(), back: name('png'), before: name(), after: name(), gac: name(), gbl: name(), gcab: name(), bill: name(), pdf: name('pdf') };
 
 /* ---- the photo store: a private read with a signature is given a picture; its public address is closed to all */
 const pictures = {}, publicAsked = [], privateAsked = [];
 const store = http.createServer((req, res) => {
   const file = req.url.split('?')[0].split('/').pop();
-  let code = 200, body = pictures[/\.png$/.test(file) ? 'png' : 'jpg'];
+  let code = 200, body = pictures[file.split('.').pop()];
   if (req.url.startsWith('/public/')) { publicAsked.push(file); code = 401; }
   else if (!req.headers.authorization) code = 403;
   else { privateAsked.push(file); if (file === P.gone) code = 404; }
@@ -64,7 +66,8 @@ def put(store, r):
 for i in (1, 2): put("buses", {"id": "b-np-%d" % i, "regNo": "XX00 LK 000%d" % i, "model": "Test", "status": "active", "odometer": 100000})
 put("drivers", {"id": "d-np-1", "name": "Test Arun", "role": "driver", "busId": "b-np-2", "phone": "90000 00001", "photo": url("face1"),
                 "docs": {"license": {"number": "TEST-0001", "photo": url("front"), "photoBack": url("back"), "at": now - DAY}}})
-put("drivers", {"id": "d-np-2", "name": "Test Bhanu", "role": "driver", "busId": "b-np-1", "phone": "90000 00002", "photo": url("face2")})
+put("drivers", {"id": "d-np-2", "name": "Test Bhanu", "role": "driver", "busId": "b-np-1", "phone": "90000 00002", "photo": url("face2"),
+                "docs": {"license": {"number": "TEST-0002", "photo": url("pdf"), "at": now - DAY}}})
 put("drivers", {"id": "d-np-3", "name": "Zed Gone", "role": "driver", "phone": "90000 00003", "photo": url("gone")})
 put("jobcards", {"id": "j-np-1", "no": "JC-9001", "busId": "b-np-1", "problem": "test brakes", "priority": "normal", "status": "open", "odometer": 100000,
                  "createdAt": now - DAY, "updatedAt": now - DAY, "beforePhotos": [url("before")], "afterPhotos": [url("after")], "partsUsed": [], "crew": []})
@@ -115,6 +118,7 @@ K.run(() => launch({ dir: own }), async ({ browser, dir, check, server }) => {
       return c.toDataURL(a.type);
     }, { type, colour })).split(',')[1], 'base64');
   }
+  pictures.pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n');
   const taken = path.join(dir, 'selfie.jpg');
   fs.writeFileSync(taken, pictures.jpg);
 
@@ -168,6 +172,17 @@ K.run(() => launch({ dir: own }), async ({ browser, dir, check, server }) => {
   await sheet(own1, 'crewDocView', { crewId: 'd-np-1', kind: 'license' });
   good('S a person\'s paper, front and back', await seen(own1, T('crewDocView'), [P.front, P.back]));
   await shot(own1, 'paper');
+  await shut(own1);
+  await sheet(own1, 'crewDocView', { crewId: 'd-np-2', kind: 'license' });
+  const pdf = await own1.evaluate(async () => {
+    const e = document.querySelector('[data-sheet="crewDocView"]'), a = e.querySelector('a[href]');
+    if (!a) return { words: e.innerText };
+    const r = await fetch(a.getAttribute('href')), head = (await r.text()).slice(0, 5);
+    return { says: a.innerText.replace(/\s+/g, ' ').trim(), at: a.getAttribute('href'), tab: a.target, got: [r.status, r.headers.get('content-type'), head], tall: a.getBoundingClientRect().height >= 44, noPhoto: /No photo of this document/.test(e.innerText) };
+  });
+  check('S a paper that is a PDF: a link opens it, and the sheet does not say there is no photo', pdf.says === 'Open the PDF Front' && pdf.at === '/photos/' + P.pdf && pdf.tab === '_blank' &&
+    pdf.got.join() === '200,application/pdf,%PDF-' && pdf.tall && !pdf.noPhoto, pdf);
+  await shot(own1, 'paper-pdf');
   await shut(own1);
   await sheet(own1, 'job', { id: 'j-np-1' });
   good('S a job card\'s before and after pictures', await seen(own1, T('job'), [P.before, P.after]));
@@ -233,23 +248,47 @@ S.Handler.do_GET = slow`);
   await shot(other, 'people-after-pass');
 
   /* ================================================================ O */
-  await sheet(own1, 'profile', {});
-  await own1.click('[data-control="profile-signout"]');
-  await own1.waitForSelector('.k-dialog', { timeout: 5000 });
-  const out = await own1.evaluate(() => { const b = Array.from(document.querySelectorAll('.k-dialog button')).filter((x) => /Sign out/.test(x.innerText))[0]; if (b) b.setAttribute('data-t-out', ''); return !!b; });
-  if (out) await own1.click('.k-dialog [data-t-out]');
-  await own1.waitForSelector('.si', { timeout: 15000 });
+  const signOut = async (p) => {
+    await sheet(p, 'profile', {});
+    await p.click('[data-control="profile-signout"]');
+    await p.waitForSelector('.k-dialog', { timeout: 5000 });
+    const out = await p.evaluate(() => { const b = Array.from(document.querySelectorAll('.k-dialog button')).filter((x) => /Sign out/.test(x.innerText))[0]; if (b) b.setAttribute('data-t-out', ''); return !!b; });
+    if (out) await p.click('.k-dialog [data-t-out]');
+    await p.waitForSelector('.si', { timeout: 15000 });
+  };
+  const atAddress = async (p, n) => { await p.goto(ORIGIN + '/photos/' + n); return p.evaluate(() => ({ h: Array.from(document.querySelectorAll('h1')).map((h) => h.innerText), imgs: document.images.length })); };
+  const signInAsked = (v) => v.h[0] === 'Sign in to see this picture' && !v.imgs;
+  await signOut(own1);
   check('O signed out: the pass is gone', await until(async () => (await passes(own1)) === 0, 5000));
   await sleep(1000);                       // the browser drops what it kept as that answer lands
-  await own1.goto(ORIGIN + '/photos/' + P.face1);
-  const page = await own1.evaluate(() => ({ h: Array.from(document.querySelectorAll('h1')).map((h) => h.innerText), imgs: document.images.length }));
-  check('O the picture\'s address now asks to sign in, not the kept picture', page.h[0] === 'Sign in to see this picture' && !page.imgs, page);
+  const page = await atAddress(own1, P.face1);
+  check('O the picture\'s address now asks to sign in, not the kept picture', signInAsked(page), page);
   await shot(own1, 'signed-out-address');
   await own1.setOffline(true);
   await own1.goto(ORIGIN + '/next/');
   const si = await until(() => own1.$('.si [data-act="start"], .si [data-act="face"], .si-pad'), 15000);
   check('O with no signal the app still opens, on its sign-in page', !!si, await own1.evaluate(() => document.body.innerText.slice(0, 200)));
   await own1.setOffline(false);
+
+  await shut(other);
+  await other.setOffline(true);
+  await signOut(other);
+  check('O (before) signed out with no signal: the pass is still on the phone', (await passes(other)) === 1);
+  await other.setOffline(false);
+  check('O the signal is back: the pass goes, nothing pressed', await until(async () => (await passes(other)) === 0, 8000));
+  await sleep(1000);
+  const later = await atAddress(other, P.front);
+  check('O and the paper that phone had seen asks to sign in', signInAsked(later), later);
+
+  /* ================================================================ L */
+  const selfie = src.split('/').pop();
+  await sup.goto(ORIGIN + '/next/'); await K.inside(sup);                 // the half-done gate check is left
+  await s.py(`c = S.db(); c.execute("DELETE FROM users WHERE id='u-sup'"); c.commit(); c.close()`);
+  await sup.evaluate(() => { Sync.tick(); return true; });
+  check('L the login is deleted: its phone comes to the sign-in page and has no pass', !!(await until(() => sup.$('.si'), 15000)) && (await passes(sup)) === 0);
+  await sleep(1000);
+  const left = await atAddress(sup, selfie);
+  check('L and a picture it had seen asks to sign in, not the kept picture', signInAsked(left), left);
 
   check('S at the end, the store\'s public side was still asked nothing', !publicAsked.length, publicAsked.length + ' asked');
   const wrong = pages.reduce((a, p) => a.concat(K.threw(p)), []);

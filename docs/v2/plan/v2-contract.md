@@ -102,7 +102,7 @@ Auth key: **S** = session bearer. **—** = none. **GPS** = `GPS_INGEST_TOKEN`.
 | 1 ★ | GET | `/health` | — | anyone | — | `200 {ok,db,dbMode,dbOk,commit,build,schemaVersion,protocol,flags,rateLimit{},photos,r2{},gpsIngest,…}` | never non-200 — **the truth is in the body, not the status** | yes |
 | 2 | GET | `/` + static | — | anyone | — | the shell; `s-maxage=600`, `sw.js` `no-cache` | 404 | yes |
 | 3 ★ | GET | `/photos/<32hex>.(jpg\|png\|pdf)`; `/uploads/<…>` the same (22 Dec 2026) | the picture pass, or S | anyone signed in | — | the file, `private, max-age=2592000, immutable`, no CORS header | 401 (a page that says to sign in, for a browser), 404, 502 when the photo store does not answer | yes |
-| 3b ★ | POST | `/photos/out` | — | anyone | — | `200 {ok}`; takes the pass away, `Clear-Site-Data: "cache"` | — | yes |
+| 3b ★ | POST | `/photos/out` | — or S, also an ended one | anyone | — | `200 {ok}`; takes the pass away, `Clear-Site-Data: "cache"`. With a good session the pass is that person's; with one that has only run its hours nothing goes: `{ok, kept:true}` | — | yes |
 | 4 ★ | GET | `/roster` | — | anyone | — | `200 {users:[{id,name,role}]}` | — | yes |
 | 5 ★ | GET | `/my/coaching` | S | all 8 | — | `200 {notes:[{week,hi,en,at}]}` ≤6, newest first | 401, 429 | yes |
 | 6 ★ | GET | `/my/reviews` | S | all 8 | — | `200 {crewId,reviews:[…],days:90}` ≤300, no PNR/seat/time; `{crewId:null,reviews:[]}` if the login has no crew record | 401, 429 | yes |
@@ -1391,7 +1391,8 @@ rule 5). It goes to the owner in §9(g) as a separate production change.
 **Fixed, 22 Dec 2026** (`saathi-next-photos-signed-in-ui.md`). A picture is asked of this server at `/photos/<name>`, and opens for
 whoever has the **picture pass**: the cookie `gs_photos`, `<login id>.<good until>.<signature>`, HttpOnly, good for 36 hours, given
 by `POST /auth/login` and by any `GET /pull` whose request has none, another login's, or one with less than a day left; taken
-away by a pull that is answered 401 and by `POST /photos/out`. It opens pictures and nothing else. The address stored in a
+away by a pull that is answered 401 and by `POST /photos/out`. A pull answered 401 because the login is gone or has another PIN also
+says `Clear-Site-Data: "cache"`: that phone drops the pictures it kept. It opens pictures and nothing else. The address stored in a
 record is as it was, so it survives the record (below), and the app turns it into the one it asks (`Kit.pic`). Nothing changed
 for `/upload`, `/upload/delete`, or a picture that travels inline. What was written in November:
 

@@ -14,13 +14,17 @@ it opens for whoever has it, and nothing can stop it.
 
 1. **A person signed in sees every picture exactly as today**, on every screen, in the same places, with nothing to press.
 2. **Anybody else who opens a picture's address is told to sign in.** No picture, no name, nothing about whose it is.
-3. **Somebody who leaves loses the pictures with their login**: the next time their phone reaches the server.
+3. **Somebody who leaves loses the pictures with their login**: the next time their phone reaches the server, and with them
+   those the phone had kept. A session that has only run its twelve hours takes nothing away: the same person signs in again.
 4. **A picture seen once is there again at once, also without signal.** The phone keeps it for thirty days. Signing out
-   removes what the phone kept.
+   removes what the phone kept; a sign-out without signal is made good when the signal is back.
+5. **A paper that is a PDF opens.** DigiLocker gives a licence as a PDF, and the older app took them. Saathi Next said "No
+   photo of this document yet" of such a paper; it gets one row, **Open the PDF** / **PDF खोलें**, and the phone's own reader
+   opens it.
 
 ## What does not change
 
-- Nobody learns a new step. No new button, no new word on any screen of the app.
+- Nobody learns a new step. The only new words are those of the row for a PDF.
 - Taking a picture, also without signal; a picture that waits for its upload; the pictures inside old records.
 - Who may see whose papers on the screens. This is about the address of a picture, not about the screens.
 - The list of names on the sign-in page. It carries no pictures.
@@ -35,6 +39,13 @@ it opens for whoever has it, and nothing can stop it.
    switched on again the same way if anything is missing.
 
 Between the two steps nothing is worse than today.
+
+**Before step 2, two things to look at.** `/health` says `"read": "ok"` under `r2`: the server can fetch pictures with its own
+keys. And the server's log has had no line "read by its public address" for some days: it has not needed the open address.
+Until the store is closed nothing on any screen would show that it does, because such a picture still comes.
+
+**Going back to an older version after step 2:** open the store again first (the same switch). The versions before this one
+fetch every picture by its public address, and would show none.
 
 ## What it does not do
 

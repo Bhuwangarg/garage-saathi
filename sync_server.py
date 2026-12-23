@@ -1143,7 +1143,7 @@ def _session_secret():
     return _SECRET
 
 
-_R2_PROBE = {"at": 0.0, "ok": None, "err": None, "detail": None}
+_R2_PROBE = {"at": 0.0, "ok": None, "err": None, "detail": None, "read": None}
 
 
 def r2_config_hint():
@@ -1185,7 +1185,7 @@ def r2_probe(ttl=300):
     now = time.time()
     if _R2_PROBE["at"] and now - _R2_PROBE["at"] < ttl:
         return {"configured": True, "ok": _R2_PROBE["ok"], "error": _R2_PROBE["err"],
-                "detail": _R2_PROBE.get("detail")}
+                "detail": _R2_PROBE.get("detail"), "read": _R2_PROBE.get("read")}
     ok, err, detail = False, None, None
     try:
         _r2_client().head_bucket(Bucket=R2_BUCKET)
@@ -1202,8 +1202,18 @@ def r2_probe(ttl=300):
         # actual cause (a missing CA bundle reads very differently from a wrong
         # endpoint); _redact strips anything credential-shaped.
         detail = _redact(e)[:200]
-    _R2_PROBE.update(at=now, ok=ok, err=err, detail=detail)
-    return {"configured": True, "ok": ok, "error": err, "detail": detail}
+    # `ok` is the uploads' own client. Pictures are read by another (photo_store.read), and as long as the bucket's public
+    # address is open, a picture that one cannot have still comes: nothing on any screen would say that it does not work,
+    # until the day the bucket is closed. So it asks for a picture there is not: "not there" is a right answer.
+    try:
+        photo_store.read(R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY, R2_SECRET_KEY, "0" * 32 + ".jpg")
+        read = "ok"
+    except photo_store.NotThere:
+        read = "ok"
+    except photo_store.NoAnswer as e:
+        read = str(e)
+    _R2_PROBE.update(at=now, ok=ok, err=err, detail=detail, read=read)
+    return {"configured": True, "ok": ok, "error": err, "detail": detail, "read": read}
 
 
 def hash_pin(salt, pin):
@@ -1752,6 +1762,20 @@ def user_for_token(token):
         if int(exp) > LEGACY_TOKEN_CUTOFF or not _secret_eq(sig, _token_sig(uid, exp, None)):
             return None
     return {"id": row[0], "name": row[1], "role": row[2]}
+
+
+def session_end(token):
+    """Why a session that user_for_token() refused signs nobody in: "time", it has only run its hours; "login", that login
+    was deleted, turned off or given another PIN; None for what never was a session. What a phone kept of pictures goes
+    with the login, and stays for a person who will sign in again (Handler._pictures_out)."""
+    parts = (token or "").split(".")
+    if len(parts) != 3 or not (parts[1].isascii() and parts[1].isdigit()) or not _text_ok(parts[0]):
+        return None
+    c = db()
+    row = c.execute("SELECT salt FROM users WHERE id=? AND id NOT IN "
+                    "(SELECT id FROM disabledlogins)", (parts[0],)).fetchone()
+    c.close()
+    return "time" if row and _secret_eq(parts[2], _token_sig(parts[0], parts[1], row[0])) else "login"
 
 
 def login_id_for(actor_id, key, name, role):
@@ -7926,9 +7950,11 @@ UPLOAD_CTYPES = {ext: ctype for _, ext, ctype in _UPLOAD_KINDS}
 
 def _photo_key():
     """What a picture pass is signed with: a key made from the photo store's own secret, which every container has in its
-    environment, so that a picture costs no database connection. With no store (a disk of our own), from the session
-    secret."""
-    return hashlib.sha256(("picture pass|" + (R2_SECRET_KEY if _USE_R2 else _session_secret())).encode()).digest()
+    environment, so that a picture costs no database connection. The deployment's kind is part of it: a preview given the
+    store's keys has logins of its own, and what they open there must open nothing here. With no store (a disk of our own),
+    from the session secret."""
+    own = "%s|%s" % (os.environ.get("VERCEL_ENV", ""), R2_SECRET_KEY) if _USE_R2 else _session_secret()
+    return hashlib.sha256(("picture pass|" + own).encode()).digest()
 
 
 def read_photo(name):
@@ -8928,10 +8954,12 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return b""
 
-    def _auth_user(self):
+    def _bearer(self):
         h = self.headers.get("Authorization") or ""
-        token = h[7:] if h.startswith("Bearer ") else ""
-        return user_for_token(token)
+        return h[7:] if h.startswith("Bearer ") else ""
+
+    def _auth_user(self):
+        return user_for_token(self._bearer())
 
     def do_OPTIONS(self):
         self._send(204)
@@ -9150,8 +9178,12 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/pull":
             me = self._auth_user()
             if not me:
-                # A login deleted or given a new PIN loses its pictures here too, not a day later.
-                return self._send(401, {"error": "unauthorized"}, extra=self._no_picture_pass())
+                # A login deleted or given a new PIN loses its pictures here too, not a day later: the pass, and what
+                # that phone's browser kept. One that has only run its hours keeps them: the same person comes back.
+                extra = self._no_picture_pass() or {}
+                if session_end(self._bearer()) == "login":
+                    extra["Clear-Site-Data"] = '"cache"'
+                return self._send(401, {"error": "unauthorized"}, extra=extra)
             if self._rate_limited(me, "sync"):
                 return None
             q = parse_qs(u.query)
@@ -9482,11 +9514,28 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, raw=raw, ctype=ctype, cache="private, max-age=2592000, immutable", cors=False,
                           extra={"X-Content-Type-Options": "nosniff"})
 
+    def _pictures_out(self):
+        """POST /photos/out: what this browser kept of pictures goes, and the pass that opens them. Asked by a phone
+
+          with no session                 somebody signed out;
+          with the session it has         somebody had signed out with no signal, and somebody else has signed in since:
+                                          the pass is theirs;
+          with a session that has ended   the app was opened on it and only shows the sign-in page, so no pull tells it
+                                          anything. When it has only run its hours nothing goes (session_end)."""
+        token = self._bearer()
+        me = None
+        if token:
+            self._boot()
+            me = user_for_token(token)
+            if not me and session_end(token) == "time":
+                return self._send(200, {"ok": True, "kept": True}, cors=False)
+        given = photo_store.cookie(photo_store.make_pass(_photo_key(), me["id"]), self._https()) if me else photo_store.cookie("", self._https(), 0)
+        return self._send(200, {"ok": True}, cors=False, extra={"Set-Cookie": given, "Clear-Site-Data": '"cache"'})
+
     @_one_request
     def do_POST(self):
-        if urlparse(self.path).path == "/photos/out":       # signing out: the pass goes, and what the browser kept
-            return self._send(200, {"ok": True}, cors=False, extra={
-                "Set-Cookie": photo_store.cookie("", self._https(), 0), "Clear-Site-Data": '"cache"'})
+        if urlparse(self.path).path == "/photos/out":       # before _boot(): a sign-out needs no database
+            return self._pictures_out()
         self._boot()
         u = urlparse(self.path)._replace(path=self._unversion(urlparse(self.path).path))
         if self._content_length() is None:

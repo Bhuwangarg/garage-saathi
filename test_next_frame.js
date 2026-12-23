@@ -243,8 +243,8 @@ test('sw.js never keeps a page fetched at "/" as its own (if NEXT_AT_ROOT was sw
 function loadSession(over) {
   const store = {};
   const win = {
-    localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } },
-    addEventListener() {}
+    localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } },
+    addEventListener() {}, setTimeout: () => 0, clearTimeout() {}        // no timer ever goes off here
   };
   Object.assign(win, over || {});
   const ctx = vm.createContext(win);
@@ -282,6 +282,7 @@ test('a chosen sign-out clears S, logs out, drops that person\'s kept PIN only, 
   assert.ok(calls.indexOf('logout') >= 0 && calls.indexOf('actor:') >= 0, 'the next person\'s edits must not go out under this name: ' + calls);
   assert.ok(calls.indexOf('signedOut:u-d1:driver') >= 0);
   assert.ok(calls.indexOf('pad:u-d1:null') >= 0, 'the pad opens for the same person (UX D): ' + calls);
+  assert.strictEqual(store.nextPicturesOut, 'out', 'nothing reached the server: that the pictures go is still owed (test_next_photos.js)');
 });
 test('an ended session keeps the kept PIN and says why on the pad', () => {
   const calls = [];

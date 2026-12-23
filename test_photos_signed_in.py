@@ -147,6 +147,12 @@ threading.Thread(target=store.serve_forever, daemon=True).start()
 BASE = "http://127.0.0.1:%d" % store.server_address[1]
 
 
+def store_is(mode):
+    """The stand-in's behaviour from here on. It is another day: nobody is still waiting out an earlier silence."""
+    MODE["now"] = mode
+    P._quiet.clear()
+
+
 def use_store(on=True):
     S._USE_R2 = on
     S.R2_ACCOUNT_ID, S.R2_BUCKET, S.R2_ACCESS_KEY, S.R2_SECRET_KEY, S.R2_PUBLIC_URL = \
@@ -207,7 +213,7 @@ check("with less than a day left the pull brings a new one, and the old one stil
       and ask("/photos/" + FACE, cookie=pic(old))[0] == 200)
 uid, until, sig = PASS.rsplit(".", 2)
 bad = {"run out": P.make_pass(KEY, MAN, now - 37 * 3600), "for somebody else, by hand": OWNER + "." + until + "." + sig, "made longer by hand": "%s.%d.%s" % (uid, int(until) + 9, sig),
-       "of another key": P.make_pass(b"k" * 32, MAN), "cut": PASS[:-1], "empty": "", "a session token": TOKEN, "no number": uid + ".9e9." + sig, "odd letters": uid + "." + until + ".é"}
+       "of another key": P.make_pass(b"k" * 32, MAN), "cut": PASS[:-1], "empty": "", "a session token": TOKEN, "no number": uid + ".9e9." + sig, "a number of 5,000 digits": uid + "." + "9" * 5000 + "." + sig, "odd letters": uid + "." + until + ".é"}
 got = {k: ask("/photos/" + FACE, cookie=pic(v.encode().decode("latin-1")))[0] for k, v in bad.items()}
 check("one that is changed, run out or not a pass opens nothing", set(got.values()) == {401}, got)
 got = {k: given(ask("/pull?since=0", token=TOKEN, cookie=pic(v.encode().decode("latin-1")))[1]) for k, v in bad.items()}
@@ -219,6 +225,42 @@ check("a login's id of odd letters goes there and back", P.pass_uid(KEY, P.from_
 out = ask("/pull?since=0", token=TOKEN + "x", cookie=pic(PASS))
 check("a login that is refused loses it", out[0] == 401 and given(out[1]) == "" and "Max-Age=0" in out[1]["set-cookie"], out[1])
 check("...and a phone that has none is told nothing of it", given(ask("/pull?since=0", token=TOKEN + "x")[1]) is None)
+os.environ["VERCEL_ENV"] = "preview"
+theirs = P.make_pass(S._photo_key(), MAN)
+del os.environ["VERCEL_ENV"]
+check("a pass from a copy of this server that holds the same store's keys opens nothing here", ask("/photos/" + FACE, cookie=pic(theirs))[0] == 401)
+
+
+def salt_of(who):
+    c = S.db()
+    got = c.execute("SELECT salt FROM users WHERE id=?", (who,)).fetchone()[0]
+    c.close()
+    return got
+
+
+def session(who, left, salt=None):
+    """A session of `who` that has `left` seconds to go, as the server signs one."""
+    until = int(time.time() + left)
+    return "%s.%d.%s" % (who, until, S._token_sig(who, until, salt or salt_of(who)))
+
+
+leaver = S.create_user("Test Leaver", "driver", secrets.token_hex(4))["id"]
+changed = S.create_user("Test Changed", "driver", secrets.token_hex(4))["id"]
+LEFT, LEFT_LATE, CHANGED, RAN_OUT = session(leaver, 3600), session(leaver, -3600), session(changed, 3600), session(MAN, -60)
+ask("/auth/users/delete", token=session(OWNER, 3600), body={"id": leaver})
+S.set_pin(changed, secrets.token_hex(4))
+drops = lambda r: r[1].get("clear-site-data") == '"cache"'  # noqa: E731
+got = {k: (r[0], drops(r), given(r[1])) for k, r in ((k, ask("/pull?since=0", token=t, cookie=pic(PASS))) for k, t in
+       (("the login deleted", LEFT), ("...a day after", LEFT_LATE), ("another PIN", CHANGED)))}
+check("a login that was deleted or got another PIN: the pull also tells the browser to drop the pictures it kept", set(got.values()) == {(401, True, "")}, got)
+got = {k: (r[0], drops(r)) for k, r in ((k, ask("/pull?since=0", token=t, cookie=pic(PASS))) for k, t in (("ran out", RAN_OUT), ("no session", None), ("not a session", "x.y")))}
+check("...one that has only run its time keeps them: the same person signs in again", set(got.values()) == {(401, False)}, got)
+r = ask("/photos/out", body={}, token=RAN_OUT, cookie=pic(PASS))
+check("the app opened on a session that ran its time: asked, the server lets the pictures be", (r[0], json.loads(r[2]), drops(r), given(r[1])) == (200, {"ok": True, "kept": True}, False, None), r)
+got = {k: (r[0], drops(r), given(r[1])) for k, r in ((k, ask("/photos/out", body={}, token=t, cookie=pic(PASS))) for k, t in (("deleted", LEFT_LATE), ("another PIN", CHANGED), ("not a session", "x.y")))}
+check("...and takes them when the login is gone", set(got.values()) == {(200, True, "")}, got)
+r = ask("/photos/out", body={}, token=TOKEN, cookie=pic(P.make_pass(KEY, OWNER)))
+check("a sign-out made good after somebody else signed in: the last one's pictures go, and the pass is the new one's", drops(r) and P.pass_uid(KEY, given(r[1])) == MAN, r[1])
 out = ask("/photos/out", body={}, cookie=pic(PASS))
 check("signing out takes it away, and what the browser kept", out[0] == 200 and given(out[1]) == "" and "Max-Age=0" in out[1]["set-cookie"] and out[1].get("clear-site-data") == '"cache"', out[1])
 doors = [("/pull?since=0", None), ("/v2/data/pull?since=0", None), ("/push", {"records": []}), ("/upload", {"data": "data:,"}), ("/photos/" + FACE + "x", None), ("/gps", None)]
@@ -250,7 +292,7 @@ head = P.signed_headers("examplebucket.s3.amazonaws.com", "/test.txt", "AKIA" + 
 check("the signature is the one the documentation works out", head["authorization"].endswith("Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"), head)
 everything = ""
 for mode, what in (("refuses", "refuses this server"), ("silent", "does not answer"), ("half", "hangs up half way")):
-    MODE["now"] = mode
+    store_is(mode)
     r, said = quietly(ask, "/photos/" + FACE, cookie=pic(PASS))
     everything += said
     check("the store %s: 502, kept nowhere, and the log says so" % what, (r[0], r[1].get("cache-control")) == (502, "no-store") and "photo store:" in said, (r, said))
@@ -260,10 +302,52 @@ for mode, what in (("refuses", "refuses this server"), ("silent", "does not answ
     check("...with its public address still open the picture comes that way, and the log says so", r[0] == 200 and r[2] == JPEG and "read by its public address" in said, (r[0], said))
     MODE["public"] = False
 check("no secret and no key is in what the log says", "photo store" in everything and SECRET not in everything and ACCESS not in everything, everything)
-MODE["now"] = "open"
+store_is("open")
 READS.clear()
 ask("/photos/" + FACE, cookie=pic(PASS))
 check("while the store answers, its public address is not asked", READS == [FACE], READS)
+store_is("silent")
+READS.clear()
+t0 = time.monotonic()
+quietly(ask, "/photos/" + FACE, cookie=pic(PASS))
+waited, t0 = time.monotonic() - t0, time.monotonic()
+got = [quietly(ask, "/photos/" + n, cookie=pic(PASS))[0][0] for n in (FACE, CARD, PAPER) * 4]
+check("after a silence the next pictures are not waited for: a page of them would hold every line the browser has to this server",
+      waited >= 0.6 and set(got) == {502} and time.monotonic() - t0 < 0.6 and READS.count(FACE) == 1, (waited, time.monotonic() - t0, got, READS))
+MODE["now"] = "open"
+check("...the store back, they come once that quarter of a minute is over", quietly(ask, "/photos/" + FACE, cookie=pic(PASS))[0][0] == 502 and P.QUIET_SEC == 15)
+for door in P._quiet:
+    P._quiet[door] = time.monotonic()
+check("...and all of them at once, after the first", [ask("/photos/" + n, cookie=pic(PASS))[0] for n in (FACE, CARD)] == [200, 200] and not P._quiet, P._quiet)
+store_is("silent")
+quietly(ask, "/photos/" + FACE, cookie=pic(PASS))
+for door in P._quiet:
+    P._quiet[door] = time.monotonic()
+READS.clear()
+group = [threading.Thread(target=ask, args=("/photos/" + FACE,), kwargs={"cookie": pic(PASS)}) for _ in range(8)]
+for t in group:
+    t.start()
+for t in group:
+    t.join()
+check("...still silent then: one asks for all", READS.count(FACE) == 1, READS)
+store_is("open")
+
+
+class Uploads:
+    def head_bucket(self, **k):
+        return {}
+
+
+S._r2_client, was = Uploads, S._r2_client
+got = {}
+for mode in ("open", "refuses", "silent"):
+    store_is(mode)
+    S._R2_PROBE["at"] = 0
+    got[mode] = quietly(ask, "/health")[0]
+    got[mode] = json.loads(got[mode][2])["r2"]["read"] if got[mode][0] == 200 else got[mode]
+S._R2_PROBE["at"], S._r2_client = 0, was
+check("/health says whether this server can read a picture by itself: what shows that the bucket can be closed", got == {"open": "ok", "refuses": "HTTP 403", "silent": "TimeoutError"}, got)
+store_is("open")
 lying = secrets.token_hex(16) + ".jpg"
 with open(os.path.join(S.UPLOADS, lying), "wb") as f:
     f.write(JPEG + b"disk")
@@ -274,14 +358,14 @@ print("\nE. The server's own readers, with the public address closed")
 face_url = S.R2_PUBLIC_URL + "/" + FACE
 got = claim_mail.load_attachment(face_url, S.R2_PUBLIC_URL, S.UPLOADS, S._UPLOAD_NAME, http_get=S._claim_photo_get)
 check("a claim's mail gets its picture", got == (JPEG, "image/jpeg"), got)
-MODE["now"] = "silent"
+store_is("silent")
 try:
     claim_mail.load_attachment(face_url, S.R2_PUBLIC_URL, S.UPLOADS, S._UPLOAD_NAME, http_get=S._claim_photo_get)
     got = "no error"
 except claim_mail.FetchFailed as e:
     got = e
 check("...and says so when the store does not answer", isinstance(got, claim_mail.FetchFailed), got)
-MODE["now"] = "open"
+store_is("open")
 b = gate_ai.image_block(face_url)
 check("the AI is given the picture itself, not an address", b and b["source"] == {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(JPEG).decode()}, b)
 check("...a paper is not a picture, and a picture that is gone is none", gate_ai.image_block(S.R2_PUBLIC_URL + "/" + PAPER) is None and gate_ai.image_block(S.R2_PUBLIC_URL + "/" + GONE) is None)
@@ -308,7 +392,7 @@ def claude(method, path, body=None, **k):
     return {"content": []}
 
 
-MODE["now"] = "silent"
+store_is("silent")
 for name, tick in (("a gate check", S.gate_ai_tick), ("a driver's report", S.report_ai_tick)):
     try:
         got = quietly(tick, call=claude)[0]
@@ -316,14 +400,14 @@ for name, tick in (("a gate check", S.gate_ai_tick), ("a driver's report", S.rep
         got = (0, repr(e))
     check("the store silent: the reading of %s goes on without a crash" % name, got[0] == 200, got)
 check("...the gate check is not read without its pictures, and waits", not any("Brake noise" not in s for s in sent) and not S._store_rows(S.db(), "gateai"), sent[:1])
-MODE["now"] = "open"
+store_is("open")
 sent.clear()
 got = quietly(S.gate_ai_tick, call=claude)[0]
 check("...and is read once the store answers, its pictures with it", len(sent) == 1 and base64.b64encode(JPEG).decode() in sent[0] and "public" not in sent[0], (got, sent[:1]))
-MODE["now"] = "silent"
+store_is("silent")
 got = quietly(S.read_bill, {"id": OWNER, "role": "owner"}, face_url, call=claude)[0]
 check("a bill's photo that cannot be had: says so, and no reading of the day is used up", got[0] == 502 and not S.db().execute("SELECT 1 FROM aiusage WHERE k LIKE 'bill:%'").fetchone(), got)
-MODE["now"] = "open"
+store_is("open")
 
 print("\nF. With no store at all: the disk")
 use_store(False)
