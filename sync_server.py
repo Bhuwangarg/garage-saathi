@@ -4358,9 +4358,13 @@ def _ai_day_count(c, bump=0):
     return n
 
 
-def _store_rows(c, store):
+def _store_rows(c, store, since=None):
+    """{id: record} of `store`, the deleted ones left out. `since`: only what was written at that moment or later."""
     out = {}
-    for rid, raw in c.execute("SELECT id, data FROM records WHERE store=?", (store,)).fetchall():
+    q, args = "SELECT id, data FROM records WHERE store=?", (store,)
+    if since is not None:
+        q, args = q + " AND updatedAt>=?", (store, since)
+    for rid, raw in c.execute(q, args).fetchall():
         try:
             d = json.loads(raw)
         except Exception:
@@ -8431,10 +8435,13 @@ def wa_prompt_odometer(to):
 def _insurance_active(now):
     """(the buses in service, the live bus records, the live policy records)."""
     _gps_hydrate()
+    # Only the last ACTIVE_DAYS of fills and trips can say that a bus runs, and a record is not written before the day it
+    # is about but for a trip planned ahead: so twice that many days are read, not every fill and trip there ever was.
+    since = now - 2 * insurance_jobs.ACTIVE_DAYS * insurance_jobs.DAY_MS
     with _lock:
         c = db()
         try:
-            rows = {st: [dict(d, id=rid) for rid, d in _store_rows(c, st).items()]
+            rows = {st: [dict(d, id=rid) for rid, d in _store_rows(c, st, since if st in ("fuel", "rbassign") else None).items()]
                     for st in ("buses", "fuel", "rbassign", "policies")}
         finally:
             c.close()
