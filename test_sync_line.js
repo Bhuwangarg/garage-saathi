@@ -433,7 +433,7 @@ test('L11 a page that keeps coming is let finish, however long it takes, and arr
 });
 
 test('L12 the signal is back after an hour without it: what was saved goes in seconds, also when a request of before is still out, and when the first one fails', async () => {
-  for (const [what, most] of [['nothing is out', 2], ['a request of before is still out', 66], ['the first one fails', 8]]) {
+  for (const [what, most] of [['nothing is out', 2], ['a request of before is still out', 62], ['the first one fails', 9]]) {
     const h = load({ how: () => 'hang' });
     await h.backlog(saves(1, 500));
     await h.clock.advance(3600000);

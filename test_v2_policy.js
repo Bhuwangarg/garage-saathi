@@ -1127,7 +1127,9 @@ const officeSaveCheck = async (src) => {
   let x = await go(OFFICE, cutBus, cutGarage);
   same([x.bus._redacted, x.bus._insurancePart, x.bus.model, insurance(x.bus).length], [true, true, 'Volvo', 2], 'the bus: still says what it is, marked, its paper on it');
   same([x.r.linked, x.garage.length], [true, 1], 'the garage row written once');
-  same(x.garage[0], Object.assign({}, cutGarage, { policyInsurer: { 'AB12/34': 'ins1', NEW77: 'ins1' }, _insurancePart: true }), 'the link, the mark, and nothing else changed');
+  // A copy the server did not say it on: which insurer each policy had is written down before the first change (owner-answers.md), so
+  // that a link somebody else puts right meanwhile is not put back.
+  same(x.garage[0], Object.assign({}, cutGarage, { policyInsurer: { 'AB12/34': 'ins1', NEW77: 'ins1' }, _insurancePart: true, _insuranceSeen: { 'AB12/34': 'ins1' } }), 'the link, the mark, what it was made on, and nothing else changed');
   assert(x.others.every((o) => !('_insurancePart' in o)), 'no mark on the policy itself');
   x = await go(OFFICE, busWith(paperAt(10)), GARAGE);
   assert(!('_insurancePart' in x.bus) && x.garage.length === 1 && !('_insurancePart' in x.garage[0]), 'a copy that was never cut carries no mark');

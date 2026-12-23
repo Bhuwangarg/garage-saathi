@@ -662,7 +662,7 @@ async function main() {
       ['pull', '_insuranceSeen taken from the copy that arrived', SEENLINE, '', '_insuranceSeen on the garage row is not as it was'],
       ['pull', 'the device\'s links over the server\'s', 'data.policyInsurer = Object.assign({}, r.data.policyInsurer);', 'data.policyInsurer = {};', 'does not hold both links'],
       ['pull', 'the bus\'s other papers kept old', '.filter(function (d) { return !isInsurance(d); }).concat(docsOf(local).filter(isInsurance))', '.slice(0, 0).concat(docsOf(local))', 'is not the copy that arrived'],
-      ['sync', 'the garage row left as it stands until its push, as every other row that goes whole', ' && !PullApply.insuranceSave(store, key.slice(i + 1), local);', ';', 'does not hold both links'],
+      ['db', 'the garage row left as it stands until its push, as every row that goes whole', '  meta:       [],\n', '', 'does not hold both links'],
       ['pull', 'every pending _redacted copy kept', 'return row._redacted === true ? row._insurancePart === true : !!row._insuranceSeen;', 'return true;', 'another _redacted copy was kept'],
     ]);
     await mutants('8', () => heldSave({ plain: true }), [
