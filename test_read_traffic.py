@@ -324,7 +324,7 @@ def child(mode):
     check("coaching: today's GPS events are not last week's, and do not make it look", not run("coaching")[2])
 
     print("What a job does look at, it reads without the photos and the years behind it")
-    for name, most in (("core", 60000), ("reports", 3000), ("coaching", 180000), ("names", 80000), ("reviews", 60000)):
+    for name, most in (("core", 80000), ("reports", 3000), ("coaching", 180000), ("names", 80000), ("reviews", 60000)):
         c_exec(S, "DELETE FROM sys WHERE k LIKE ?", ("idle:%",))
         S._CREW_RV_MEMO["key"] = None
         size = run(name)[1]

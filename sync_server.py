@@ -4250,7 +4250,7 @@ def _store_row(c, store, rid):
 
 # ---- A job with nothing to do reads next to nothing -------------------------------------------------------------
 # The redPro extension asks the jobs below every ten minutes, and each read its lists whole to find that nothing in them
-# had changed: 97 MB a round, 14 GB a day, of the 250 GB a month the database's plan allows all its apps together. (Read
+# had changed: 100 MB a round, 14 GB a day, of the 250 GB a month the database's plan allows all its apps together. (Read
 # off pg_stat_statements on 23 December 2026: 32 lists and 196,746 rows, round after round.) So a run that finds nothing
 # to do leaves a note of its answer and of what the answer hung on, and while that stands, the next run gives the same
 # answer without reading a list. The notes are in `sys`, which no device is sent, since a container seldom lives as long
@@ -4728,6 +4728,7 @@ def core_ai_tick(call=None):
             # core_ai.returns_of is the rule. The SQL leaves out the cards no part was returned on, which is most of them.
             jobs = list(_store_rows(c, "jobcards", _find(c) + "(replace(data, ?, ''), ?)>0",
                                     ('"coreReturns": []', '"coreReturns"')).values())
+            parts = _store_rows(c, "parts")
             readings = _store_rows(c, "coreai")
         finally:
             c.close()
@@ -4754,9 +4755,9 @@ def core_ai_tick(call=None):
                     break
                 c.execute("INSERT INTO aiusage(k,n) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET n=excluded.n", (key, n + 1))
                 c.commit()
-                part = _store_row(c, "parts", str(cr.get("partId") or ""))
             finally:
                 c.close()
+        part = parts.get(cr.get("partId") or "")
         image = gate_ai.image_block(cr["photo"])
         reading, err = None, None
         if image:
