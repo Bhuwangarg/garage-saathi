@@ -968,7 +968,27 @@ def _connect():
                     "mounted disk at %s, or set ALLOW_SQLITE_FALLBACK=1 to override." % (e, DB))
             print("WARNING: Turso unavailable — falling back to local SQLite "
                   "(ALLOW_SQLITE_FALLBACK=1 was set):", e)
-    return sqlite3.connect(DB)
+    c = sqlite3.connect(DB)
+    c.create_function("regexp_replace", 4, lambda text, what, by, _all: text and re.sub(what, by, text))   # for _no_photos
+    return c
+
+
+# A photo kept as text inside a record. Photos went there until they had a store of their own, and still do when that
+# store cannot be reached. They are nearly all the weight of the job cards and the crew bank, and no list needs them.
+_PHOTO = '"data:image/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]*"'
+
+
+def _no_photos(c):
+    """The column `data` with "data:" in place of every photo inside it, so that the photos stay in the database. What is
+    read this way is to be looked at and never written back. Turso has no such function: from there it comes whole."""
+    if not isinstance(c, (_PgConn, sqlite3.Connection)):
+        return "data"
+    return "regexp_replace(data, '%s', '\"data:\"', 'g')" % _PHOTO
+
+
+def _find(c):
+    """The function that says where one text stands in another, 0 when it does not: each database has its own name for it."""
+    return "strpos" if isinstance(c, _PgConn) else "instr"
 
 
 def _heard_col(c):
@@ -2315,7 +2335,10 @@ def _crew_record_for(c, user_id):
     if c is None:
         return None
     departed = None
-    for raw, in c.execute("SELECT data FROM records WHERE store='drivers'").fetchall():
+    # The comparison below is the rule. The SQL only leaves out the records this login's id does not stand in: all of them
+    # with their photos, 6 MB, came for every report, trip or arrival a driver's phone sent.
+    for raw, in c.execute("SELECT data FROM records WHERE store='drivers' AND %s(data, ?)>0" % _find(c),
+                          (json.dumps(user_id),)).fetchall():
         try:
             d = json.loads(raw)
         except Exception:
@@ -4084,7 +4107,7 @@ def _crew_by_phone(c, phone):
 
 def _crew_hits(c, phone):
     hits = []
-    for raw, in c.execute("SELECT data FROM records WHERE store='drivers'").fetchall():
+    for raw, in c.execute("SELECT %s FROM records WHERE store='drivers'" % _no_photos(c)).fetchall():
         try:
             d = json.loads(raw)
         except Exception:
@@ -4199,9 +4222,12 @@ def _ai_day_count(c, bump=0):
     return n
 
 
-def _store_rows(c, store):
+def _store_rows(c, store, where="", args=(), photos=True):
+    """The live records of `store`, {id: record}. `where`, with its `args`, is SQL for which of them to read; without
+    `photos` they come as _no_photos has them."""
     out = {}
-    for rid, raw in c.execute("SELECT id, data FROM records WHERE store=?", (store,)).fetchall():
+    for rid, raw in c.execute("SELECT id, %s FROM records WHERE store=?%s" % (
+            "data" if photos else _no_photos(c), " AND (%s)" % where if where else ""), (store,) + tuple(args)).fetchall():
         try:
             d = json.loads(raw)
         except Exception:
@@ -4220,6 +4246,49 @@ def _store_row(c, store, rid):
     except Exception:                       # as _store_rows: a row that will not load is not a record
         return None
     return d if isinstance(d, dict) and not d.get("_deleted") else None
+
+
+# ---- A job with nothing to do reads next to nothing -------------------------------------------------------------
+# The redPro extension asks the jobs below every ten minutes, and each read its lists whole to find that nothing in them
+# had changed: 97 MB a round, 14 GB a day, of the 250 GB a month the database's plan allows all its apps together. (Read
+# off pg_stat_statements on 23 December 2026: 32 lists and 196,746 rows, round after round.) So a run that finds nothing
+# to do leaves a note of its answer and of what the answer hung on, and while that stands, the next run gives the same
+# answer without reading a list. The notes are in `sys`, which no device is sent, since a container seldom lives as long
+# as ten minutes. They hold counts and never a record.
+_IDLE_MS = 24 * 3600000                 # and after a day a job looks for itself, whatever its note says
+_DEPLOYMENT = os.environ.get("VERCEL_DEPLOYMENT_ID") or _secrets.token_hex(8)     # other code may answer differently
+
+
+def _idle_key(c, stores, *more):
+    """What a job's answer hangs on, as text: how many records each of `stores` holds and the rev of the last change to
+    it (every write takes a new one), `more`, and this deployment. Ask before reading the lists: a change that lands
+    while they are read then makes the next run look, and is not missed."""
+    now = c.execute("SELECT store, COUNT(*), MAX(rev) FROM records WHERE store IN (%s) GROUP BY store"
+                    % ",".join("?" * len(stores)), stores).fetchall()
+    return json.dumps([_DEPLOYMENT, more, sorted(list(r) for r in now)])
+
+
+def _idle_answer(c, job, key):
+    """What `job` answered when it last found nothing to do, if `key` is still what it was then; else None."""
+    row = c.execute("SELECT v FROM sys WHERE k=?", ("idle:" + job,)).fetchone()
+    note = json.loads(row[0]) if row else {}
+    return note["answer"] if note.get("key") == key and 0 <= now_ms() - note["at"] < _IDLE_MS else None
+
+
+def _idle_keep(job, key, answer):
+    """Leave the note. Only for a run that had nothing to do: one that was paused, out of calls for the day or not
+    answered has to look again. A database that takes no writes costs the note, not the answer."""
+    try:
+        with _lock:
+            c = db()
+            try:
+                c.execute("INSERT INTO sys(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                          ("idle:" + job, json.dumps({"key": key, "at": now_ms(), "answer": answer})))
+                c.commit()
+            finally:
+                c.close()
+    except Exception as e:
+        print("the %s job could not note that it had nothing to do: %s" % (job, type(e).__name__))
 
 
 def _save_readings(c, reviews_by_id, readings, model):
@@ -4298,6 +4367,10 @@ def review_ai_tick(call=None):
     with _lock:
         c = db()
         try:
+            seen = _idle_key(c, ("rbreviews", "rbreviewai", "aimeta"))
+            idle = _idle_answer(c, "reviews", seen)
+            if idle:
+                return 200, idle
             reviews = _store_rows(c, "rbreviews")
             readings = _store_rows(c, "rbreviewai")
             meta = _store_rows(c, "aimeta").get("rv-batch")
@@ -4383,6 +4456,7 @@ def review_ai_tick(call=None):
         return 200, out
 
     # 3. A few new reviews: read one chunk now.
+    nothing = not todo and not out["batch"]          # nothing to read, and no batch to come back for
     if todo:
         with _lock:
             c = db()
@@ -4408,6 +4482,8 @@ def review_ai_tick(call=None):
             todo = todo[len(chunk):] if got else todo
     out["pending"] = len(todo)
     out["done"] = sum(1 for r in reviews.values() if review_ai.has_text(r)) - len(todo) - len(in_batch)
+    if nothing:
+        _idle_keep("reviews", seen, out)
     return 200, out
 
 
@@ -4425,10 +4501,14 @@ def names_ai_tick(call=None):
     with _lock:
         c = db()
         try:
+            seen = _idle_key(c, ("rbassign", "rbalias", "rbaliasai", "drivers", "buses", "dutylog"))
+            idle = _idle_answer(c, "names", seen)
+            if idle:
+                return 200, idle
             assign = list(_store_rows(c, "rbassign").values())
             aliases = _store_rows(c, "rbalias")
             answers = _store_rows(c, "rbaliasai")
-            crew = [d for d in _store_rows(c, "drivers").values() if (d.get("status") or "active") == "active"]
+            crew = [d for d in _store_rows(c, "drivers", photos=False).values() if (d.get("status") or "active") == "active"]
             ctx = crew_trace.Context([], [], [], list(_store_rows(c, "buses").values()),
                                      list(_store_rows(c, "dutylog").values()), [], [])
         finally:
@@ -4446,6 +4526,7 @@ def names_ai_tick(call=None):
         todo.append({"pair": pair, "cands": cands, "nights": nights, "eh": eh})
     todo.sort(key=lambda it: -it["nights"])
     out = {"ok": True, "asked": 0, "confirmed": 0, "generic": 0, "suggested": 0}
+    nothing = not todo
     if todo:
         key = "names:%s" % datetime.utcnow().strftime("%Y-%m-%d")
         with _lock:
@@ -4493,6 +4574,8 @@ def names_ai_tick(call=None):
                 c.close()
         todo = todo[len(items):]
     out["pending"] = len(todo)
+    if nothing:
+        _idle_keep("names", seen, out)
     return 200, out
 
 
@@ -4513,6 +4596,10 @@ def gate_ai_tick(call=None):
     with _lock:
         c = db()
         try:
+            seen = _idle_key(c, ("gatechecks", "gateai"))
+            idle = _idle_answer(c, "gate", seen)
+            if idle:
+                return 200, idle
             checks = list(_store_rows(c, "gatechecks").values())
             readings = _store_rows(c, "gateai")
         finally:
@@ -4576,6 +4663,8 @@ def gate_ai_tick(call=None):
         if dup or any(v["verdict"] != "ok" for v in items.values()):
             out["flagged"] += 1
     out["pending"] = max(0, len(todo) - out["checked"])
+    if not todo:
+        _idle_keep("gate", seen, out)
     return 200, out
 
 
@@ -4632,8 +4721,13 @@ def core_ai_tick(call=None):
     with _lock:
         c = db()
         try:
-            jobs = list(_store_rows(c, "jobcards").values())
-            parts = _store_rows(c, "parts")
+            seen = _idle_key(c, ("jobcards", "coreai"))
+            idle = _idle_answer(c, "core", seen)
+            if idle:
+                return 200, idle
+            # core_ai.returns_of is the rule. The SQL leaves out the cards no part was returned on, which is most of them.
+            jobs = list(_store_rows(c, "jobcards", _find(c) + "(replace(data, ?, ''), ?)>0",
+                                    ('"coreReturns": []', '"coreReturns"')).values())
             readings = _store_rows(c, "coreai")
         finally:
             c.close()
@@ -4660,9 +4754,9 @@ def core_ai_tick(call=None):
                     break
                 c.execute("INSERT INTO aiusage(k,n) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET n=excluded.n", (key, n + 1))
                 c.commit()
+                part = _store_row(c, "parts", str(cr.get("partId") or ""))
             finally:
                 c.close()
-        part = parts.get(cr.get("partId") or "")
         image = gate_ai.image_block(cr["photo"])
         reading, err = None, None
         if image:
@@ -4693,6 +4787,8 @@ def core_ai_tick(call=None):
         out["checked"] += 1
         out["flagged"] += 1 if rec["flags"] else 0
     out["pending"] = max(0, len(todo) - out["checked"])
+    if not todo:
+        _idle_keep("core", seen, out)
     return 200, out
 
 
@@ -4711,9 +4807,11 @@ def report_ai_tick(call=None):
     with _lock:
         c = db()
         try:
+            seen = _idle_key(c, ("driverreports", "reportai"))
+            idle = _idle_answer(c, "reports", seen)
+            if idle:
+                return 200, idle
             reports = list(_store_rows(c, "driverreports").values())
-            buses = _store_rows(c, "buses")
-            jobs = list(_store_rows(c, "jobcards").values())
             readings = _store_rows(c, "reportai")
         finally:
             c.close()
@@ -4728,6 +4826,17 @@ def report_ai_tick(call=None):
         todo.append(r)
     todo.sort(key=lambda r: -(r.get("at") or 0))
     out = {"ok": True, "drafted": 0, "unsafe": 0}
+    if not todo:
+        out["pending"] = 0
+        _idle_keep("reports", seen, out)
+        return 200, out
+    with _lock:
+        c = db()
+        try:
+            buses = _store_rows(c, "buses")
+            jobs = list(_store_rows(c, "jobcards", photos=False).values())
+        finally:
+            c.close()
     for r in todo[:AI_REPORT_PER_CALL]:
         with _lock:
             c = db()
@@ -4783,6 +4892,18 @@ AI_COACH_DAILY_CALLS = int(os.environ.get("AI_COACH_DAILY_CALLS", "400"))
 COACH_DECIDERS = ("owner", "supervisor", "crewmanager")
 
 
+def _gps_between(c, frm, to):
+    """SQL, and its arguments, for the GPS events of [frm, to), out of the hundreds of thousands there are.
+
+    Whoever reads them compares `at` again: that is the rule, and the SQL only leaves out what cannot meet it. `at` stands
+    in the text of a record as 13 digits, and those compare as text as they do as numbers; a record that spells it any
+    other way is read. ingest_gps stamps an event as it comes in, after it happened, so one stamped before `frm` is older
+    than `frm`. Two days are left for a tracker whose clock runs ahead; one further ahead is what this cannot find."""
+    at = '{0}(data, \'"at": \')'.format(_find(c))
+    return ("updatedAt>=? AND ({0}=0 OR substr(data, {0}+6, 13){1} BETWEEN ? AND ?)"
+            .format(at, ' COLLATE "C"' if isinstance(c, _PgConn) else ""), (frm - 2 * 86400000, str(frm), str(to - 1)))
+
+
 def coach_ai_tick(call=None):
     """Draft this week's note for crew who have something in last week's facts, a few per call."""
     if not ANTHROPIC_API_KEY and call is None:
@@ -4792,13 +4913,19 @@ def coach_ai_tick(call=None):
     with _lock:
         c = db()
         try:
+            during, args = _gps_between(c, frm, to)
+            seen = _idle_key(c, _CREW_RV_STORES + ("drivers", "coachai", "incidents", "driverreports"), week, list(c.execute(
+                "SELECT COUNT(*), MAX(rev) FROM records WHERE store='gpsevents' AND " + during, args).fetchone()))
+            idle = _idle_answer(c, "coaching", seen)
+            if idle:
+                return 200, idle
             ix, ctx = _crew_review_index(c)
-            crew = [d for d in _store_rows(c, "drivers").values() if (d.get("status") or "active") == "active"]
-            notes = _store_rows(c, "coachai")
+            crew = [d for d in _store_rows(c, "drivers", photos=False).values() if (d.get("status") or "active") == "active"]
+            notes = _store_rows(c, "coachai", "id LIKE ?", ("co-%s-%%" % week,))
             incidents = list(_store_rows(c, "incidents").values())
-            gps = [e for e in _store_rows(c, "gpsevents").values() if frm <= (e.get("at") or 0) < to]
-            gates = list(_store_rows(c, "gatechecks").values())
-            reports = list(_store_rows(c, "driverreports").values())
+            gps = [e for e in _store_rows(c, "gpsevents", during, args).values() if frm <= (e.get("at") or 0) < to]
+            gates = list(_store_rows(c, "gatechecks", photos=False).values())
+            reports = list(_store_rows(c, "driverreports", photos=False).values())
         finally:
             c.close()
     todo, quiet = [], 0
@@ -4846,6 +4973,8 @@ def coach_ai_tick(call=None):
         out["drafted"] += 1
     out["pending"] = max(0, len(todo) - out["drafted"])
     out["nothingToSay"] = quiet
+    if not todo:
+        _idle_keep("coaching", seen, out)
     return 200, out
 
 
@@ -4927,7 +5056,7 @@ def agent_crew():
     with _lock:
         c = db()
         try:
-            crew = _store_rows(c, "drivers")
+            crew = _store_rows(c, "drivers", photos=False)
             buses = _store_rows(c, "buses")
         finally:
             c.close()
@@ -4960,7 +5089,7 @@ def agent_coaching(approved_since):
     with _lock:
         c = db()
         try:
-            notes = _store_rows(c, "coachai")
+            notes = _store_rows(c, "coachai", _find(c) + "(data, ?)>0", ('"approved"',))     # the rule is below
         finally:
             c.close()
     out = []
@@ -5084,7 +5213,7 @@ def _advisor_records(extra=()):
     with _lock:
         c = db()
         try:
-            stores = {st: _store_rows(c, st) for st in tuple(_ADV_STORES) + tuple(extra)}
+            stores = {st: _store_rows(c, st, photos=False) for st in tuple(_ADV_STORES) + tuple(extra)}
             _ix, ctx = _crew_review_index(c)
             if _ADV_RV_MEMO["key"] != _CREW_RV_MEMO["key"]:
                 ai = _store_rows(c, "rbreviewai")
@@ -5151,9 +5280,15 @@ def digest_tick(force=False, biz="Mahalaxmi Travels", call=None, now=None):
     week, frm, to = coach_ai.week_of(now)
     if not force and now < to + DIGEST_HOUR_IST * 3600000:
         return 200, {"ok": True, "week": week, "written": False, "why": "not Monday 07:00 yet"}
-    R = _advisor_records(extra=("digest", "reportai", "coreai"))
-    if ("dg-" + week) in R.raw["digest"] and not force:
+    with _lock:
+        c = db()
+        try:
+            written = _store_row(c, "digest", "dg-" + week) is not None
+        finally:
+            c.close()
+    if written and not force:
         return 200, {"ok": True, "week": week, "written": False, "why": "already written"}
+    R = _advisor_records(extra=("reportai", "coreai"))
     # The 7 days before it is written: on Monday 07:00 that is last week; a mid-week "Write now" is
     # the past 7 days. (Every tool counts back from now, so the two never disagree.)
     since, to = now - 7 * 86400000, now
@@ -5837,7 +5972,8 @@ def _other_live_crew(c, uid, rid):
 
     Read on the writer's connection, so a record written earlier in the same push counts; `rid`'s own
     stored copy does not, as the write being judged replaces it."""
-    for raw, in c.execute("SELECT data FROM records WHERE store='drivers' AND id<>?", (rid or "",)).fetchall():
+    for raw, in c.execute("SELECT data FROM records WHERE store='drivers' AND id<>? AND %s(data, ?)>0" % _find(c),
+                          (rid or "", json.dumps(uid))).fetchall():          # as _crew_record_for: the rule is below
         try:
             d = json.loads(raw)
         except Exception:
@@ -5889,7 +6025,7 @@ def rebuild_disabled_logins():
     with _lock:
         c = db()
         want, keep = set(), set()
-        for raw, in c.execute("SELECT data FROM records WHERE store='drivers'").fetchall():
+        for raw, in c.execute("SELECT %s FROM records WHERE store='drivers'" % _no_photos(c)).fetchall():
             try:
                 d = json.loads(raw)
             except Exception:
@@ -8183,7 +8319,7 @@ def bus_by_phone(phone):
     with _lock:
         c = db()
         rows = c.execute("SELECT id,data FROM records WHERE store='buses'").fetchall()
-        crew = c.execute("SELECT data FROM records WHERE store='drivers'").fetchall()
+        crew = c.execute("SELECT %s FROM records WHERE store='drivers'" % _no_photos(c)).fetchall()
         c.close()
     buses = {}
     for rid, raw in rows:
@@ -8535,7 +8671,6 @@ def echallan_lookup(rc_no):
 # b); until he answers, owner and supervisor, the roles that already see GPS history.
 BUS_TIMING_ROLES = ("owner", "supervisor")
 _BUS_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_BUS_STORES = ("gatechecks", "rbassign", "rbservices")
 _BUS_TWO_DAYS = datetime.fromtimestamp(2 * 86400) - datetime.fromtimestamp(0)
 
 
@@ -8577,7 +8712,11 @@ def bus_tick():
     with _lock:
         c = db()
         try:
-            rows = {name: _store_rows(c, name) for name in _BUS_STORES}
+            # A trip is looked up in redBus's list by its service and its date ("as-501-2026-12-23", bustime_assign), and
+            # only the trips of these dates are measured.
+            dates = ["%-" + d for d in bustime_jobs.trip_dates(now)]
+            rows = {"gatechecks": _store_rows(c, "gatechecks", photos=False), "rbservices": _store_rows(c, "rbservices"),
+                    "rbassign": _store_rows(c, "rbassign", " OR ".join(["id LIKE ?"] * len(dates)), dates)}
             out = bustime_jobs.tick(c, now, rows, defer_mail=True)
         except Exception as e:
             print("bus-timing tick failed: %s" % type(e).__name__, flush=True)
