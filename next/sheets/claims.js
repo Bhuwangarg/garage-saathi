@@ -76,7 +76,7 @@ var NextClaims = (function (root) {
     pcInsurerKept: { en: 'Kept for policy {policy} from now on.', hi: 'अब से पॉलिसी {policy} के लिए यही रहेगी।' },
     pcClaimAddress: { en: 'Claim address', hi: 'क्लेम का पता' },
     pcCopyTo: { en: 'Copy to', hi: 'कॉपी' },
-    pcCopyCompany: { en: 'and a copy to the company\'s mailbox', hi: 'और कंपनी के मेलबॉक्स को एक कॉपी' },
+    clCopyCompany: { en: 'A copy also goes to the company\'s mailbox.', hi: 'एक कॉपी कंपनी के मेलबॉक्स को भी जाती है।' },
     pcNotSet: { en: 'Not set', hi: 'तय नहीं' },
     pcChange: { en: 'Change', hi: 'बदलें' },
     pcWhen: { en: 'When and where', hi: 'कब और कहाँ' },
@@ -361,6 +361,9 @@ var NextClaims = (function (root) {
   }
   function setTitle(el, s) { var t = el.querySelector('.k-sheet-title'); if (t) t.textContent = s; }
   function setSub(el, s) { var t = el.querySelector('.k-sheet-sub'); if (t) t.textContent = s; }
+  /* While the first copy of the data is arriving (app.js ctx.arriving): what to say of it, '' once it is here and in a node
+     test of one file. `redraw`: the open sheet's own draw, called once when the copy is here. */
+  function arriving(ctx, redraw) { return ctx && ctx.arriving ? ctx.arriving(redraw) : ''; }
   function focusSel(el, sel) {
     var n = el && el.querySelector(sel);
     if (n && typeof n.focus === 'function') { try { n.focus(); } catch (e) { /* focus is a courtesy */ } }
@@ -598,6 +601,8 @@ var NextClaims = (function (root) {
             if (!v.asked) { v.asked = true; Promise.resolve(ctx.load(STORES)).then(draw, draw); }
             return;
           }
+          var coming = arriving(ctx, draw);
+          if (coming) { setSub(el, coming); paint(K.skeleton(4)); return; }
           var m = listModel(function (s) { return ctx.rows(s); }, ctx.now());
           setSub(el, listSub(m));
           paint(listBody(m, ctx, v));
@@ -622,7 +627,8 @@ var NextClaims = (function (root) {
     return null;
   }
   function slotSub(ctx) {
-    var claims = ctx.rows('claims'), n = 0, i;
+    var claims = ctx.rows('claims'), n = 0, i, coming = arriving(ctx);
+    if (coming) return coming;
     for (i = 0; i < claims.length; i++) if (claims[i] && CR().isOpen(claims[i])) n++;
     return n ? say('csCountOpen', { n: n }, n) : W.t('csNoOpen');
   }
@@ -712,7 +718,7 @@ var NextClaims = (function (root) {
     if (ins) {
       var cc = Array.isArray(ins.cc) ? ins.cc.filter(C.isAddress) : C.ccList(ins.cc).filter(C.isAddress), mail = text(ins.email);
       if (canNow('garageSetup')) head = { title: W.t('pcTo'), link: { label: W.t('pcChange'), act: 'clOpenInsurer', args: String(ins.id) } };
-      foot = c.linkState === 'kept' ? W.t('pcInsurerKept', { policy: policy }) + ' ' + W.t('pcCopyCompany') : W.t('pcCopyCompany');
+      foot = (c.linkState === 'kept' ? W.t('pcInsurerKept', { policy: policy }) + ' ' : '') + W.t('clCopyCompany');
       return groupHtml(head, [K.row({ title: W.t('pcInsurer'), right: text(ins.name) }),
                               K.row({ title: W.t('pcClaimAddress'), right: mail || W.t('pcNotSet') }),
                               K.row({ title: W.t('pcCopyTo'), sub: cc.length ? cc.join(', ') : W.t('pcNotSet') })], foot);
@@ -725,9 +731,9 @@ var NextClaims = (function (root) {
       var sel = '<label class="k-field sh-stack" for="cl-ins"><span class="k-field-l">' + esc(W.t('pcInsurerPick', { policy: policy })) + '</span>' +
         '<select class="in-sel" id="cl-ins" data-k-saved' + (on ? '' : ' disabled') + '>' + opts + '</select>' +
         (offline() ? '<p class="sh-fact">' + esc(W.t('shOffline')) + '</p>' : '') + '</label>';
-      return '<div class="in-form">' + groupHtml(head, [sel], W.t('pcCopyCompany')) + '</div>';
+      return '<div class="in-form">' + groupHtml(head, [sel], W.t('clCopyCompany')) + '</div>';
     }
-    return groupHtml(head, [K.row({ title: W.t('pcInsurer'), right: W.t('pcNotSet') })], W.t('pcCopyCompany'));
+    return groupHtml(head, [K.row({ title: W.t('pcInsurer'), right: W.t('pcNotSet') })], W.t('clCopyCompany'));
   }
 
   function whenRegion(c) {
@@ -1011,15 +1017,17 @@ var NextClaims = (function (root) {
         function drawAll() {
           if (c.closed) return;
           shownAny = true; clearTimeout(sk);
-          var body, foot = '', kind = c.fail ? 'fail' : kindOf(c);
+          /* while the first copy is arriving an accident that was told reads as one that was not, and one that is on its way as deleted */
+          var coming = c.fail ? '' : arriving(ctx, reloadAll), body, foot = '', kind = c.fail ? 'fail' : coming ? 'coming' : kindOf(c);
           if (kind === 'fail') body = failHtml();
+          else if (kind === 'coming') body = K.skeleton(4);
           else if (kind === 'gone') body = goneHtml();
           else if (kind === 'sending') body = K.hero({ label: W.t('pcStateSent'), tone: 'green' });
           else if (kind === 'told') body = toldBody(c);
           else if (kind === 'notclaimed') body = notClaimedBody(c);
           else { body = draftBody(c); foot = footHtml(c); }
           c.kind = kind;
-          setSub(el, kind === 'fail' || kind === 'gone' ? ' ' : (offline() ? asOf() : titleSub(c)));
+          setSub(el, coming || (kind === 'fail' || kind === 'gone' ? ' ' : (offline() ? asOf() : titleSub(c))));
           if (body !== c.lastBody) { h.update(body); c.lastBody = body; }
           paintFoot(foot);
           var f = focusAfter[incId];
@@ -1045,7 +1053,7 @@ var NextClaims = (function (root) {
           }
           setSub(el, offline() ? asOf() : titleSub(c));
         }
-        function reloadAll() { return load().then(function (r) { if (r) { drawAll(); if (kindOf(c) === 'draft' && !went(c)) { askPreview(); pollUploads(); } } }); }
+        function reloadAll() { return load().then(function (r) { if (r) { drawAll(); if (c.kind === 'draft' && !went(c)) { askPreview(); pollUploads(); } } }); }
         c.redraw = function (step) { if (step) focusAfter[incId] = step; c.lastBody = ''; return reloadAll(); };
         live[incId] = c.redraw;
 

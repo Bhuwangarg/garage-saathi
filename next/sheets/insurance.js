@@ -208,6 +208,9 @@ var NextInsuranceSheets = (function (root) {
     for (i = 0; i < l.length; i++) for (j = 0; j < want.length; j++) if (l[i] === want[j]) return true;
     return false;
   }
+  /* While the first copy of the data is arriving (app.js ctx.arriving): what to say of it, '' once it is here and in a node
+     test of one file. `redraw`: the open sheet's own draw, called once when the copy is here. */
+  function arriving(ctx, redraw) { return ctx && ctx.arriving ? ctx.arriving(redraw) : ''; }
   function failHtml() { return Kt().error({ title: W.t('poReadFail'), act: 'inRetry' }); }
 
   /* 2.8: Enter in a one-line box presses the sheet's primary button, as a click would */
@@ -591,7 +594,7 @@ var NextInsuranceSheets = (function (root) {
     var again = st.docState === 'failed' || st.docState === 'big';
     if (!R().canAttach(st)) {
       return '<div class="k-row" aria-disabled="true"><span class="k-tile-ic k-t-grey">' + icon('doc', 17) + '</span><span class="k-row-main"><span class="k-row-title">' + esc(W.t('poDocAttach')) +
-        '</span><span class="k-row-sub">' + esc(W.t('poDocNeedsNumber')) + '</span></span></div>';
+        '</span><span class="k-row-sub"><span class="sh-wrap">' + esc(W.t('poDocNeedsNumber')) + '</span></span></span></div>';
     }
     return '<label class="k-row in-file"><span class="k-tile-ic ' + (again ? 'k-t-red' : 'k-t-grey') + '">' + icon(again ? 'warning' : 'doc', 17) + '</span><span class="k-row-main"><span class="k-row-title' + (again ? ' k-tone-red' : '') + '">' +
       esc(again ? W.t('poDocNotSent') : W.t('poDocAttach')) + '</span><span class="k-row-sub">' + esc(again ? W.t('poDocAgain') : W.t('poDocNone')) + '</span></span>' +
@@ -631,7 +634,9 @@ var NextInsuranceSheets = (function (root) {
         K.group({ rows: [K.row({ title: W.t('poOldAppFix'), chevron: true, act: 'inCorrect' })] });
     }
     if (st.paper) out += factsHtml(st, d.users, pendingPolicy(st.record && st.record.id));
-    out += K.group({ head: W.t('poDoc'), rows: [docRow(st, d)] });
+    /* with no policy there is nothing to attach to, and no "Correct a mistake" on the page for the row to send anybody to: Add the policy takes the
+       document with it. The same of a bus off the road whose paper has no number. */
+    if (Rr.canAttach(st) || (st.paper && st.state !== 'offroad')) out += K.group({ head: W.t('poDoc'), rows: [docRow(st, d)] });
     rows = [];
     if (st.state !== 'offroad') {
       if (st.paper) rows.push(K.row({ title: W.t('poCorrect'), chevron: true, act: 'inCorrect' }));
@@ -672,9 +677,12 @@ var NextInsuranceSheets = (function (root) {
           if (v.closed) return;
           v.drawn = true;
           clearTimeout(timer);
-          var body, foot = '';
-          if (d === 'fail' || unreadNow()) {
+          var body, foot = '', bad = d === 'fail' || unreadNow(), coming = bad ? '' : arriving(ctx, draw);
+          setSub(el, coming || W.t('insurance'));
+          if (bad) {
             body = failHtml();
+          } else if (coming) {
+            body = K.skeleton(4);                                     /* "No policy recorded" may only be one that has not come */
           } else if (!d || !d.bus) {
             /* a discard takes the row off the device until the next pull brings the server's: not "gone" until then (2.6) */
             body = v.waiting ? K.skeleton(4) : goneHtml();
@@ -900,7 +908,7 @@ var NextInsuranceSheets = (function (root) {
         function draw() {
           var b = body();
           if (!b || !root.NextInsurance) return;
-          var info = root.NextInsurance.body(b, ctx, 'sheet');
+          var info = root.NextInsurance.body(b, ctx, 'sheet', draw);
           if (info && info.sub) setSub(h.el, info.sub);
         }
         subscribe(v, draw);

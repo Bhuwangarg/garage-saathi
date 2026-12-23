@@ -1079,7 +1079,7 @@ function textsOf(mod, cache, role) {
 }
 const EXPECT = {
   'insurance:b2': ['RJ14 PB 1386 \u00b7 Insurance', 'Insurance expired 12 days ago. No newer policy is recorded. In hand: Vajid, since 4 December.', '12d'],
-  'claim:i3': ['Accident, RJ14 PB 1386, Anil Gone: insurer not told', '12 hours late. the insurer gives 48 hours. No insurer chosen yet: 48 hours assumed.', '12h'],
+  'claim:i3': ['Accident, RJ14 PB 1386, Anil Gone: insurer not told', '12 hours late. The insurer gives 48 hours. No insurer chosen yet: 48 hours assumed.', '12h'],
   'quietClaim:i4': ['Claim TST-0001, AR06 A 6485: nothing for 20 days', 'Claim number in. Last written 17 November by Vajid.', '20d'],
   'quietClaim:i5': ['Claim on RJ14 PA 1023: look again today', 'Told. Last written 2 December by Vajid. Note: Ask the surveyor for the photos again', '5d'],
   'claim:i2': ['Accident, RJ14 PA 1023, Anil Gone: insurer not told', '38 hours left to tell the insurer. Accident 7 December, ' + tm(NOW - 10 * HOUR) + '. No insurer chosen yet: 48 hours assumed.', '38h'],

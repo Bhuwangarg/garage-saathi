@@ -80,10 +80,12 @@ var NextInsurers = (function (root) {
     for (i = 0; i < l.length; i++) for (j = 0; j < names.length; j++) if (l[i] === names[j]) return true;
     return false;
   }
-  function readGarage() {
+  /* No row while the first copy of the data is arriving (app.js ctx.arriving) is one that is not here yet: null then, and `again` is
+     called when it is. A list drawn from it said "No insurers yet", and one saved on it took the place of the whole list. */
+  function readGarage(ctx, again) {
     var D = root.DB;
     if (!D || typeof D.get !== 'function' || unreadNow(['meta'])) return Promise.reject(new Error('unread'));
-    return Promise.resolve(D.get('meta', 'garage')).then(function (g) { return g || { key: 'garage' }; });
+    return Promise.resolve(D.get('meta', 'garage')).then(function (g) { return g || (ctx.arriving && ctx.arriving(again) ? null : { key: 'garage' }); });
   }
   function failHtml() { return Kt().error({ title: W.t('shCouldNot', [W.t('meIns')]), act: 'inRetry' }); }
 
@@ -196,9 +198,13 @@ var NextInsurers = (function (root) {
             if (v.timer) root.clearTimeout(v.timer);
             v.timer = root.setTimeout(function () { v.timer = null; if (!v.closed && v.token === mine) put(K.skeleton(4)); }, SKELETON_AFTER);
           }
-          readGarage().then(function (g) { if (v.token === mine) draw(g); }, function () { if (v.token === mine) draw(false); });
+          readGarage(ctx, again).then(function (g) {
+            if (v.token !== mine) return;
+            if (g) draw(g); else if (!v.closed) put(K.skeleton(4));
+          }, function () { if (v.token === mine) draw(false); });
         }
-        subscribe(v, function () { load(false); });
+        function again() { load(false); }
+        subscribe(v, again);
         watchLine(v, function () { if (!v.closed && v.shown !== null && !el.querySelector('[data-act="inRetry"]')) paintFoot(); });
         K.on(el, 'inRetry', function () { load(true); });
         K.on(el, 'inOpen', function (b) { root.App.swap(h, 'insurer', { id: String(b.args) }, { el: b }); });
@@ -322,8 +328,9 @@ var NextInsurers = (function (root) {
           var mine = ++v.token;
           if (v.timer) root.clearTimeout(v.timer);
           v.timer = root.setTimeout(function () { v.timer = null; if (!v.closed && v.token === mine) h.update(K.skeleton(4)); }, SKELETON_AFTER);
-          Promise.resolve(ctx.load(['buses'])).then(function () { return readGarage(); }).then(function (g) {
+          Promise.resolve(ctx.load(['buses'])).then(function () { return readGarage(ctx, load); }).then(function (g) {
             if (v.token !== mine) return;
+            if (!g) { if (!v.closed) h.update(K.skeleton(4)); return; }
             if (unreadNow(['buses'])) { draw(false); return; }
             draw(g);
           }, function () { if (v.token === mine) draw(false); });

@@ -196,6 +196,9 @@ the second's body: it is not wired, and nothing comes back (`next/kit.js` `openS
 drawn from a list that has buses in it.** The answer is kept per (the three row arrays, today's date), so three places
 asking in one draw cost one pass.
 
+The tab and the sidebar are drawn before anybody has opened Insurance, and the office starts on People, which reads no
+policy: the screen's `count` asks for the three stores itself, once for each copy in memory.
+
 ### 2.5 `next/insurewords.js` (global `InsureWords`): codes in, words out
 
 `Insure` and `ClaimRules` answer in codes on purpose. One file turns them into words, so the Inbox, the list and the claim
@@ -278,6 +281,7 @@ Only what differs from this table is written again in section 4.
 |---|---|
 | Not permitted | `Kit.empty({ icon: 'lock', title: shNoOpen, sub: shAsk })`, no footer. Every sheet function tests its cap first, whoever opened it |
 | Loading | Nothing for 150 ms, then `Kit.skeleton(4)`. A sheet opened from a list already has its rows and never shows this |
+| The first copy of the records is still arriving (`ctx.arriving`, `next/app.js`) | `Kit.skeleton(4)` and that word as the sub-line, in the list, a bus's policy, the claims, a claim and the insurers; drawn by itself when the copy is here. A bus whose policy has not come reads "No policy recorded", a claim that was told as one that was not, and an insurer added to a list that has not come would take its place (`ClaimRules.writeGarage` refuses that write) |
 | Could not read the device | `Kit.error({ title, act: 'inRetry' })`. It wins over loading |
 | The record is gone | Policy: `Kit.empty({ icon: 'bus', title: rtBusGone })`. Claim: `pcGone` with `doc`. No footer |
 | Offline | Reading: the sheet's sub-line becomes `poAsOf`. Writing: section 4 says which single control is off; the rest works |
@@ -440,7 +444,7 @@ Data: `Insure.load(busId)`, then `Insure.stateOf`.
 | 3. In hand | group, one row, icon `clock` amber, title `poInHandLine`, sub the note; right a `k-link` button `poHandClear` |
 | 4. Old app's date | When `st.oldAppDates`: `p.in-warn` with `poOldAppWhy`, and a row `poOldAppFix` (opens `insForm` mode `correct`) |
 | 5. Policy in force | head `poInForce`; `.n4-card.in-facts` with a `dl.gp-kv`: `poInsurer`, `poNumber`, `poPeriodH`, `poPremium`, `poIdv`, `poCover`, `poEnteredBy` (`poByOn`). A fact that is not known has no line. Then `p.in-warn` `poMissing` when something is missing. Badge `shNotSent` in the head while it waits |
-| 6. Document | group head `poDoc`, one row: sent `poDocOpen` (icon `doc`, chevron, opens `policyDoc`); sending `poDocSending`; failed or too big `poDocNotSent`, red, with `poDocAgain`; none `poDocAttach`, sub `poDocNone`. Attaching here is a `label.k-row.in-file` with a hidden file box; it calls `Insure.attachDoc` at once. No number yet (`Insure.canAttach` false): the row is off and its sub is `poDocNeedsNumber` |
+| 6. Document | group head `poDoc`, one row: sent `poDocOpen` (icon `doc`, chevron, opens `policyDoc`); sending `poDocSending`; failed or too big `poDocNotSent`, red, with `poDocAgain`; none `poDocAttach`, sub `poDocNone`. Attaching here is a `label.k-row.in-file` with a hidden file box; it calls `Insure.attachDoc` at once. No number yet (`Insure.canAttach` false): the row is off and its sub is `poDocNeedsNumber`, wrapped. No policy at all: no such group, for `poAdd` takes the document with it |
 | 7. Actions | group: `poCorrect` (only with a policy), `poHandMark` (only when it is expired or soon, and not yet in hand), `poOffBtn`. Each with a chevron. Off the road: none of these |
 | 8. Earlier policies | group head `poEarlier`; a row each: title the number or `poNoNumber`, sub the period, badge `poRemoved` grey when removed; with a document it opens it. 10, then `shMore` |
 | Footer | One primary, control `ins-renew`: `poRenew` with a policy; `poAdd` without; `poBackOn` when off the road (writes at once, toast `poBackOnDone`) |
@@ -549,14 +553,14 @@ Each block is a region `data-cl-r="<name>"`, so it can be replaced alone.
 | `state` | group, one row, icon `clock`: title the hours (`pcHoursLeft`, `pcUnderHour`, `pcHoursLate`), icon tile red when late, else amber; sub `pcStateDraft`, then `clKept` after the first keep. With no insurer, `attClaimNoIns` as the group's foot | |
 | `suggest` | When a suggestion waits: `fl-icard` with `pcSuggestLine`. Owner: two buttons `pcMarkNot` (opens `claimNot` with the reason filled in) and `pcClaimIt` (clears it, toast `pcClaimingIt`). Supervisor, his own: `pcSuggestMine` and `pcSuggestDrop` (toast `pcSuggestDropped`) | |
 | `stop` | group head `pcStopTitle`, a row per `ClaimRules.stoppersOf`, icon `warning` amber, title the stop's words, wrapped, sub the fix's own words, chevron when there is one (table below) | |
-| `to` | group head `pcTo`. Linked: rows `pcInsurer`, `pcClaimAddress` (none: `pcNotSet`), `pcCopyTo`, the last wrapped; foot `pcCopyCompany`; head link `pcChange` (cap `garageSetup`) opens `insurer`. Not linked: `.in-sel#cl-ins` under `pcInsurerPick`, first option `pcInsurerPickPh`; a choice links the policy number for good and the foot says `pcInsurerKept`. Offline the choice is `disabled` with `shOffline` under it | insurer |
+| `to` | group head `pcTo`. Linked: rows `pcInsurer`, `pcClaimAddress` (none: `pcNotSet`), `pcCopyTo`, the last wrapped; foot `clCopyCompany`; head link `pcChange` (cap `garageSetup`) opens `insurer`. Not linked: `.in-sel#cl-ins` under `pcInsurerPick`, first option `pcInsurerPickPh`; a choice links the policy number for good and the foot says `pcInsurerKept`. Offline the choice is `disabled` with `shOffline` under it | insurer |
 | `when` | group head `pcWhen`: `.in-two` `pcDate`, `pcTime`; stack field `pcPlace`, placeholder `pcPlacePh`, 200; foot `pcSrcWhen` until the date or time is changed | date, time, place |
 | `what` | group head `pcWhat`, `textarea.me-text#cl-note`, 5 rows, 2,000 characters | what happened |
 | `att` | group head `pcAttach`, a `label.k-row` each: `.cl-att-i` picture or `doc` icon, title (`pcAttDamage`, `pcAttPaper`, `pcAttLicFront`, `pcAttLicBack`), sub, `input.cl-tick`. Sub: `pcAttLicWhy`, `pcAttSending`, `pcAttTooBig`. Not held: no tick box; `pcAttNotHeld`, for a licence and for an Insurance paper with no document held. Last row `label.k-row.in-file` `pcAttAdd`, until 12 damage photos. A licence picture is not fetched until it is ticked | ticks, photos |
 | `facts` | Two `.n4-card.in-facts` with `gp-kv`, heads `pcBus` and `pcDriver`: `pcReg`, `pcMake`, `pcChassis`, `pcEngine`, `pcPolicy`, then `pcPolicyRuns`; `pcDriverName`, `pcLicNo`, `pcLicExp`, or `pcNoLicence` as `in-warn`; no record of him: `pcNoDriverRec`. A value not held says `pcNotRecorded`. Read only: they are the records' own | |
 | `mail` | group head `pcMail`: row `pcSubject`; `details.cl-more` with `pcSeeMail`, `pre.cl-mail`. Waiting `pcMailWait`, offline `pcMailOffline` | |
 | `other` | group, two rows: `pcToldBtn` (control `cl-told`, opens `claimTold`), and, unless a suggestion waits, `pcNotClaim` for who holds `notClaim` or `pcSuggest` for who holds only `suggestNotClaim` (opens `claimNot`) | |
-| Footer | Above the button: the result of the last Send, or `pcExpiredWhy`, as `p.in-warn` (`in-warn-bad` for a failure). Button primary, control `cl-send`: two lines in `.cl-send`: "Send to {insurer}" (`pcSendNoAddress`; `clSendExpired` when the policy had run out; `pcSendNoInsurer` with none), then the address in `.cl-send-b`. Hint: the first reason of `ClaimRules.whyNot`, then `pcAskAgain` as a `k-link` when asking again may help | |
+| Footer | Above the button: the result of the last Send, or `pcExpiredWhy` (`pcBeginsWhy` when the only policy recorded begins after the accident), as `p.in-warn` (`in-warn-bad` for a failure). Button primary, control `cl-send`: two lines in `.cl-send`: "Send to {insurer}" (`pcSendNoAddress`; `clSendExpired` when the policy had run out or had not begun; `pcSendNoInsurer` with none), then the address in `.cl-send-b`. Hint: the first reason of `ClaimRules.whyNot`, then `pcAskAgain` as a `k-link` when asking again may help | |
 
 **Why Send is off**, from `ClaimRules.whyNot`, one at a time: `noPermission` `pcWhyPerm`; `offline` `pcWhyOffline`; `mailNotSet` `clWhyNoMail`;
 `noInsurer` `pcWhyNoInsurer`; `noAddress` `pcStopNoAddress`; `stopped` the stop's own words; `checking` `pcWhyChecking`; `noPreview` `pcWhyNoPreview`
@@ -684,7 +688,7 @@ the item where v2's is (`claim`: late is 1, else 3; `insurance`: expired 1, else
 
 | Kind | Title | Sub | A press opens |
 |---|---|---|---|
-| `claim` | `attClaimT`, `attClaimTNoBus` | `attClaimLate` or `attClaimLeft` (insurer unknown: `attClaimTheInsurer`), then `attClaimNoIns` | `claim` |
+| `claim` | `attClaimT`, `attClaimTNoBus` | `attClaimLate` or `attClaimLeft` (insurer unknown: `attClaimInsurerFirst` or `attClaimTheInsurer`), then `attClaimNoIns` | `claim` |
 | `insurance`, one bus | registration and `insurance` | `attInsExpired`, `attInsToday`, `attInsSoon` or `poSubNoExpiry`, then `attInsHand` | `insForm` renew |
 | `insurance`, the counted row | `attInsNoneT` | `attInsNoneWhy`, `attInsNoneA`, `attInsNoneB` | `insWalk` |
 | `quietClaim` | `attClaimQuiet`, `attClaimLook`; no claim number yet: `attClaimQuietNoNo`, `attClaimLookNoNo` | `attClaimQuietWhy`, or `attClaimLookNote` | `claim` |
@@ -1057,7 +1061,7 @@ text throws at load, which is the tripwire. The long dash and the middle dot in 
 | `pcInsurerKept` | Kept for policy {policy} from now on. | अब से पॉलिसी {policy} के लिए यही रहेगी। |
 | `pcClaimAddress` | Claim address | क्लेम का पता |
 | `pcCopyTo` | Copy to | कॉपी |
-| `pcCopyCompany` | and a copy to the company's mailbox | और कंपनी के मेलबॉक्स को एक कॉपी |
+| `clCopyCompany` | A copy also goes to the company's mailbox. | एक कॉपी कंपनी के मेलबॉक्स को भी जाती है। |
 | `pcNotSet` | Not set | तय नहीं |
 | `pcChange` | Change | बदलें |
 | `pcWhen` | When and where | कब और कहाँ |
@@ -1097,6 +1101,7 @@ text throws at load, which is the tripwire. The long dash and the middle dot in 
 | `pcSendNoInsurer` | Send to the insurer | बीमा कंपनी को भेजें |
 | `pcSendNoAddress` | Send to {insurer} | {insurer} को भेजें |
 | `pcExpiredWhy` | The Insurance paper ran out on {expiry}, before the accident on {date}. | बीमा कागज़ {expiry} को खत्म हो गया था, दुर्घटना ({date}) से पहले। |
+| `pcBeginsWhy` | This policy starts on {start}, after the accident on {date}. The one before it is not recorded here. | यह पॉलिसी {start} से शुरू होती है, दुर्घटना ({date}) के बाद। इससे पहले की पॉलिसी यहाँ दर्ज नहीं है। |
 | `pcSending` | Sending to {insurer}... | {insurer} को भेज रहे हैं... |
 | `pcSentToast` | Sent to {insurer} | {insurer} को भेजा गया |
 | `pcAlreadySent` | Sent by {name} at {time}. | {name} ने {time} बजे भेजा। |
@@ -1304,6 +1309,7 @@ text throws at load, which is the tripwire. The long dash and the middle dot in 
 | `attClaimLeft` | {0} to tell {1}. Accident {2}, {3}. | {1} को बताने के लिए {0}। दुर्घटना {2}, {3}। |
 | `attClaimLate` | {0}. {1} gives {2} hours. | {0}। {1} {2} घंटे देती है। |
 | `attClaimTheInsurer` | the insurer | बीमा कंपनी |
+| `attClaimInsurerFirst` | The insurer | बीमा कंपनी |
 | `attClaimNoIns` | No insurer chosen yet: 48 hours assumed. | अभी बीमा कंपनी नहीं चुनी: 48 घंटे माने गए। |
 | `attClaimQuiet` | Claim {claimNo}, {reg}: nothing for {n} days | क्लेम {claimNo}, {reg}: {n} दिन से कुछ नहीं |
 | `attClaimQuietNoNo` | Claim on {reg}: nothing for {n} days | {reg} का क्लेम: {n} दिन से कुछ नहीं |

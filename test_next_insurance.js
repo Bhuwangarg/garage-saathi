@@ -225,6 +225,29 @@ check('number(): null before a pull, with an unread store, with no buses; expire
   assert.strictEqual(r.zero, 0, 'a list with buses in it and every one insured is a true 0');
 });
 
+const N_ASKS = 'the tab\'s number before Insurance was ever opened (the office starts on People): its stores are asked for once, and it is there';
+check(N_ASKS, async (page) => {
+  const r = await page.evaluate(async function () {
+    H.reset('office');
+    delete S.cache.policies; delete S.cache.meta;
+    var was = Cache.load, asked = [], count = App.registry().screens.insurance.count, out = {};
+    Cache.load = function (n) { asked.push(n.slice().sort().join()); return H.sleep(20).then(function () { return was(n); }); };
+    out.first = count(H.ctx()); count(H.ctx());
+    await H.sleep(120);
+    out.then = count(H.ctx()); count(H.ctx());
+    out.asked = asked;
+    S.cache = { buses: S.cache.buses };                                          /* somebody else signs in: a new copy in memory */
+    count(H.ctx()); await H.sleep(120);
+    out.again = asked.length;
+    Cache.load = was;
+    return out;
+  });
+  assert.strictEqual(r.first, 0, 'no number yet');
+  assert.strictEqual(r.then, 4, 'the number, without the page having been opened');
+  assert.deepStrictEqual(r.asked, ['meta,policies'], 'asked once, for what was missing');
+  assert.strictEqual(r.again, 2, 'and once more for the next person\'s copy');
+});
+
 check('TRIPWIRE: a store marked unread draws no 0 anywhere (the screen, the sheet, the Fleet row)', async (page) => {
   const r = await page.evaluate(async function () {
     H.reset('owner');
@@ -673,7 +696,8 @@ check('policy: each state has its own hero and footer', async (page) => {
   assert.ok(/^Add/.test(r.b2.foot), 'no policy: Add. ' + JSON.stringify(r.b2));
   assert.ok(/Off road/i.test(r.b5.label) && /^Back on/.test(r.b5.foot), JSON.stringify(r.b5));
   assert.ok(/Not seen/.test(r.b8.text), 'not seen is said on top of the state');
-  assert.ok(!/Correct a mistake/.test(r.b2.rows.join('|')), 'nothing to correct when there is no policy');
+  assert.ok(!/Correct a mistake/.test(r.b2.text), 'nothing to correct when there is no policy, and no row that says to use it');
+  assert.ok(!/Attach/.test(r.b2.text) && /Attach/.test(r.b3.text), 'no policy: nothing to attach a document to');
   assert.ok(!/Mark in hand/.test(r.b5.text), 'off the road: no in-hand');
   assert.ok(/Open the policy/.test(r.b4.text), 'a bus with a document opens it');
 });
@@ -1027,6 +1051,8 @@ const RF = 'a device read that fails is "could not read" with a way to try again
 const SC = 'next/screens/insurance.js', SH = 'next/sheets/insurance.js';
 const MUTANTS = [
   { name: 'number() ignores whether a sync has landed', file: SC, from: 'if (!info || !info.lastSyncAt) return null;', to: 'if (!info) return null;', red: 'number(): null before a pull, with an unread store, with no buses; expired plus none after' },
+  { name: 'the tab does not ask for its stores', file: SC, from: 'count: function (ctx) { askFor(ctx); return', to: 'count: function (ctx) { return', red: N_ASKS },
+  { name: 'the tab asks for its stores at every draw', file: SC, from: 'if (askedFor === c || ', to: 'if (', red: N_ASKS },
   { name: 'number() draws 0 for no buses', file: SC, from: 'if (!liveBuses(c).length) return null;', to: '', red: 'number(): null before a pull, with an unread store, with no buses; expired plus none after' },
   { name: 'an unread store is read as loaded', file: SC, from: "if (un[STORES[i]]) return 'fail';", to: '', red: 'TRIPWIRE: a store marked unread draws no 0 anywhere (the screen, the sheet, the Fleet row)' },
   { name: 'the list is drawn behind the walk', file: SC, from: 'if (mount && walkOpen) {', to: 'if (false) {', red: 'a sync during the walk: a real sync (App.onData) leaves the form node, the cursor and the list behind alone; the list is drawn once when the walk closes' },
@@ -1045,6 +1071,7 @@ const MUTANTS = [
   ,{ name: 'the form hint is never the rule\'s reason', file: SH, from: 'if (!f.saving) setPrimary(el, !!reason, reason ? IW().formWhy(reason) : \'\');', to: "if (!f.saving) setPrimary(el, !!reason, '');", red: 'form: each reason is the hint, the first one in Insure\'s order; a press on a disabled Save puts the cursor in the field' }
   ,{ name: 'Renew fills in last year\'s premium', file: SH, from: 'vals: R().valuesFor(m, st, d.garage, online, null) });', to: "vals: Object.assign(R().valuesFor(m, st, d.garage, online, null), { premium: '5000' }) });", red: 'form: Renew fills in nothing of last year\'s (number, premium, IDV); the old figures are only said' }
   ,{ name: 'the form stays open after a save', file: SH, from: "        h.close();\n        ctx.redraw();\n      });\n    }, function () {\n      f.saving = false;", to: "        ctx.redraw();\n      });\n    }, function () {\n      f.saving = false;", red: 'form: Save writes through Insure, says it once, closes; offline it says it is on the phone' }
+  ,{ name: 'a bus with no policy has a dead document row', file: SH, from: "if (Rr.canAttach(st) || (st.paper && st.state !== 'offroad')) out", to: 'out', red: 'policy: each state has its own hero and footer' }
   ,{ name: 'an expired policy is drawn as none', file: SH, from: "h = { label: W.t('poBExpired'), value:", to: "h = { label: W.t('poBNone'), value:", red: 'policy: each state has its own hero and footer' }
   ,{ name: 'a refused save can be let go offline', file: SH, from: "b('inRefAgain', 'inRefAgain', false) + b('inRefLeave', 'inRefLeave', !online)", to: "b('inRefAgain', 'inRefAgain', false) + b('inRefLeave', 'inRefLeave', false)", red: 'policy: a refused save as the office (two buttons) and the owner (one); letting go needs a connection, entering again does not' }
   ,{ name: 'in hand drops the note', file: SH, from: "R().markInHand(busId, note ? note.value : '')", to: "R().markInHand(busId, '')", red: 'policy: in hand is written through Insure and shown; back on the road writes at once' }
@@ -1053,7 +1080,7 @@ const MUTANTS = [
   ,{ name: 'a word is asked for and not registered', file: SH, from: "W.t('poStop')", to: "W.t('poStopX')", red: 'words: every id the two files ask W.t for is registered with English and Hindi, and every id they name has Hindi' }
   ,{ name: 'a landed sync redraws the walk\'s form', file: SH, from: "if (w.closed) return;\n          var rows = refusalRows(ctx), i;", to: "if (w.closed) return;\n          if (w.cur) h.update(walkBody(w.cur));\n          var rows = refusalRows(ctx), i;", red: 'a sync during the walk: a real sync (App.onData) leaves the form node, the cursor and the list behind alone; the list is drawn once when the walk closes' }
   ,{ name: 'a landed sync moves the cursor', file: SH, from: "if (w.closed) return;\n          var rows = refusalRows(ctx), i;", to: "if (w.closed) return;\n          var nn = el.querySelector('#in-num'); if (nn && nn.setSelectionRange) nn.setSelectionRange(0, 0);\n          var rows = refusalRows(ctx), i;", red: 'a sync during the walk: a real sync (App.onData) leaves the form node, the cursor and the list behind alone; the list is drawn once when the walk closes' }
-  ,{ name: 'the policy read failure is drawn as gone', file: SH, from: "if (d === 'fail' || unreadNow()) {\n            body", to: "if (d === 'fail') {\n            body", red: RF }
+  ,{ name: 'the policy read failure is drawn as gone', file: SH, from: "bad = d === 'fail' || unreadNow(),", to: "bad = d === 'fail',", red: RF }
   ,{ name: 'the form read failure is drawn as gone', file: SH, from: "if (d === 'fail' || unreadNow()) { h.update(failHtml()); setFoot", to: "if (d === 'fail') { h.update(failHtml()); setFoot", red: RF }
   ,{ name: 'the document read failure is drawn as gone', file: SH, from: 'if (unreadNow()) { h.update(failHtml()); return; }', to: '', red: RF }
   ,{ name: 'the document read failure has no retry act', file: SH, from: "return Kt().error({ title: W.t('poReadFail'), act: 'inRetry' });", to: "return Kt().error({ title: W.t('poReadFail') });", red: RF }

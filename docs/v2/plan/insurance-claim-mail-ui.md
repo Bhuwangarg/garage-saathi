@@ -296,6 +296,9 @@ attachment rows grow to hold their 56 px thumbnail (they are never windowed).
   दुर्घटना ({1}) से पहले।"), and Send's own words become "Policy ran out {expiry}. Send anyway to {insurer}
   ({address})" (`pcSendExpired`, [HI DRAFT] "पॉलिसी {0} को खत्म हो गई थी। फिर भी {1} ({2}) को भेजें"). No second
   dialog. The button keeps `.btn-primary`: the choice is his, and the words carry the warning.
+- **The only policy recorded begins after the accident date** (23 Dec; insurance-tracker-contract.md 12.2): the same place and
+  mark, "This policy starts on {start}, after the accident on {date}. The one before it is not recorded here."
+  (`pcBeginsWhy`, [HI DRAFT] "यह पॉलिसी {start} से शुरू होती है, दुर्घटना ({date}) के बाद। इससे पहले की पॉलिसी यहाँ दर्ज नहीं है।"), and Send's words become "Policy starts {start}. Send anyway to {insurer} ({address})" (`pcSendBegins`, [HI DRAFT] "पॉलिसी {start} से शुरू होती है। फिर भी {insurer} ({address}) को भेजें").
 - **Attachments larger than the mail limit:** 2.1 part 8. The limit and the sizes come from the server (listed at the
   end): while it has not answered, nothing is said; Send is not held for it.
 
@@ -440,7 +443,7 @@ its band set per row (below). Who: holders of `sendClaim`. Built once per index,
   DRAFT] "{1} को बताने के लिए {0}। दुर्घटना {2}, {3}।"), `{hours left}` from 2.2.
 - **Reason, late:** "{hours late}. {insurer} gives {window} hours." (`attClaimLate`, [HI DRAFT] "{0}। {1} {2} घंटे
   देती है।").
-- With no insurer linked, `{insurer}` is "the insurer" (`attClaimTheInsurer`, [HI DRAFT] "बीमा कंपनी") and the sub ends
+- With no insurer linked, `{insurer}` is "the insurer" (`attClaimTheInsurer`; `attClaimInsurerFirst` where it begins the sentence, [HI DRAFT] "बीमा कंपनी") and the sub ends
   "No insurer chosen yet: 48 hours assumed." (`attClaimNoIns`, [HI DRAFT] "अभी बीमा कंपनी नहीं चुनी: 48 घंटे माने
   गए।").
 - **Figure (act):** the hours, `figureOf(hours, 'attUnitH')` ("31 h"); late, the hours late with the same unit, the

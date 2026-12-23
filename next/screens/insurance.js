@@ -59,6 +59,9 @@ var NextInsurance = (function (root) {
   function has(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); }
   function isNum(n) { return typeof n === 'number' && isFinite(n); }
   function cacheNow() { return (root.S && root.S.cache) || {}; }
+  /* While the first copy of the data is arriving (app.js ctx.arriving): what to say of it, '' once it is here. A bus that has come
+     before its policy would stand under "No policy recorded", so no bus is drawn until then. */
+  function arriving(ctx, redraw) { return ctx.arriving ? ctx.arriving(redraw) : ''; }
 
   /* ===== what has been read ================================================================================== */
 
@@ -103,6 +106,16 @@ var NextInsurance = (function (root) {
     var l = Rr.listOf(function (store) { return c[store] || []; }, now), n = l.counts.expired + l.counts.none;
     memo = { b: c.buses, p: c.policies, m: c.meta, day: day, val: n };
     return n;
+  }
+
+  /* The number's stores asked for, once for each copy in memory (S.cache is a new one at every sign-in). The tab and the sidebar are drawn
+     before anybody has opened Insurance: the office starts on People, which reads no policy, and had no number until it came here. */
+  var askedFor = null;
+  function askFor(ctx) {
+    var c = cacheNow();
+    if (askedFor === c || readState() !== 'loading' || typeof ctx.load !== 'function') return;
+    askedFor = c;
+    Promise.resolve(ctx.load(STORES.filter(function (n) { return !Array.isArray(c[n]); }))).then(function () { ctx.redraw(); }, function () { askedFor = null; });
   }
 
   /* ===== the walk is open: this list is behind =============================================================== */
@@ -273,16 +286,18 @@ var NextInsurance = (function (root) {
     Promise.resolve(s.ctx.load(want)).then(function () { s.loading = false; s.ctx.redraw(); }, function () { s.loading = false; s.ctx.redraw(); });
   }
 
-  /* -> { n, offline }: how many buses (null when not read), for the sheet's own sub-line */
-  function body(el, ctx, frame) {
+  /* -> { n, offline }: how many buses (null when not read), for the sheet's own sub-line. `again`: the sheet's own draw, for the
+     moment the first copy is here (a screen is drawn again by itself) */
+  function body(el, ctx, frame, again) {
     var K = Kt(), s = el.__in, mount = s ? el.querySelector('[data-in-root]') : null;
     if (!s || !mount) { s = el.__in = newState(frame); mount = null; }
-    s.ctx = ctx; s.frame = frame;
+    s.ctx = ctx; s.frame = frame; s.again = again || s.again;
     if (mount && walkOpen) {                                  /* a form is open over this list: it is drawn once when the walk closes */
       if (behind.indexOf(el) < 0) behind.push(el);
       return s.info || { n: null, offline: false };
     }
-    var rs = readState(), c = cacheNow(), buses = rs === 'ready' ? liveBuses(c) : [], mode = rs === 'ready' && !buses.length ? 'empty' : rs;
+    var rs = readState(), c = cacheNow(), buses = rs === 'ready' ? liveBuses(c) : [], coming = rs === 'fail' ? '' : arriving(ctx, s.again);
+    var mode = coming ? 'loading' : rs === 'ready' && !buses.length ? 'empty' : rs;
     if (mode !== s.mode || !mount) {                          /* a different shape: the whole body, and the search starts empty */
       el.innerHTML = shell(frame);
       s.r = {}; s.mode = mode; s.q = '';
@@ -299,7 +314,8 @@ var NextInsurance = (function (root) {
     if (offline) {
       var at = root.Sync && root.Sync.info ? (root.Sync.info() || {}).lastSyncAt : null;
       sub = isNum(at) ? IW().say('poAsOf', { time: IW().time(at) }) : W.t('shOffline');
-    } else if (n !== null) sub = IW().say('poCountBuses', { n: n }, n);
+    } else if (coming) sub = coming;
+    else if (n !== null) sub = IW().say('poCountBuses', { n: n }, n);
     info.sub = sub;
     var u = ctx.user || {};
     if (frame === 'screen') put(el, s, 'head', K.header({ title: W.t('insurance'), sub: sub, avatar: { id: u.id, name: u.name } }));
@@ -311,7 +327,7 @@ var NextInsurance = (function (root) {
     if (mode === 'loading') {
       put(el, s, 'counts', countsHtml(null));
       put(el, s, 'secs', K.skeleton(6));
-      load(el, s);
+      if (rs === 'loading') load(el, s);
       return info;
     }
     if (mode === 'fail') { put(el, s, 'secs', K.error({ title: W.t('poReadFail'), act: 'inRetry' })); return info; }
@@ -345,7 +361,7 @@ var NextInsurance = (function (root) {
   if (typeof App !== 'undefined') {
     App.screen('insurance', {
       word: 'insurance', icon: 'shield', render: render,
-      count: function (ctx) { return number(ctx) || 0; },
+      count: function (ctx) { askFor(ctx); return number(ctx) || 0; },
       controls: { insurance: { id: 'ins-fill', where: 'screen' } }
     });
     App.slot('busesTop', busesRow());

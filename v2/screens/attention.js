@@ -265,6 +265,7 @@
     attClaimLeft: { en: '{0} to tell {1}. Accident {2}, {3}.', hi: '{1} को बताने के लिए {0}। दुर्घटना {2}, {3}।' },  // NEW (draft)
     attClaimLate: { en: '{0}. {1} gives {2} hours.', hi: '{0}। {1} {2} घंटे देती है।' },  // NEW (draft)
     attClaimTheInsurer: { en: 'the insurer', hi: 'बीमा कंपनी' },  // NEW (draft)
+    attClaimInsurerFirst: { en: 'The insurer', hi: 'बीमा कंपनी' },  // the same at the head of a sentence
     attClaimNoIns: { en: 'No insurer chosen yet: 48 hours assumed.', hi: 'अभी बीमा कंपनी नहीं चुनी: 48 घंटे माने गए।' },  // NEW (draft)
     /* insurance-tracker-ui.md section 5.1: the insurance rows. Hindi drafts for the owner ([HI DRAFT] in the spec). Named
      * slots, filled after translation by put(). The unit is the noun beside the figure's number, so it carries no {n}
@@ -1032,8 +1033,8 @@
       const it = items[i];
       const who = it.driver || '';
       const t = it.reg ? fill('attClaimT', [it.reg, who]) : fill('attClaimTNoBus', [who]);
-      const ins = it.insurer || say('attClaimTheInsurer');
       const h = it.h;
+      const ins = it.insurer || say(h && h.late ? 'attClaimInsurerFirst' : 'attClaimTheInsurer');
       let sub = '';
       if (h && h.late) sub = fill('attClaimLate', [C.hoursWords(h), ins, String(it.window)]);
       else if (h) sub = fill('attClaimLeft', [C.hoursWords(h), ins, dateName(it.from), clockTime(it.from)]);

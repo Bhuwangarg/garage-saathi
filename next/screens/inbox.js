@@ -106,6 +106,7 @@ var NextInbox = (function (root) {
     attClaimLeft: { en: '{0} to tell {1}. Accident {2}, {3}.', hi: '{1} को बताने के लिए {0}। दुर्घटना {2}, {3}।' },
     attClaimLate: { en: '{0}. {1} gives {2} hours.', hi: '{0}। {1} {2} घंटे देती है।' },
     attClaimTheInsurer: { en: 'the insurer', hi: 'बीमा कंपनी' },
+    attClaimInsurerFirst: { en: 'The insurer', hi: 'बीमा कंपनी' },
     attClaimNoIns: { en: 'No insurer chosen yet: 48 hours assumed.', hi: 'अभी बीमा कंपनी नहीं चुनी: 48 घंटे माने गए।' },
     attClaimQuiet: { en: 'Claim {claimNo}, {reg}: nothing for {n} days', hi: 'क्लेम {claimNo}, {reg}: {n} दिन से कुछ नहीं' },
     attClaimQuietNoNo: { en: 'Claim on {reg}: nothing for {n} days', hi: '{reg} का क्लेम: {n} दिन से कुछ नहीं' },
@@ -559,7 +560,7 @@ var NextInbox = (function (root) {
     for (var i = 0; i < items.length; i++) {
       var it = items[i], who = it.driver || '', h = it.h, late = !!(h && h.late);
       var title = it.reg ? W.t('attClaimT', [it.reg, who]) : W.t('attClaimTNoBus', [who]);
-      var ins = it.insurer || W.t('attClaimTheInsurer'), sub = '';
+      var ins = it.insurer || W.t(late ? 'attClaimInsurerFirst' : 'attClaimTheInsurer'), sub = '';      /* the late line begins a sentence with it */
       if (late) sub = W.t('attClaimLate', [IW().hours(h), ins, String(it.window)]);
       else if (h) sub = W.t('attClaimLeft', [IW().hours(h), ins, dateName(it.from), clock(it.from)]);
       if (!it.insurer) sub = (sub ? sub + ' ' : '') + W.t('attClaimNoIns');

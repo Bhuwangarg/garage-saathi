@@ -78,7 +78,7 @@ function load(o) {
       return Promise.resolve(r);
     }
   };
-  sb.Sync = { info: () => ({ status: o.offline ? 'offline' : 'synced' }), now: () => NOW, kick: () => { h.kicks++; },
+  sb.Sync = { info: () => ({ status: o.offline ? 'offline' : 'synced', lastSyncAt: o.synced || null }), now: () => NOW, kick: () => { h.kicks++; },
               ownPhoto: (s, r, f, v) => v === 'data:mine', markTaken: (r, f, v) => h.marks.push([r.id, f, v]),
               queuePhoto: (s, id, f, v) => h.queue.push([s, id, f, v]) };
   KEYS = Object.keys(sb.ClaimRules);
@@ -497,6 +497,18 @@ const garageCheck = async (src) => {
 };
 check('9.8 the insurers and the links: the garage row whole, and never from a cut copy', garageCheck);
 mutant('9.8a the garage row written back from a cut copy', "if (g0 && g0._redacted) throw new Error('a copy without its money fields');", '', garageCheck);
+// Whoever has just signed in has no garage row until the first copy is here: a new one would have gone to the server with one insurer in it, in place of the list.
+const firstCopyCheck = async (src) => {
+  const coming = load({ src, rows: rows({ meta: [] }) });
+  let refused = 0;
+  for (const go of [() => coming.C.saveInsurer({ id: 'ins-c', name: 'Third' }, 'T9'), () => coming.C.linkPolicy('N', 'ins-a')]) { try { await go(); } catch (e) { refused++; } }
+  same([refused, coming.puts], [2, []], 'a garage row was made on a device whose own had not come yet');
+  const whole = load({ src, rows: rows({ meta: [] }), synced: NOW });
+  await whole.C.saveInsurer({ id: 'ins-c', name: 'Third' }, null);
+  same([whole.last().key, whole.last().insurers.map((x) => x.name)], ['garage', ['Third']], 'a garage that has none yet can have its first');
+};
+check('9.9 no insurer is saved on a garage row that has not come yet', firstCopyCheck);
+mutant('9.9a a garage row made while the first copy is arriving', "if (!g0 && firstCopyComing()) throw new Error('the settings have not arrived yet');", '', firstCopyCheck);
 
 /* ====================================================================== *
  * 10. nothing in it draws, and nothing in it is left unheld

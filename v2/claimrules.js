@@ -828,12 +828,20 @@
     if (S && typeof S.queuePhoto === 'function') { try { S.queuePhoto('claims', rec.id, 'photos', data); } catch (e) { /* still on the claim */ } }
   }
 
+  /* No garage row on a device whose first copy is still arriving is a row that has not come yet. One written then went to the
+   * server with the insurer typed here and no other: it kept every other setting, and lost the list (measured, 23 Dec 2026). */
+  function firstCopyComing() {
+    var S = sync(), i = null;
+    try { i = S && typeof S.info === 'function' ? S.info() : null; } catch (e) { i = null; }
+    return !!i && !i.lastSyncAt;
+  }
   // meta/garage read again, only the insurers part (and a link) changed, written back whole (UI 5.3 "The write").
   function writeGarage(change) {
     var D = db();
     if (!D || typeof D.put !== 'function') return Promise.reject(new Error('no database'));
     return get('meta', 'garage').then(function (g0) {
       if (g0 && g0._redacted) throw new Error('a copy without its money fields');
+      if (!g0 && firstCopyComing()) throw new Error('the settings have not arrived yet');
       var g = g0 ? copy(g0) : { key: 'garage' };
       g.key = 'garage';
       change(g);
