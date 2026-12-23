@@ -272,8 +272,9 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       await line(me, set, 'late');
       await crew(p, 'person', 'seam-d1');
       await press(p, go);
-      await hurried(p, async () => { await asks(p, 'Give ' + named + ' a new PIN?'); await yes(p); await until(() => dead(p, go), 2000); });
-      check('L4 a PIN is being made, and the row says so', /Working/.test(await text(p, go)) && await dead(p, go), await text(p, go));
+      /* looked at in one moment: the call is hurried, and on a slow machine it had given up between one look and the next */
+      const busy = await hurried(p, async () => { await asks(p, 'Give ' + named + ' a new PIN?'); await yes(p); return until(() => p.evaluate((q) => { const e = document.querySelector(q); return !!e && e.getAttribute('aria-disabled') === 'true' && /Working/.test(e.innerText); }, go), 2000); });
+      check('L4 a PIN is being made, and the row says so', busy, await text(p, go));
       const w1 = await asks(p, 'No answer came');
       check('L4 the server hangs: it is said that no answer came, that the PIN may be working and what to do', w1.startsWith(MAY), { w1, said: await said(p) });
       check('L4 ...no PIN is shown, and the row is there to be pressed again', !(await p.$(sheet('pinOnce'))) && await free(p, go) && await isPin(his, old), await top(p));
