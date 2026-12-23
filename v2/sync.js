@@ -772,7 +772,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   const saveRefetch = () => { try { if (refetch.length) ls.setItem('v2Refetch', JSON.stringify(refetch)); else ls.removeItem('v2Refetch'); } catch (e) { /* next tick */ } };
   function addRefetch(storeName) {
     if (!STORES.includes(storeName) || refetch.some((j) => !j.key && j.store === storeName && j.rev === 0)) return;
-    refetch = refetch.filter((j) => j.store !== storeName).concat([{ store: storeName, rev: 0 }]);
+    // The newest first: a record just taken off the device is missed now; one of a store's whole re-read can wait a tick.
+    refetch = [{ store: storeName, rev: 0 }].concat(refetch.filter((j) => j.store !== storeName));
     saveRefetch();
   }
 
@@ -3141,15 +3142,14 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * snapshot says which of its fields are ours, so nothing could be put back on top, and the push then carried the
    * server's own copy home as this device's change. Left as it is, its push is where the two meet: the later save
    * stands, and the person whose change does not is told. A tick pushes first, so it is one saved while the pull was on
-   * its way, or in another tab. Not under a refusal: that change has been told, and the copy may land. Nor the office's
-   * insurance links on the garage row: that change says itself what it is, and it goes on top of the copy that comes, as
-   * its papers do on a bus (PullApply.insuranceSave).
-   *   So does a change of a policy whose last day somebody has corrected since: the copy that comes says that this one is
-   * history, and a premium put back on top of that went home as part of it, with nobody told. The server refuses it. */
+   * its way, or in another tab. Not under a refusal: that change has been told, and the copy may land.
+   *   So it is with a change of a policy whose last day somebody has corrected since: the copy that comes says that this
+   * one is history, and a premium put back on top of that went home as part of it, with nobody told. The server refuses
+   * it, and its author is told. */
   const retired = (store, theirs, ours) => store === 'policies' && !!(theirs && theirs._deleted) && !ours._deleted;
   const meetsAtPush = (key, owed, local, theirs) => {
-    const i = key.indexOf('|'), store = key.slice(0, i);
-    return (!(DB.rFields || {})[store] || retired(store, theirs, local)) && owed(key) && !quarantine[key] && !PullApply.insuranceSave(store, key.slice(i + 1), local);
+    const store = key.slice(0, key.indexOf('|'));
+    return (!(DB.rFields || {})[store] || retired(store, theirs, local)) && owed(key) && !quarantine[key];
   };
 
   async function applyEachInTurn(rows, touched, bases, onStored, onFailed, onMerge, onConflict, onSteps, onLeftOut, dg, again) {
@@ -3568,7 +3568,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     try {
       const had = parseJson(ls.getItem('v2Stores'), null) || STORES.filter((s) => s !== 'policies' && s !== 'claimnotes');
       const fresh = STORES.filter((s) => had.indexOf(s) < 0);
-      if (lastRev > 0) fresh.forEach(addRefetch);
+      if (lastRev > 0) fresh.reverse().forEach(addRefetch);
       if (fresh.length || !ls.getItem('v2Stores')) ls.setItem('v2Stores', JSON.stringify(STORES));
     } catch (e) { /* storage full: at the next start */ }
   }

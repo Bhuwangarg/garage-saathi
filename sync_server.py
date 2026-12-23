@@ -8505,8 +8505,8 @@ def _insurance_active(now):
         finally:
             c.close()
     gps = [{"reg": v.get("reg") or k, "lastPing": v.get("lastPing")} for k, v in list(LIVE_GPS.items())]
-    off = {p.get("busId") for p in rows["policies"] if p.get("kind") == "off" and p.get("on") is True}
-    active = insurance_jobs.active_buses(rows["buses"], rows["fuel"], rows["rbassign"], gps, now, off=off)
+    active = insurance_jobs.active_buses(rows["buses"], rows["fuel"], rows["rbassign"], gps, now,
+                                         off=insurance_jobs.marked_off(rows["policies"]))
     return active, rows["buses"], rows["policies"]
 
 
@@ -8627,7 +8627,7 @@ def insurance_tick(now=None, send=None):
     try:
         active, buses, policies = _insurance_active(now)
         # A bus marked not on the road has no policy to renew, whatever its paper says (contract §4.1.6, step 1).
-        off = {p.get("busId") for p in policies if p.get("kind") == "off" and p.get("on") is True}
+        off = insurance_jobs.marked_off(policies)
         active = [a for a in active if a["busId"] not in off]
         with _lock:
             c = db()

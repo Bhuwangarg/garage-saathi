@@ -653,6 +653,10 @@
     docs.push({ type: PAPER_TYPE, number: o.number, expiry: o.expiry, photo: o.photo });
     return docs;
   }
+  function asBefore(was, d) {
+    return !!was && !!d && was !== d && text(was.type) === text(d.type) && text(was.number) === text(d.number) && dayOf(was.expiry) === dayOf(d.expiry) &&
+      text(was.photo) === text(d.photo) && !was.removedAt === !d.removedAt && paperVer(was) === paperVer(d);
+  }
   /* The document's bytes, while they wait (contract 8): the record carries them, MARKED as this phone's in the same write
    * (Sync.markTaken, before DB.putMany), and only then are they put on the queue. A send between the two never sees
    * unmarked bytes, so it never carries them. */
@@ -721,6 +725,10 @@
       // Renew, the walk and Add write a NEW paper (or move the same number's forward): the old paper is never removed.
       var docs = paperDocsSaved(bus.docs, { oldNumber: correcting ? text(st.paper.number) : '', paper: st.paper,
                                             had: correcting, number: number, expiry: msOf(expiry), photo: kept, who: who, now: t });
+      // A paper with its number, its day and its picture as they were stays as it was: written anew it went as changed (a
+      // `photo` it never had, midnight for the hour it was stored with), and a premium typed on an old copy put the old last
+      // day back over a renewal under the same number.
+      docs = docs.map(function (d, i) { return asBefore((bus.docs || [])[i], d) ? bus.docs[i] : d; });
       var nextBus = partOf(copy(bus));
       nextBus.docs = docs;
       // The record. A correction keeps what it does not change; anything else starts from the same term if stored.

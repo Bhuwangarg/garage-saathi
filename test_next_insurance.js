@@ -702,6 +702,24 @@ check('policy: each state has its own hero and footer', async (page) => {
   assert.ok(/Open the policy/.test(r.b4.text), 'a bus with a document opens it');
 });
 
+check('policy: a new document the server did not take: said on this phone, beside the one before it, which still opens', async (page) => {
+  const r = await page.evaluate(async function () {
+    var out = {};
+    for (const id of ['b4', 'b3']) {
+      H.reset('office', function (f) { f.policies.forEach(function (p) { if (p.kind === 'policy' && p.busId === id) p._refusedHere = { pdf: ['1-2'] }; }); });
+      for (const bus of ['b4', 'b3']) {
+        await H.open('policy', { busId: bus }); await H.sleep(100);
+        var el = H.topEl();
+        out[id + ' ' + bus] = { open: H.qa('[data-act="inDocOpen"]', el).length, again: H.qa('.k-row-title.k-tone-red', el).map(function (n) { return n.textContent; }), pick: H.qa('#in-pfile', el).length };
+        Kit.sheet.close(); await H.sleep(350);
+      }
+    }
+    return out;
+  });
+  assert.deepStrictEqual(r['b4 b4'], { open: 1, again: ['Document not sent'], pick: 1 }, 'the bus it was put on');
+  assert.deepStrictEqual(r['b3 b4'], { open: 1, again: [], pick: 0 }, 'another bus with a document: the document, and nothing else');
+});
+
 check('policy: a refused save as the office (two buttons) and the owner (one); letting go needs a connection, entering again does not', async (page) => {
   const r = await page.evaluate(async function () {
     var out = {};
@@ -1072,6 +1090,8 @@ const MUTANTS = [
   ,{ name: 'Renew fills in last year\'s premium', file: SH, from: 'vals: R().valuesFor(m, st, d.garage, online, null) });', to: "vals: Object.assign(R().valuesFor(m, st, d.garage, online, null), { premium: '5000' }) });", red: 'form: Renew fills in nothing of last year\'s (number, premium, IDV); the old figures are only said' }
   ,{ name: 'the form stays open after a save', file: SH, from: "        h.close();\n        ctx.redraw();\n      });\n    }, function () {\n      f.saving = false;", to: "        ctx.redraw();\n      });\n    }, function () {\n      f.saving = false;", red: 'form: Save writes through Insure, says it once, closes; offline it says it is on the phone' }
   ,{ name: 'a bus with no policy has a dead document row', file: SH, from: "if (Rr.canAttach(st) || (st.paper && st.state !== 'offroad')) out", to: 'out', red: 'policy: each state has its own hero and footer' }
+  ,{ name: 'a document not taken is not said beside the one before it', file: SH, from: " || st.docRefused, open = '';", to: ", open = '';", red: 'policy: a new document the server did not take: said on this phone, beside the one before it, which still opens' }
+  ,{ name: 'a document not taken hides the one before it', file: SH, from: 'if (!again) return open;', to: "if (!again) return open; open = '';", red: 'policy: a new document the server did not take: said on this phone, beside the one before it, which still opens' }
   ,{ name: 'an expired policy is drawn as none', file: SH, from: "h = { label: W.t('poBExpired'), value:", to: "h = { label: W.t('poBNone'), value:", red: 'policy: each state has its own hero and footer' }
   ,{ name: 'a refused save can be let go offline', file: SH, from: "b('inRefAgain', 'inRefAgain', false) + b('inRefLeave', 'inRefLeave', !online)", to: "b('inRefAgain', 'inRefAgain', false) + b('inRefLeave', 'inRefLeave', false)", red: 'policy: a refused save as the office (two buttons) and the owner (one); letting go needs a connection, entering again does not' }
   ,{ name: 'in hand drops the note', file: SH, from: "R().markInHand(busId, note ? note.value : '')", to: "R().markInHand(busId, '')", red: 'policy: in hand is written through Insure and shown; back on the road writes at once' }

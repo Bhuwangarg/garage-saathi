@@ -171,6 +171,18 @@ for order in ([T1, T2], [T2, T1]):
     got = act(order, gps=[{"reg": "RJ14TG4677", "lastPing": NOW}])
     check("...neither fuelled nor written so: the lowest id (%s first)" % order[0]["id"], [r["busId"] for r in got] == ["b-1"], got)
 
+# One record marked as the duplicate of the other (kind 'off', reason 'duplicate'): it is not the bus, though people fuel it.
+MARK = {"id": "off-b-a", "kind": "off", "busId": "b-a", "on": True, "reason": "duplicate"}
+for order in ([P_OK, P_SHORT], [P_SHORT, P_OK]):
+    got = act(order, [fill("b-a", NOW - DAY)], gps=PING, off=J.marked_off([MARK]))
+    check("...one marked as a duplicate and fuelled: the other (%s first)" % order[0]["id"], [r["busId"] for r in got] == ["b-z"], got)
+    got = act(order, [fill("b-a", NOW - DAY)], gps=PING, off=J.marked_off([dict(MARK, on=False)]))
+    check("...the mark taken off again: the one with fuel (%s first)" % order[0]["id"], [r["busId"] for r in got] == ["b-a"], got)
+got = act([P_SHORT], [fill("b-a", NOW - DAY)], off=J.marked_off([MARK]))
+check("...marked, and the only record there is: still that one, so that the page can say why", [r["busId"] for r in got] == ["b-a"], got)
+check("a mark of the wrong kind, off, or without a bus marks nothing",
+      J.marked_off([dict(MARK, kind="hand"), dict(MARK, on=False), dict(MARK, on="yes"), dict(MARK, busId=None), dict(MARK, busId=["b-a"])]) == set())
+
 # ------------------------------------------------------------------ 3. which reminders are due
 print("\n3. due_reminders: 45 days, then 15")
 

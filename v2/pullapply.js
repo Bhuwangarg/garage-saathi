@@ -387,9 +387,9 @@
      * collision belongs.
      *
      * v2/db.js keeps a snapshot only for the stores that say what they changed
-     * (contract §4.7). A pending `parts` or `meta` edit written over here pushed the
-     * server's own data back, so v2/sync.js hands this no copy of such a record while
-     * a change of it waits: the two meet at the push (meetsAtPush there). */
+     * (contract §4.7). A pending edit of any other, a part's count, written over here
+     * pushed the server's own data back, so v2/sync.js hands this no copy of such a
+     * record while a change of it waits: the two meet at the push (meetsAtPush there). */
     const names = Array.isArray(fields) ? fields : [];
     /* An unredaction is not an edit of ours and the local copy is strictly less
      * information, so putting its fields back would write a stripped value over a

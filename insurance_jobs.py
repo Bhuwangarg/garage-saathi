@@ -59,12 +59,17 @@ def _day_no(ms):
     return int((ms + _IST_MS) // DAY_MS)
 
 
+def marked_off(policies):
+    """The ids of the bus records marked as no bus on the road: sold, scrapped, a duplicate."""
+    return {p["busId"] for p in policies
+            if p.get("kind") == "off" and p.get("on") is True and isinstance(p.get("busId"), str)}
+
+
 def active_buses(buses, fuel, rbassign, gps, now_ms, days=ACTIVE_DAYS, off=()):
     """The buses seen in the last `days` days, one row per registration, sorted by it:
     {busId, reg, sources, lastSeen}. busId is None for a bus that is running and has no live record.
 
-    `buses`, `fuel` and `rbassign` are records; `gps` is {reg, lastPing}; `off` is the ids of the records marked as no
-    bus on the road ("Duplicate record", "Sold")."""
+    `buses`, `fuel` and `rbassign` are records; `gps` is {reg, lastPing}; `off` is marked_off()'s."""
     seen = {}                                   # reg -> {source: the latest ms it was seen there}
 
     def saw(reg, source, at):

@@ -285,10 +285,17 @@ SEEN = "_insuranceSeen"
 STALE = "stale"
 
 
+def _links_of(garage):
+    """Which insurer each policy is with, of the stored garage row. A value that is no such list reads as none: raised
+    here, one bad row kept every record from the office."""
+    links = garage.get("policyInsurer")
+    return dict(links) if isinstance(links, dict) else {}
+
+
 def part_seen(store, data):
     """{policy number: expiry} of a bus's Insurance papers, or the garage row's links. None: the row has no such part."""
     if store == "meta":
-        return dict(data.get("policyInsurer") or {}) if data.get("key") == "garage" else None
+        return _links_of(data) if data.get("key") == "garage" else None
     out = {}
     for d in data.get("docs") if isinstance(data.get("docs"), list) else []:
         if v2_perms.is_insurance_paper(d) and not d.get("removedAt"):
@@ -316,7 +323,7 @@ def part_write(store, rid, data, stored, actor, now_ms, newer):
         return (None, why) if why else (dict(stored, docs=docs), None)
     if "policyInsurer" not in data:
         return dict(stored), None
-    links, had = data["policyInsurer"], stored.get("policyInsurer") or {}
+    links, had = data["policyInsurer"], _links_of(stored)
     why = claim_mail.policy_links_problem(links)
     if why:
         return None, why
@@ -621,7 +628,7 @@ def guard_claim_tracking(data, actor, old, told, now_ms):
     if old_suggest:
         data["notClaimSuggest"] = suggest
     if isinstance(suggest, dict):
-        data["notClaimSuggest"] = {"why": suggest["why"]}
+        data["notClaimSuggest"] = {"why": suggest.get("why")}
         if suggesting:
             _stamp(data["notClaimSuggest"], ("by", "at"), actor, now_ms)
         else:

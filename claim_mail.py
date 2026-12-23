@@ -231,7 +231,7 @@ def licence_of(driver):
 
 def insurers_of(garage):
     lst = (garage or {}).get("insurers")
-    return [i for i in lst if isinstance(i, dict) and i.get("id")] if isinstance(lst, list) else []
+    return [i for i in lst if isinstance(i, dict) and isinstance(i.get("id"), str) and i["id"]] if isinstance(lst, list) else []
 
 
 def _record_of(paper, policies):

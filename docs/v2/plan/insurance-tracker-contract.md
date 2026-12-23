@@ -188,6 +188,8 @@ Three kinds of record share the store, told apart by `kind` and by the id's pref
                                           A LIST of one, not a string, so the photo queue's joined-field machinery
                                           (v2/sync.js JOINED) keeps a waiting PDF's bytes off the wire and puts them
                                           back after a pull. Empty or absent = no PDF. A picture never goes here
+                                          (since the owner answers §3 it does). A stored one stays until another is
+                                          there: a push that leaves it empty keeps it (§12.3)
   how           "walk" | "add" | "renew" | "correct" | null      informational: which form wrote it
   renews        "po-..." | null           on a renewal, the record it follows
   correctedFrom "po-..." | null           on a correction that moved the expiry, the record it replaces (§4.1.3)
@@ -227,6 +229,9 @@ one, else none. Its kind is `pdf` when it came from `record.pdf`, else `image`.
   that exists on that bus (stored, or in the same push, either order); any other delete is refused (`a policy is history: ...`).
 - A number changed on a correction is round 9's "changed number" on the paper (one paper, not two). The record keeps
   its id when the expiry did not change.
+- **What somebody else typed on the old term goes along** (2026-12-23): where the new record has no premium, IDV, cover or
+  document, the server gives it the stored old one's, for the phone that corrected the day may not have had it. An edit of
+  the old term that comes after the correction is refused (v2 contract §4.7, "A policy whose last day was corrected").
 
 A renewal under the **same number** (UI 12.3) is a new record (new expiry, new id), so the earlier term's record is
 kept. The paper is keyed by type and number (round 9), so there it is one paper whose expiry moves forward; that is
@@ -348,7 +353,10 @@ The walk's Save and next, Add, Renew and Correct write on the device in **one `D
 transaction, one outbox entry per record, one dirty mark per store):
 
 1. `buses/<busId>` with the Insurance paper changed as round 9's write does (the bus re-read in the same transaction
-   is the frontend's `DB.patch`-or-`putMany` choice; the paper rule is `paperDocsSaved`);
+   is the frontend's `DB.patch`-or-`putMany` choice; the paper rule is `paperDocsSaved`). **A paper whose number, last day
+   and picture nobody typed is left exactly as it was** (2026-12-23): written anew, with midnight for the hour it had, it
+   went as changed, and a premium typed with no signal put the last day of before back over a renewal under the same
+   number;
 2. `policies/po-<busId>-<expiry>` (and the old id's tombstone, on a correction that moved the expiry);
 3. `policies/hand-<busId>` with `on: false`, when the mark was on (renew, add).
 
@@ -368,9 +376,11 @@ On the server each record is judged on its own; there is no cross-record transac
 
 The walk re-reads each bus from the device before drawing it (UI 3). It does not pull per bus. After each Save and
 next it calls the existing `Sync.kick()` (push, then pull), which is what lets two people walking on two PCs see each
-other's saves within one sync turn. If both save the same bus for the same term, they write one id and the later
-write wins on the device-typed fields; `number`, `start`, `premium`, `idv` and `cover` are in `_MERGE_REFUSE`, so a
-write that lost the race on one of those is refused as `stale` and re-applied or shown, never silently merged.
+other's saves within one sync turn. If both save the same bus for the same term, they write one id, and each keeps what
+only they typed: `policies` is a paired store (v2 contract §4.7, since 2026-12-23), so a push names the fields its writer
+changed and the server keeps its own value of every other. A field both typed has the later one to arrive. A phone of
+before that sends no pair, and is judged whole: `number`, `start`, `premium`, `idv` and `cover` are in `_MERGE_REFUSE`, so
+its write that lost the race on one of those is refused as `stale` and re-applied or shown, never silently merged.
 
 ---
 
@@ -464,7 +474,7 @@ client's `Policy.stateOf` read the same paper by the same rule (§4.1.6 step 2).
 | `v2/db.js` | backend slice B3 | `policies: 'id'`, `claimnotes: 'id'`, `DB_VERSION` **31** |
 | `v2/sync.js` | backend slice B3 | both names in `STORES`; `'policies'` in `PHOTO_STORES`; `JOINED.policies = ['pdf']`; no new call |
 | `v2/caps.js` | **frontend** | `insurance: ['owner', 'supervisor']` beside `fleet`; the two screens; `RAIL_OFF.supervisor` (UI §1) |
-| `v2/cache.js`, `v2/pullapply.js` | nobody | not changed: both stores never pruned; `FIRST_STORES` not changed (adding to it is a measured decision) |
+| `v2/cache.js`, `v2/pullapply.js` | nobody | not changed: both stores never pruned; `FIRST_STORES` not changed (adding to it is a measured decision). **Superseded:** `PullApply` lays an office save and a waiting document on the copy that comes (§12.3) |
 
 - **Every write is an ordinary record write** (`DB.putMany`, `DB.put`, `DB.patch`) pushed by sync; all of them work
   offline except the garage link (§5.2).
@@ -538,3 +548,18 @@ data, no real policy number, no credential in any of them.
    carry `{ code: "policy_not_begun", start, accidentDate }` and the page says so with "Send anyway", as it does of a policy
    that had run out: it never stops Send. The number, the insurer, his hours, the stoppers, the claim's Attention row and the
    document all follow from the one answer. `test_claim_terms.json` holds the two sides to the same cases.
+3. **(2026-12-23.) What an independent check with several phones on one server found**, and how it stands now:
+   - *Two people on one policy, one claim, or the garage's settings*: field by field (§5.3; v2 contract §4.7). The server's
+     own stamps on a record had made an older save win over a later one.
+   - *A new document*: the one that is there stays until another is. The record went before its file, so the old document was
+     gone meanwhile, and for good where the new file was refused. The server keeps `pdf` when a push names it and leaves it
+     empty; the phone that chose the refused file says "Document not sent" beside the one before it, which still opens.
+   - *A policy saved on the first day* reaches a phone that had the version before open (v2 contract §4.7, `v2Stores`).
+   - *A registration with two live bus records*, one marked as the duplicate: running, it is named as the one that is not
+     marked (`insurance_jobs.marked_off`), so the bus gets its reminder and its row in the Inbox. Marked both, or the only
+     record marked, it is off the road as before.
+   - *Papers from before numbers were kept* have none: where several share a number, the one of the same last day is meant,
+     on the device and in the office's part.
+   - *The owner's "not claimed"* outlives its accident, whoever deletes the accident: the claim record stays, with its mark.
+   - *A row of the garage that is no list*, or an insurer with no text for an id, reads as none; it stopped every record of
+     the office from coming.
