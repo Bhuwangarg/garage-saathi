@@ -123,9 +123,12 @@ function newIDB(dbs) {
   }
   return {
     open(name, v) {
-      const req = { onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null, result: null };
+      const req = { onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null, result: null, error: null };
       setTimeout(() => {
         if (!dbs[name]) dbs[name] = { version: 0, stores: {} };
+        // As a browser: with no number it is opened as it stands (a new one is 1), and never at a lower one than it has.
+        if (v == null) v = dbs[name].version || 1;
+        if (v < dbs[name].version) { req.error = { name: 'VersionError' }; if (req.onerror) req.onerror(); return; }
         const c = conn(name);
         req.result = c;
         if (v > dbs[name].version) { dbs[name].version = v; if (req.onupgradeneeded) req.onupgradeneeded({ target: { result: c } }); }
@@ -1185,7 +1188,7 @@ const keysPushed = (srv, who) => [].concat.apply([], srv.pushes.filter((p) => !w
     await signIn(h, 'u-owner');
     const ownerDb = dbOf(h);
     // A second tab, frozen, holds the owner's database open and does not let go when asked.
-    const frozen = await new Promise((res) => { const r = newIDB(dev.dbs).open(ownerDb, 29); r.onsuccess = () => res(r.result); });
+    const frozen = await new Promise((res) => { const r = newIDB(dev.dbs).open(ownerDb); r.onsuccess = () => res(r.result); });
     const out = await within(signOut(h, 'u-owner'), 3000);
     check('REMOVE 1. with another tab holding the owner\'s database open, his sign-out still finishes: his copy is off '
       + 'the record, and its database is listed to be removed at the next chance', out === 'done' && !copiesOf(h)['u-owner']
@@ -1519,6 +1522,36 @@ const keysPushed = (srv, who) => [].concat.apply([], srv.pushes.filter((p) => !w
     check('HOLD 1. this app never deletes the old app\'s database, whatever it is asked', gone === false && !!dev.dbs['garage-saathi'],
       JSON.stringify({ gone, dbs: Object.keys(dev.dbs) }));
     h.stop();
+  }
+
+  /* ===== a version of the app that is taken back opens what a later one left on the device ===== */
+  {
+    const dev = device();
+    const srv = newServer(fleet());
+    const h = load(dev, srv);
+    await boot(h);
+    await signIn(h, 'u-owner', ['jobcards']);
+    srv.down = true;
+    await h.DB.put('vendors', { id: 'v-waits', name: 'Written with no signal', updatedAt: Date.now() });
+    await settle();
+    h.stop();
+    // A later version ran on this device: each of its databases has one more store and a higher number. Then that version
+    // was taken back, and this one opens on the same device. A browser refuses a database at a lower number than it has.
+    const ownerDb = dbOf(h);
+    Object.keys(dev.dbs).forEach((n) => { dev.dbs[n].version += 1; dev.dbs[n].stores.later = { keyPath: 'id', rows: new Map([['x', { id: 'x' }]]) }; });
+    const was = dev.dbs[ownerDb].version;
+    srv.down = false;
+    const h2 = load(dev, srv);
+    const opened = await within(boot(h2).then(() => h2.Cache.load(['jobcards', 'vendors'])), 5000);
+    check('BACK 1. taken back to this version, the app opens the copy a later version moved on: the owner\'s job cards are '
+      + 'there, and what he wrote with no signal still waits or has gone', opened === 'done' && h2.S.user && h2.S.user.id === 'u-owner'
+      && (h2.S.cache.jobcards || []).length === 3 && (h2.S.cache.vendors || []).some((v) => v.id === 'v-waits'),
+      JSON.stringify({ opened, user: h2.S.user, cards: (h2.S.cache.jobcards || []).length }));
+    if (opened === 'done') await syncNow(h2);
+    check('...his change reaches the server', !!srv.get('vendors', 'v-waits'), JSON.stringify(srv.pushes.length));
+    check('...and the later version finds its own store and number as it left them', dev.dbs[ownerDb].version === was
+      && dev.dbs[ownerDb].stores.later.rows.size === 1, JSON.stringify({ was, is: dev.dbs[ownerDb].version }));
+    h2.stop();
   }
 
   /* ===== D2, third revision: the left-over snapshots of a copy go when it is opened, not only at a page's start ===== */
