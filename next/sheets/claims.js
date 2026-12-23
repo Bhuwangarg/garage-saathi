@@ -116,6 +116,7 @@ var NextClaims = (function (root) {
     pcSendNoInsurer: { en: 'Send to the insurer', hi: 'बीमा कंपनी को भेजें' },
     pcSendNoAddress: { en: 'Send to {insurer}', hi: '{insurer} को भेजें' },
     pcExpiredWhy: { en: 'The Insurance paper ran out on {expiry}, before the accident on {date}.', hi: 'बीमा कागज़ {expiry} को खत्म हो गया था, दुर्घटना ({date}) से पहले।' },
+    pcBeginsWhy: { en: 'This policy starts on {start}, after the accident on {date}. The one before it is not recorded here.', hi: 'यह पॉलिसी {start} से शुरू होती है, दुर्घटना ({date}) के बाद। इससे पहले की पॉलिसी यहाँ दर्ज नहीं है।' },
     pcSending: { en: 'Sending to {insurer}...', hi: '{insurer} को भेज रहे हैं...' },
     pcSentToast: { en: 'Sent to {insurer}', hi: '{insurer} को भेजा गया' },
     pcAlreadySent: { en: 'Sent by {name} at {time}.', hi: '{name} ने {time} बजे भेजा।' },
@@ -750,7 +751,7 @@ var NextClaims = (function (root) {
   }
   function attList(c) {
     var C = CR(), rc = rulesCtx(c), f = C.fieldsOf(rc);
-    return C.attachmentsFor(c.inc, f, C.paperOf(rc), C.licenceOf(c.driver), c.bus ? C.documentOf(c.bus, c.policies) : null);
+    return C.attachmentsFor(c.inc, f, C.paperOf(rc), C.licenceOf(c.driver), C.docOf(rc));
   }
   function attRegion(c) {
     var K = Kt(), list = attList(c), r = results[c.incId], big = r && r.tooBig, bigKeys = {}, pend = c.pendingKeys || {}, rows = [], damage = 0, i;
@@ -823,7 +824,7 @@ var NextClaims = (function (root) {
     return groupHtml(undefined, rows);
   }
 
-  /* the footer: the last Send's result (or why the policy had run out), then Send with the address under it, then its one reason */
+  /* the footer: the last Send's result (or why no policy here covers the accident's day), then Send with the address under it, then its one reason */
   function footHtml(c) {
     var K = Kt(), C = CR(), rc = rulesCtx(c), r = results[c.incId], line = '';
     if (went(c)) return '<p class="in-warn in-warn-bad" tabindex="-1" data-cl-result>' + icon('warning', 14) + '<span>' + esc(W.t('pcWent', { address: r.address || '' })) + '</span></p>';
@@ -835,12 +836,13 @@ var NextClaims = (function (root) {
     else if (r && (r.kind === 'noanswer' || r.kind === 'changed')) line = '<p class="in-warn" tabindex="-1" data-cl-result>' + icon('warning', 14) + '<span>' + esc(W.t(r.kind === 'noanswer' ? 'pcNoAnswer' : 'pcChanged')) + '</span></p>';
     else {
       var ex = C.expiredOf(rc);
-      if (ex) line = '<p class="in-warn">' + icon('warning', 14) + '<span>' + esc(W.t('pcExpiredWhy', { expiry: IW().day(ex.expiry), date: IW().day(ex.date) })) + '</span></p>';
+      if (ex) line = '<p class="in-warn">' + icon('warning', 14) + '<span>' + esc(ex.start ? W.t('pcBeginsWhy', { start: IW().day(ex.start), date: IW().day(ex.date) })
+        : W.t('pcExpiredWhy', { expiry: IW().day(ex.expiry), date: IW().day(ex.date) })) + '</span></p>';
     }
     var s = C.sendState(rc), label, addr = s.address || '';
     if (s.code === 'sending') label = W.t('pcSending', { insurer: s.insurer });
     else if (s.code === 'noInsurer') label = W.t('pcSendNoInsurer');
-    else if (s.code === 'expired') label = W.t('clSendExpired', { insurer: s.insurer });
+    else if (s.code === 'expired' || s.code === 'notBegun') label = W.t('clSendExpired', { insurer: s.insurer });
     else label = W.t('pcSendNoAddress', { insurer: s.insurer });
     var why = rc.sending ? null : C.whyNot(rc);
     var btn = K.button({ label: { html: '<span class="cl-send"><span>' + esc(label) + '</span>' + (addr && s.code !== 'sending' ? '<span class="cl-send-b">' + esc(addr) + '</span>' : '') + '</span>' },

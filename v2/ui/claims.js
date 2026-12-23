@@ -163,6 +163,10 @@
                     hi: 'बीमा कागज़ {expiry} को खत्म हो गया था, दुर्घटना ({date}) से पहले।' },  // NEW (draft)
     pcSendExpired: { en: 'Policy ran out {expiry}. Send anyway to {insurer} ({address})',
                      hi: 'पॉलिसी {expiry} को खत्म हो गई थी। फिर भी {insurer} ({address}) को भेजें' },  // NEW (draft)
+    pcBeginsWhy: { en: 'This policy starts on {start}, after the accident on {date}. The one before it is not recorded here.',
+                   hi: 'यह पॉलिसी {start} से शुरू होती है, दुर्घटना ({date}) के बाद। इससे पहले की पॉलिसी यहाँ दर्ज नहीं है।' },  // NEW (draft)
+    pcSendBegins: { en: 'Policy starts {start}. Send anyway to {insurer} ({address})',
+                    hi: 'पॉलिसी {start} से शुरू होती है। फिर भी {insurer} ({address}) को भेजें' },  // NEW (draft)
     pcSending: { en: 'Sending to {insurer}...', hi: '{insurer} को भेज रहे हैं...' },  // NEW (draft)
     pcSentToast: { en: 'Sent to {insurer}', hi: '{insurer} को भेजा गया' },  // NEW (draft)
     pcAlreadySent: { en: 'Sent by {name} at {time}.', hi: '{name} ने {time} बजे भेजा।' },  // NEW (draft)
@@ -709,7 +713,7 @@
   }
 
   function attHtml(ctx) {
-    var f = fieldsOf(ctx), list = attachmentsFor(ctx.inc, f, paperOf(ctx), licenceOf(ctx.driver), Rules.documentOf(ctx.bus, ctx.policies));
+    var f = fieldsOf(ctx), list = attachmentsFor(ctx.inc, f, paperOf(ctx), licenceOf(ctx.driver), Rules.docOf(ctx));
     var big = (ctx.result && ctx.result.tooBig) || null, bigKeys = {}, i;
     if (big) for (i = 0; i < (big.items || []).length; i++) bigKeys[big.items[i].key] = true;
     var pending = ctx.pendingKeys || {};
@@ -768,9 +772,11 @@
     return { word: p.code === 'noPreview' ? 'pcWhyNoPreview' : 'pcWhyChecking', again: p.again };
   }
 
+  // No policy written here covers the accident's day: it had run out, or it had not begun.
   function expiredWords(ctx) {
     var ex = Rules.expiredOf(ctx);
-    return ex ? { expiry: dayWords(ex.expiry), date: dayWords(ex.date) } : null;
+    if (!ex) return '';
+    return ex.start ? say('pcBeginsWhy', { start: dayWords(ex.start), date: dayWords(ex.date) }) : say('pcExpiredWhy', { expiry: dayWords(ex.expiry), date: dayWords(ex.date) });
   }
 
   function sendWords(ctx) {
@@ -779,6 +785,7 @@
     if (s.code === 'noInsurer') return say('pcSendNoInsurer');
     if (s.code === 'noAddress') return say('pcSendNoAddress', { insurer: s.insurer });
     if (s.code === 'expired') return say('pcSendExpired', { expiry: dayWords(s.expiry), insurer: s.insurer, address: s.address });
+    if (s.code === 'notBegun') return say('pcSendBegins', { start: dayWords(s.start), insurer: s.insurer, address: s.address });
     return say('pcSend', { insurer: s.insurer, address: s.address });
   }
 
@@ -804,7 +811,7 @@
     }
     var out = failHtml(ctx.result);
     var ex = expiredWords(ctx);
-    if (ex) out += '<p class="pe-claim-why">' + draw('warn', SMALL) + ' <span>' + esc(say('pcExpiredWhy', ex)) + '</span></p>';
+    if (ex) out += '<p class="pe-claim-why">' + draw('warn', SMALL) + ' <span>' + esc(ex) + '</span></p>';
     var why = ctx.sending ? null : whyNot(ctx);
     var off = ctx.sending || !!why;
     out += '<button type="button" class="btn btn-primary" data-pc="pcSend"' + (off ? ' aria-disabled="true"' : '') + '>'

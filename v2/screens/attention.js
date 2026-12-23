@@ -410,10 +410,11 @@
       stores: ['purchases'], build: oldBillRows },
     /* insurance-claim-mail-ui.md section 4: an accident whose insurer has not been told. Its band is set PER ROW (the
      * one kind that does): inside the insurer's window it is today's work, band 3 "Waiting"; past it, band 1 "Safety"
-     * (UI 13.3). `band` here is the in-window one. On `sendClaim`, the Send's own capability. Last, so the builders'
-     * KINDS[n] indexes hold. */
+     * (UI 13.3). `band` here is the in-window one. On `sendClaim`, the Send's own capability. The policy store because the
+     * insurer, and so the hours, are those of the policy in force on the accident's day (Claim's policyOn). Last, so the
+     * builders' KINDS[n] indexes hold. */
     { key: 'claim', cap: 'sendClaim', band: 3, mark: 'doc', tone: 'warn',
-      stores: ['incidents', 'claims', 'buses', 'drivers', 'meta'], build: claimRows },
+      get stores() { return withStore(['incidents', 'claims', 'buses', 'drivers', 'meta'], policyStore()); }, build: claimRows },
     /* insurance-tracker-ui.md section 5.1 (UX 3 D, with its 60-day amendment): a bus whose insurance needs somebody.
      * Which buses is Policy's one rule; this kind words, bands and ranks them (insuranceRows). Band set PER ROW, as the
      * claim kind's: a recent lapse is band 1. On `insurance`, Policies' own capability. Its policy store is

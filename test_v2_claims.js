@@ -111,6 +111,7 @@ function loadAttention(claimSrc, attSrc) {
   for (const f of ATT_SRC) vm.runInContext(read(V2(f)), ctx, { filename: V2(f) });
   vm.runInContext(claimSrc || CLAIMS, ctx, { filename: V2('ui', 'claims.js') });
   vm.runInContext(attSrc || ATT, ctx, { filename: V2('screens', 'attention.js') });
+  sb.Policy = { STORE: 'policies' };      // Policies is not loaded here; the claim rows ask it which store the policies are in
   sb.Attention._reset();
   return sb;
 }
@@ -241,7 +242,7 @@ const pdfCheck = (src) => {
   assert(/<img[^>]*POLICYDOC\.jpg/.test(C.bodyHtml(ctxFor({ policies: [Object.assign({}, pol, { pdf: ['/uploads/POLICYDOC.jpg'] })] }))), 'a photo of it is drawn');
 };
 test('2.1c the Insurance paper is the policy\'s document, a PDF drawn as its mark', () => pdfCheck());
-mutant('2.1d', CLAIMS, "Rules.documentOf(ctx.bus, ctx.policies));", "undefined);", pdfCheck);
+mutant('2.1d', CLAIMS, "Rules.docOf(ctx));", "undefined);", pdfCheck);
 
 const orderCheck = (src) => {
   const C = loadClaim(src).Claim;
@@ -275,6 +276,11 @@ const sendWordsCheck = (src) => {
   const exp = C.sendWords(ctxFor({ inc: Object.assign({}, INC, { at: Date.UTC(2027, 4, 1, 6) }) }));
   assert(/^Policy ran out .*Send anyway to New India \(claims@newindia\.example\)$/.test(exp), 'an expired paper is said on the button itself: ' + exp);
   assert(/Sending to New India/.test(C.sendWords(ctxFor({ sending: true }))), 'while sending, the button says so');
+  // Renewed ahead of time and the policy before it not written here: the one there is begins after the accident, and the button says that.
+  const term = { id: 'po-y', kind: 'policy', busId: BUS.id, number: BUS.docs[0].number, start: '2026-12-31', expiry: loadClaim(src).ClaimRules.paperDay(BUS.docs[0].expiry) };
+  const early = ctxFor({ policies: [term] });
+  assert(/^Policy starts .*Send anyway to New India \(claims@newindia\.example\)$/.test(C.sendWords(early)), 'a policy that had not begun is said on the button itself: ' + C.sendWords(early));
+  assert(/This policy starts on [^<]*, after the accident on /.test(C.bodyHtml(early)), 'and above it, with both days');
   const html = C.bodyHtml(ctxFor());
   assert(/data-pc="pcSend"(?![^>]*aria-disabled)/.test(html), 'Send is pressable when nothing stops it');
   assert(/data-pc="pcSend"[^>]*aria-disabled="true"/.test(C.bodyHtml(ctxFor({ offline: true }))), 'offline, Send is not pressable');
@@ -282,6 +288,7 @@ const sendWordsCheck = (src) => {
 test('2.4 the Send button names the address, says an expired policy, and is off with a reason', () => sendWordsCheck());
 mutant('2.4a', CLAIMS, "if (ex) return { code: 'expired', insurer: name, address: mail, expiry: ex.expiry };", "", sendWordsCheck);
 mutant('2.4b', CLAIMS, "var off = ctx.sending || !!why;", "var off = ctx.sending;", sendWordsCheck);
+mutant('2.4c', CLAIMS, "if (s.code === 'notBegun') return say('pcSendBegins', { start: dayWords(s.start), insurer: s.insurer, address: s.address });", "", sendWordsCheck);
 
 const CODES = ['smtp_auth', 'smtp_no_tls', 'smtp_unreachable', 'smtp_address', 'too_large', 'mail_not_set', 'no_permission', 'no_bus',
                'no_insurer', 'no_address', 'uploading', 'accident_in_future', 'too_many_photos', 'claim_already_sent'];
@@ -578,7 +585,7 @@ const attData = () => ({
   incidents: [INC, Object.assign({}, INC, { id: 'i2', at: NOW - 60 * H }), Object.assign({}, INC, { id: 'i3', type: 'warning' }),
               Object.assign({}, INC, { id: 'i4' })],
   claims: [{ id: 'cl-i4', incidentId: 'i4', sentAt: NOW - H }],
-  buses: [BUS], drivers: [DRIVER], meta: [GARAGE]
+  buses: [BUS], drivers: [DRIVER], meta: [GARAGE], policies: []
 });
 const attCheck = (claimSrc, attSrc) => {
   const sb = loadAttention(claimSrc, attSrc);

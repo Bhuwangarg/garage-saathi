@@ -7,7 +7,7 @@
  *
  * IT IS FOUR FILES, because one file took about 341 s and scripts/run-tests.py ends a suite at 300 s. They share next_claims_harness.js
  * (sources, synthetic page, runner, mutant pass). Every check and every mutant is in exactly one of them:
- *   test_next_claims.js          the list, Money (MROW, MTOT), the draft (KEEP, CLOSE), Send (WAIT), the answer rows and codes (ANSWERS, CODES)
+ *   test_next_claims.js          the list, Money (MROW, MTOT), the draft (KEEP, CLOSE), Send (WAIT, TERM), the answer rows and codes (ANSWERS, CODES)
  *   test_next_claims_signin.js   WENT, SIGNIN, SYNC, TOB
  *   test_next_claims_steps.js    BODYB, SETTLE, SMALL, RF
  *   test_next_claims_guards.js   TWICE, SAVED (no confirm after a save), CAPS, CTL, WORDS, ASKED, STATIC
@@ -199,6 +199,38 @@ check(WAIT, async (page) => {
   assert.strictEqual(r.draftNote, 'changed', 'and the draft as typed');
 });
 
+const TERM = 'a bus renewed before its old policy ended: the claim goes to the old one\'s insurer with its document; with only the later one written here, that is said';
+check(TERM, async (page) => {
+  const r = await page.evaluate(async function () {
+    function renewed(known) {
+      return function (f) {
+        var g = f.meta[0];
+        g.insurers.push({ id: 'ins-c2', name: 'Test Insurer Two', email: 'claims@two.example', hours: 24 });
+        g.policyInsurer = { 'TESTPOL-OLD': 'ins-c2', 'TESTPOL-NEW': 'ins-c1' };
+        f.buses[0].docs = [{ type: 'Insurance', number: 'TESTPOL-NEW', expiry: H.dayStr(370) }];
+        f.policies = [{ id: 'po-b1-' + H.dayStr(370), kind: 'policy', busId: 'b1', number: 'TESTPOL-NEW', start: H.dayStr(6), expiry: H.dayStr(370), pdf: ['/uploads/newterm.pdf'] }];
+        if (known) f.policies.push({ id: 'po-b1-' + H.dayStr(5), kind: 'policy', busId: 'b1', number: 'TESTPOL-OLD', start: H.dayStr(-359), expiry: H.dayStr(5), pdf: ['/uploads/oldterm.jpg'] });
+      };
+    }
+    async function look(known) {
+      H.reset('owner', renewed(known));
+      await H.claim('i1');
+      var el = H.topEl(), o = { to: H.text('[data-cl-r="to"]', el), att: (H.q('[data-cl-r="att"]', el) || {}).innerHTML || '', send: H.text('.cl-send', el), warn: H.text('.k-sheet-act .in-warn', el),
+                                off: H.sendOff(), state: H.text('[data-cl-r="state"]', el) };
+      await H.closeAll();
+      return o;
+    }
+    return { known: await look(true), not: await look(false),
+             words: W.t('pcBeginsWhy', { start: InsureWords.day(H.dayStr(6)), date: InsureWords.day(ClaimRules.ymd(H.find('incidents', 'i1').at)) }) };
+  });
+  assert.ok(/Test Insurer Two/.test(r.known.to) && /claims@two\.example/.test(r.known.to), 'the old policy\'s insurer: ' + r.known.to);
+  assert.ok(/oldterm\.jpg/.test(r.known.att) && !/newterm/.test(r.known.att), 'the old policy\'s document');
+  assert.ok(/claims@two\.example/.test(r.known.send) && !/anyway/.test(r.known.send) && !r.known.off && !r.known.warn, 'Send goes there, with nothing to warn of: ' + r.known.send + ' / ' + r.known.warn);
+  assert.ok(/Test Insurer One/.test(r.not.to), 'only the new one is known: it is what there is');
+  assert.strictEqual(r.not.warn, r.words, 'and the page says that it begins after the accident');
+  assert.ok(/anyway/.test(r.not.send) && !r.not.off, 'it does not stop Send, whose words say so: ' + r.not.send);
+});
+
 const CODES = 'every code of 8.4 says its own words (anything else: pcFailUnknown with the code)';
 check(CODES, async (page) => {
   const spec = read(path.join(ROOT, 'docs', 'v2', 'plan', 'insurance-tracker-next-ui.md'));
@@ -295,6 +327,9 @@ const MUTANTS = [
   { name: 'closing drops a keep that is waiting', file: CL, from: 'if (c.t.keep) { clearTimeout(c.t.keep); c.t.keep = null; keepNow(c); }\n        c.closed = true;', to: 'c.closed = true;', red: CLOSE },
   { name: 'a failed keep leaves the sheet clean', file: CL, from: 'c.marking = true; markDirty(el); c.marking = false;', to: '', red: CLOSE },
   { name: 'Send does not wait for the newest preview', file: CL, from: 'stale: (c.pgen || 0) !== (c.gen || 0) };', to: 'stale: false };', red: WAIT },
+  { name: 'the document of the policy that runs out last goes with it', file: CL, from: 'C.licenceOf(c.driver), C.docOf(rc));', to: 'C.licenceOf(c.driver), C.documentOf(c.bus, c.policies));', red: TERM },
+  { name: 'a policy that begins after the accident is not said', file: CL, from: "ex.start ? W.t('pcBeginsWhy', { start: IW().day(ex.start), date: IW().day(ex.date) })", to: "ex.start ? ''", red: TERM },
+  { name: 'Send does not say "anyway" for it', file: CL, from: " || s.code === 'notBegun'", to: '', red: TERM },
   { name: 'a sent claim shows no body B until the record is here', file: CL, from: "if (r && r.kind === 'sent' && !(c.claim && CR().stateOf(c.claim) !== 'draft')) return r.claim ? 'told' : 'sending';", to: '', red: ANSWERS },
   { name: 'no answer is drawn as "went"', file: CL, from: "if (code === 'no_answer') results[incId] = { kind: 'noanswer' };", to: "if (code === 'no_answer') results[incId] = { kind: 'went', address: '' };", red: ANSWERS },
   { name: 'the changed mail is not opened', file: CL, from: 'c.mailOpen = true;', to: '', red: ANSWERS },

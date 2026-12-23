@@ -115,7 +115,8 @@ synced, and a preview with no `draft` at all renders what the server holds.
   mailSet:   bool,                     the same value /health reports
   maySend:   bool,                     the caller holds CLAIM_SENDERS
   stoppers:  [ { code, ...detail } ],  in the UI's order, §2.3; [] when nothing stops Send
-  warnings:  [ { code: "policy_expired", expiry: "YYYY-MM-DD", accidentDate: "YYYY-MM-DD" } ],
+  warnings:  [ { code: "policy_expired", expiry: "YYYY-MM-DD", accidentDate: "YYYY-MM-DD" }
+             | { code: "policy_not_begun", start: "YYYY-MM-DD", accidentDate: "YYYY-MM-DD" } ],   insurance-tracker-contract.md 12.2
   insurer:   { id, name, email, cc: [string], hours: number } | null,
   windowHours: number,                 the insurer's hours, else 48
   policy:    { number: string, expiry: "YYYY-MM-DD" | null } | null,

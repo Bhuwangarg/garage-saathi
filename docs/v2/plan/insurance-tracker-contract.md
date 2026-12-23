@@ -453,7 +453,7 @@ its bus-paper picker takes images only (`app.js` `uploadDocFile(false)`, line 11
 Unchanged. Decision 1 keeps a PDF off the Insurance paper, so `claim_mail`'s "paper" attachment is still a picture,
 and §6.4 holds that on the server. The policy PDF is **not** attached to a claim mail in this round (nothing asked for
 it; it is one tick and one fetch rule later, named for the owner, §9d). The claim mail's `paper_in_force` and the
-client's `Policy.stateOf` read the same paper by the same rule (§4.1.6 step 2).
+client's `Policy.stateOf` read the same paper by the same rule (§4.1.6 step 2). **Superseded for an accident by §12.2.**
 
 ---
 
@@ -526,3 +526,15 @@ data, no real policy number, no credential in any of them.
 1. **(At publication, to the UI spec.) `DOC_MAX_MB` is 3, not 4** (UI 3.2 and 12.9). The server's 4 MiB limit is on the
    request body, which carries the file in base64; a 3.5 MB PDF passes a 4 MB device check and is then refused. Told
    to the frontend lead with this file.
+2. **(2026-12-23.) A claim goes by the policy in force on the day of the accident**, not by the paper that runs out last.
+   A bus is renewed up to 45 days ahead, and from then on its paper is the next policy: an accident in the old policy's last
+   weeks was mailed with the new number, to the new insurer, with the new document. `claim_mail.policy_on` and
+   `ClaimRules.policyOn` answer it, from the bus's live policy records and the Insurance papers still on it:
+   - the paper in force stays the answer when its record's `start` is on or before the day, when it had run out before it, when
+     nobody has said when the accident was, and when nothing below fits;
+   - else the term whose `start` and `expiry` hold the day (the last to end, if two do);
+   - else, of the terms with no `start`, the one that ends first on or after the day.
+   A removed paper with no record is no term. When the policy answered begins after the accident, the preview's `warnings`
+   carry `{ code: "policy_not_begun", start, accidentDate }` and the page says so with "Send anyway", as it does of a policy
+   that had run out: it never stops Send. The number, the insurer, his hours, the stoppers, the claim's Attention row and the
+   document all follow from the one answer. `test_claim_terms.json` holds the two sides to the same cases.

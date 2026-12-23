@@ -1054,7 +1054,7 @@ shownRed('parity with Attention on the fixture, every role, with the four new ki
   'a quiet claim ranked by its days': [['basis: at === null ? null : (now - at) / HOUR,\n        title: W.t(word', 'basis: num(it.days),\n        title: W.t(word']],
   'the insurance kind held on the wrong capability': [["cap: 'insurance', band: 4", "cap: 'fleet', band: 4"]],
   'the suggestion shown to the supervisor': [["cap: 'notClaim', band: 3", "cap: 'logIncident', band: 3"]],
-  'the claim kind not declaring its stores': [["stores: ['incidents', 'claims', 'buses', 'drivers', 'meta'], whole: true, build: claimRows", "stores: ['incidents', 'buses'], whole: true, build: claimRows"]]
+  'the claim kind not declaring its stores': [["get stores() { return withStore(['incidents', 'claims', 'buses', 'drivers', 'meta'], policyStore()); }, whole: true, build: claimRows", "stores: ['incidents', 'buses'], whole: true, build: claimRows"]]
 });
 
 test('nothing in inbox.js restates a window, a day count or an hour limit; the four rule calls are made', () => {

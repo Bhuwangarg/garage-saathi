@@ -283,6 +283,37 @@ const docCheck = (src) => {
 check('6.1b the Insurance paper is the policy in force\'s document, hosted, of this bus; else an old photo on the paper', docCheck);
 mutant('6.1c another bus\'s policy', " || r.busId !== bus.id) continue;", ") continue;", docCheck);
 mutant('6.1d a document still on this device called held', "if (url && url.slice(0, 5) !== 'data:') return url;", 'if (url) return url;', docCheck);
+/* 6.1e the policy an accident falls under. The cases are the server's too (test_claim_mail.py), in one file: what this device shows
+ * before a mail goes is what the server puts in it. */
+const TERMS = JSON.parse(read('test_claim_terms.json'));
+const termCheck = (src) => {
+  const C = load({ src }).C;
+  TERMS.forEach((t) => {
+    const bus = { id: 'b1', docs: clone(t.docs) }, p = C.policyOn(bus, clone(t.policies), t.day);
+    same(p && { number: p.number, expiry: p.expiry, begins: p.begins, doc: C.documentOf(bus, clone(t.policies), t.day) }, t.want, t.what);
+  });
+};
+check('6.1e the policy in force on the day of the accident, not the one that runs out last', termCheck);
+mutant('6.1f a term that had not begun counts', "if (r.expiry < day || (s && s > day)) continue;", 'if (r.expiry < day) continue;', termCheck);
+mutant('6.1g of terms with no first day, the last to end', '!open || r.expiry < open.expiry', '!open || r.expiry > open.expiry', termCheck);
+mutant('6.1h the day it begins is not said', "if (starts) out.begins = starts;", '', termCheck);
+const twoCheck = (src) => {
+  const C = load({ src }).C, day = (n) => '2026-12-' + n, doc = (n) => ['/uploads/' + n + '.pdf'];
+  const bus = Object.assign({}, BUS, { docs: [{ type: 'Insurance', number: 'N2', expiry: '2027-12-20' }] });
+  const recs = [{ id: 'po-b1-2026-12-20', kind: 'policy', busId: 'b1', number: 'N1', start: '2025-12-21', expiry: day(20), pdf: doc('n1') },
+                { id: 'po-b1-2027-12-20', kind: 'policy', busId: 'b1', number: 'N2', start: day(21), expiry: '2027-12-20', pdf: doc('n2') }];
+  const garage = { key: 'garage', insurers: [INS, { id: 'ins-b', name: 'Other', email: 'c@other.example', hours: 72 }], policyInsurer: { N1: INS.id, N2: 'ins-b' } };
+  const c = (o) => ctxOf(Object.assign({ bus, garage, policies: recs }, o));
+  same([C.paperOf(c({})).number, C.insurerOf(c({})).name, C.docOf(c({})), C.sendState(c({})).code, C.expiredOf(c({})), C.whyNot(c({}))], ['N1', INS.name, '/uploads/n1.pdf', 'ready', null, null]);
+  same(C.stoppersFor({ fields: C.fieldsOf(c({})), bus, garage: Object.assign({}, garage, { policyInsurer: { N2: 'ins-b' } }), policies: recs, now: NOW }).map((s) => [s.code, s.policy]), [['no_insurer', 'N1']]);
+  const late = c({ policies: recs.slice(1) });
+  same([C.sendState(late), C.expiredOf(late), C.whyNot(late)],
+       [{ code: 'notBegun', insurer: 'Other', address: 'c@other.example', start: day(21) }, { start: day(21), date: '2026-12-13' }, null]);
+  same(C.attentionItems(reader(rows({ buses: [bus], policies: recs, meta: [garage], claims: [] })), NOW).map((x) => [x.insurer, x.window]), [[INS.name, 24]]);
+};
+check('6.1i its number, its insurer, his hours and what Send says are that policy\'s', twoCheck);
+mutant('6.1j the claim list goes by the paper that runs out last', "policyOn(bus, terms[bus.id], dayOfAccident(f))", 'paperInForce(bus)', twoCheck);
+mutant('6.1k what stops it goes by the paper that runs out last', 'policyOn(bus, o.policies, dayOfAccident(o.fields))', 'paperInForce(bus)', twoCheck);
 check('6.2 what stops Send, each a code with its values', () => {
   const C = load().C, f = C.resolve(INC, null, null);
   const st = (o) => C.stoppersFor(Object.assign({ fields: f, bus: BUS, garage: GARAGE, uploading: 0, now: NOW }, o)).map((s) => s.code);

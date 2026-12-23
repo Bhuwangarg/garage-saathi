@@ -104,23 +104,79 @@
     }
     return best;
   }
-  /* The document of the policy in force on this bus, at the server's own address, or null: the claim mail's "Insurance
-   * paper". Owner's answer 3 (15 Dec 2026) keeps it on the policy record, not on the paper every login is sent. The same
-   * rule as claim_mail.policy_document: the same number, the record that runs out on the paper's day first, else the one
-   * that runs out last; with none held there, an old photo still on the paper. One still waiting on this device is not
-   * the server's yet, and the mail is sent from there, so it is not held. */
-  function documentOf(bus, policies) {
-    var paper = paperInForce(bus), key = policyKey((paper || {}).number), day = paper ? paperDay(paper.expiry) : null, best = null, i;
-    for (i = 0; key && i < (policies || []).length; i++) {
+  // A policy record of this bus that is a term of its insurance: not a mark, not another bus's, not one put right since.
+  function termsOf(bus, policies) {
+    var out = [], i;
+    for (i = 0; bus && i < (policies || []).length; i++) {
       var r = policies[i];
       if (!r || r._deleted || r.kind !== 'policy' || r.busId !== bus.id) continue;
-      if ((text(r.numberKey) || policyKey(r.number)) !== key) continue;
-      if (day && r.expiry === day) { best = r; break; }
-      if (!best || String(r.expiry) > String(best.expiry)) best = r;
+      out.push(r);
     }
-    var url = best && Array.isArray(best.pdf) ? text(best.pdf[0]) : '';
+    return out;
+  }
+  function keyOfTerm(r) { return text(r.numberKey) || policyKey(r.number); }
+  // The record behind a paper: the same number, the one that runs out on the paper's day first, else the one that runs out last.
+  function recordOf(paper, terms) {
+    var key = policyKey((paper || {}).number), day = paper ? paperDay(paper.expiry) : null, best = null, i;
+    for (i = 0; key && i < terms.length; i++) {
+      if (keyOfTerm(terms[i]) !== key) continue;
+      if (day && terms[i].expiry === day) return terms[i];
+      if (!best || String(terms[i].expiry) > String(best.expiry)) best = terms[i];
+    }
+    return best;
+  }
+  /* THE POLICY AN ACCIDENT FALLS UNDER: the one in force on its own day. `day` is 'YYYY-MM-DD', or null for "today's".
+   *
+   * The paper on the bus is the one that runs out last, and a bus renewed before the old policy ended carries the next one
+   * already: this app asks for the renewal 45 days ahead. An accident in those weeks would be told to the new policy's insurer,
+   * under a number that had not begun. So with a day:
+   *   - the paper in force, when its own record says it had begun, when it had run out, or when nothing better is known;
+   *   - else the term that says it covers the day (its first day is written down), the last to end if there are two;
+   *   - else, of the terms with no first day, the one that ends first on or after the day: the later ones follow it.
+   * A term is a policy record, or an Insurance paper still on the bus that has none (it was entered in an older app). A paper that
+   * was removed is no term: it may have been wrong, and nothing says.
+   * -> null (no Insurance paper), or { number, expiry, photo, begins, record }: `begins` is the first day of the policy answered
+   * when that is after the day, so the bus had none that day as far as is written here. claim_mail.policy_on is the same rule,
+   * and test_claim_terms.json holds the two together. */
+  function policyOn(bus, policies, day) {
+    var paper = paperInForce(bus);
+    if (!paper) return null;
+    var terms = termsOf(bus, policies), own = recordOf(paper, terms), end = paperDay(paper.expiry), said = null, open = null, i, r, s;
+    var out = { number: text(paper.number), expiry: paper.expiry, photo: paper.photo, begins: null, record: own };
+    // The paper wins on number and dates: a record that disagrees with it on the last day is not asked for the first.
+    var starts = own && own.expiry === end ? dayStr(own.start) : null;
+    if (!day || (end && end < day) || (starts && starts <= day)) return out;
+    var docs = bus.docs, papers = [];
+    for (i = 0; i < docs.length; i++) {
+      var d = docs[i];
+      if (!d || typeof d !== 'object' || d === paper || d.removedAt || text(d.type).toLowerCase() !== 'insurance' || !paperDay(d.expiry)) continue;
+      papers.push({ number: text(d.number), expiry: paperDay(d.expiry), photo: d.photo, paper: true });
+    }
+    for (i = 0; i < terms.length + papers.length; i++) {
+      r = i < terms.length ? terms[i] : papers[i - terms.length];
+      if (r === own || !dayStr(r.expiry)) continue;
+      s = dayStr(r.start);
+      if (r.expiry < day || (s && s > day)) continue;
+      if (s) { if (!said || r.expiry > said.expiry) said = r; }
+      else if (!open || r.expiry < open.expiry) open = r;
+    }
+    var pick = said || (open && (starts || !end || open.expiry < end) ? open : null);
+    if (pick) {
+      for (i = 0, s = pick.photo; i < papers.length && !s; i++) if (papers[i].expiry === pick.expiry && policyKey(papers[i].number) === policyKey(pick.number)) s = papers[i].photo;
+      return { number: text(pick.number), expiry: pick.expiry, photo: s, begins: null, record: pick.paper ? null : pick };
+    }
+    if (starts) out.begins = starts;
+    return out;
+  }
+  /* The document of the policy an accident falls under, at the server's own address, or null: the claim mail's "Insurance
+   * paper". Owner's answer 3 (15 Dec 2026) keeps it on the policy record, not on the paper every login is sent. The same
+   * rule as claim_mail.policy_on: the record behind the policy; with none held there, an old photo still on the paper. One
+   * still waiting on this device is not the server's yet, and the mail is sent from there, so it is not held. */
+  function documentOf(bus, policies, day) {
+    var p = policyOn(bus, policies, day), rec = p && p.record;
+    var url = rec && Array.isArray(rec.pdf) ? text(rec.pdf[0]) : '';
     if (url && url.slice(0, 5) !== 'data:') return url;
-    return text((paper || {}).photo) || null;
+    return text((p || {}).photo) || null;
   }
   function licenceOf(driver) {
     var docs = driver && driver.docs;
@@ -160,6 +216,8 @@
   /* ---------- after the insurer was told (insurance-tracker-ui.md 6; contract 4.2, 4.3) ---------- */
 
   function dayStr(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null; }
+  // The day a claim's accident was, from what resolve() answers, or null when nobody has said.
+  function dayOfAccident(f) { return f && num(f.accidentAt) ? ymd(f.accidentAt) : null; }
   function today(t) { return ymd(num(t) ? t : Date.now()); }
   // Whole local days from one moment to another, counted on the calendar: a note at 23:50 is a day old at 00:10.
   function daysBetween(from, to) {
@@ -412,7 +470,7 @@
    * offline and the moment a link is chosen, before any push has landed. The server checks the same list again
    * at the press (contract 2.2 step 6), and its own `too_many_photos` is added from the preview. */
   function stoppersFor(o) {
-    var out = [], bus = o.bus, paper = bus ? paperInForce(bus) : null;
+    var out = [], bus = o.bus, paper = bus ? policyOn(bus, o.policies, dayOfAccident(o.fields)) : null;
     var reg = bus ? text(bus.regNo) || String(bus.id || '') : '';
     var policy = text((paper || {}).number);
     var ins = insurerFor(o.garage, policy);
@@ -436,7 +494,7 @@
     var t = num(now) ? now : Date.now();
     var incs = read('incidents') || [], claims = read('claims') || [], buses = read('buses') || [];
     var drivers = read('drivers') || [], meta = read('meta') || [];
-    var byClaim = {}, byBus = {}, byDriver = {}, g = null, i;
+    var byClaim = {}, byBus = {}, byDriver = {}, terms = {}, pols = null, g = null, i;
     for (i = 0; i < claims.length; i++) if (claims[i] && claims[i].id) byClaim[claims[i].id] = claims[i];
     for (i = 0; i < buses.length; i++) if (buses[i] && buses[i].id && !buses[i]._deleted) byBus[buses[i].id] = buses[i];
     for (i = 0; i < drivers.length; i++) if (drivers[i] && drivers[i].id) byDriver[drivers[i].id] = drivers[i];
@@ -449,7 +507,11 @@
       if (cl && !cl._deleted && stateOf(cl) !== 'draft') continue;
       var f = resolve(inc, cl && !cl._deleted ? cl : null, null);
       var bus = f.busId ? byBus[f.busId] : null;
-      var paper = bus ? paperInForce(bus) : null;
+      if (!pols) {                                           // each bus's policies, looked through once and only when somebody waits
+        pols = read('policies') || [];
+        for (var j = 0; j < pols.length; j++) if (pols[j] && pols[j].busId) (terms[pols[j].busId] = terms[pols[j].busId] || []).push(pols[j]);
+      }
+      var paper = bus ? policyOn(bus, terms[bus.id], dayOfAccident(f)) : null;
       var ins = insurerFor(g, text((paper || {}).number));
       var w = windowHours(ins);
       var d = byDriver[inc.driverId];
@@ -577,13 +639,15 @@
     var f = resolve(ctx.inc, ctx.claim, v.draft || {});
     return f;
   }
-  function paperOf(ctx) { return ctx.bus ? paperInForce(ctx.bus) : null; }
+  // The policy the accident falls under, with its insurer: what the mail quotes, where it goes and what goes with it.
+  function paperOf(ctx) { return ctx.bus ? policyOn(ctx.bus, ctx.policies, dayOfAccident(fieldsOf(ctx))) : null; }
+  function docOf(ctx) { return ctx.bus ? documentOf(ctx.bus, ctx.policies, dayOfAccident(fieldsOf(ctx))) : null; }
   function insurerOf(ctx) { return insurerFor(ctx.garage, text((paperOf(ctx) || {}).number)); }
 
   function stoppersOf(ctx) {
     var f = fieldsOf(ctx);
     var tooMany = !!(ctx.preview && (ctx.preview.stoppers || []).some(function (s) { return s.code === 'too_many_photos'; }));
-    return stoppersFor({ fields: f, bus: ctx.bus, garage: ctx.garage, uploading: ctx.uploading || 0, now: ctx.now, tooMany: tooMany });
+    return stoppersFor({ fields: f, bus: ctx.bus, garage: ctx.garage, policies: ctx.policies, uploading: ctx.uploading || 0, now: ctx.now, tooMany: tooMany });
   }
 
   // The first reason Send cannot be pressed, in the spec's order (UI 2.6), or null. `again`: asking once more may help.
@@ -605,16 +669,17 @@
     return null;
   }
 
-  // The policy ran out before the accident: both days, or null. It is said, and it does not stop Send.
+  // No policy written here covers the accident: { expiry, date } of one that had run out, { start, date } of one that had not
+  // begun, or null. It is said, and it does not stop Send.
   function expiredOf(ctx) {
-    var paper = paperOf(ctx), f = fieldsOf(ctx);
+    var paper = paperOf(ctx), acc = dayOfAccident(fieldsOf(ctx));
     var exp = paperDay((paper || {}).expiry);
-    if (!exp || !num(f.accidentAt)) return null;
-    var acc = ymd(f.accidentAt);
-    return exp < acc ? { expiry: exp, date: acc } : null;
+    if (!paper || !acc) return null;
+    if (paper.begins) return { start: paper.begins, date: acc };
+    return exp && exp < acc ? { expiry: exp, date: acc } : null;
   }
 
-  // What the Send button has to say: { code: 'sending'|'noInsurer'|'noAddress'|'expired'|'ready', insurer, address, expiry }.
+  // What the Send button has to say: { code: 'sending'|'noInsurer'|'noAddress'|'expired'|'notBegun'|'ready', insurer, address, expiry, start }.
   function sendState(ctx) {
     var ins = insurerOf(ctx), name = ins ? text(ins.name) : '';
     if (ctx.sending) return { code: 'sending', insurer: name };
@@ -622,6 +687,7 @@
     var mail = text(ins.email);
     if (!isAddress(mail)) return { code: 'noAddress', insurer: name };
     var ex = expiredOf(ctx);
+    if (ex && ex.start) return { code: 'notBegun', insurer: name, address: mail, start: ex.start };
     if (ex) return { code: 'expired', insurer: name, address: mail, expiry: ex.expiry };
     return { code: 'ready', insurer: name, address: mail };
   }
@@ -936,7 +1002,8 @@
     // Lists for Attention and Claims.
     attentionItems: attentionItems, quietItems: quietItems, suggestItems: suggestItems,
     // The mail: what is in it, what stops it, what its button says.
-    documentOf: documentOf, attachmentsFor: attachmentsFor, stoppersFor: stoppersFor, fieldsOf: fieldsOf, paperOf: paperOf, insurerOf: insurerOf,
+    policyOn: policyOn, documentOf: documentOf, attachmentsFor: attachmentsFor, stoppersFor: stoppersFor, fieldsOf: fieldsOf, paperOf: paperOf, docOf: docOf,
+    insurerOf: insurerOf,
     stoppersOf: stoppersOf, whyNot: whyNot, expiredOf: expiredOf, sendState: sendState, serverBehind: serverBehind, draftOf: draftOf,
     // What cannot be saved, and why.
     insurerProblem: insurerProblem, stepProblem: stepProblem, toldProblem: toldProblem, formStart: formStart, mayReopen: mayReopen,

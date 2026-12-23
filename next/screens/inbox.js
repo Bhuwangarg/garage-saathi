@@ -673,7 +673,7 @@ var NextInbox = (function (root) {
     { key: 'outsideUnit', cap: 'outsideJob', band: 4, chip: 'papers', tone: 'warn', stores: ['gatepasses', 'buses'], build: outsideUnitRows },
     { key: 'oldBill', cap: 'money', band: 2, chip: 'money', tone: 'warn', stores: ['purchases'], build: oldBillRows },
     /* the four insurance kinds. `band` is the one a row has unless it names its own (a late claim and a lapsed policy are band 1) */
-    { key: 'claim', cap: 'sendClaim', band: 3, chip: 'waiting', tone: 'warn', stores: ['incidents', 'claims', 'buses', 'drivers', 'meta'], whole: true, build: claimRows },
+    { key: 'claim', cap: 'sendClaim', band: 3, chip: 'waiting', tone: 'warn', get stores() { return withStore(['incidents', 'claims', 'buses', 'drivers', 'meta'], policyStore()); }, whole: true, build: claimRows },
     { key: 'insurance', cap: 'insurance', band: 4, chip: 'papers', tone: 'warn', get stores() { return withStore(['buses', 'meta', 'users'], policyStore()); }, whole: true, build: insuranceRows },
     { key: 'quietClaim', cap: 'logIncident', band: 3, chip: 'waiting', tone: 'warn', get stores() { return withStore(['claims', 'incidents', 'buses', 'drivers', 'users'], noteStore()); }, whole: true, build: quietClaimRows },
     { key: 'notClaim', cap: 'notClaim', band: 3, chip: 'waiting', tone: 'warn', stores: ['claims', 'incidents', 'buses', 'drivers', 'users'], build: suggestRows }

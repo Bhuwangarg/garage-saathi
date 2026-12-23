@@ -63,8 +63,8 @@ PLACEHOLDER_PASS = "not-a-real-password"
 LOG = io.StringIO()
 
 
-def check(name, cond):
-    print(("  ok  " if cond else " FAIL ") + name)
+def check(name, cond, got=None):
+    print(("  ok  " if cond else " FAIL ") + name + ("" if cond or got is None else "   got: %s" % (got,)))
     if not cond:
         fails.append(name)
 
@@ -352,6 +352,26 @@ pd, idoc = M.build(INC, {}, {}, dict(BUS, docs=[{"type": "Insurance", "number": 
 check("held, ticked and named in the mail", [(a["held"], a["ticked"]) for a in pd["attachments"] if a["key"] == "paper"] == [(True, True)]
       and "Attached: Damage photo 1, Damage photo 2, Insurance paper" in pd["body"])
 check("its address is not in the preview", HX not in json.dumps(pd) and [i["src"] for i in idoc["items"] if i["key"] == "paper"] == [DOC])
+
+print("\nThe policy an accident falls under: the one in force on its own day (the same cases as test_v2_claimrules.js 6.1e)")
+for case in json.load(open(os.path.join(HERE, "test_claim_terms.json"), encoding="utf-8")):
+    got = M.policy_on({"id": "b1", "docs": case["docs"]}, [r for r in case["policies"] if not r.get("_deleted")], case["day"])
+    got = got and {k: got.get(k) for k in ("number", "expiry", "begins", "doc")}
+    check(case["what"], got == case["want"], got)
+TWO = {"id": "bus-1", "regNo": "RJ14PA1234", "docs": [{"type": "Insurance", "number": "pol/2", "expiry": "2027-12-10"}]}
+OLD_NEW = [term("2026-12-10", "pol/1", start="2025-12-11", pdf=[OLD_DOC]), term("2027-12-10", "pol/2", start="2026-12-11", pdf=[DOC])]
+G2 = dict(GARAGE, insurers=[dict(GARAGE["insurers"][0], id="ins-old", name="Old Insurer", email="claims@old.example"),
+                            dict(GARAGE["insurers"][0], id="ins-new", name="New Insurer", email="claims@new.example")],
+          policyInsurer={M.norm_policy("pol/1"): "ins-old", M.norm_policy("pol/2"): "ins-new"})
+pt, it2 = M.build(INC, {}, {}, TWO, DRIVER, G2, "Supervisor One", LATER, policies=OLD_NEW)
+check("the mail quotes the old policy, goes to its insurer and carries its document",
+      pt["policy"]["number"] == "pol/1" and "policy pol/1" in pt["subject"] and "Policy number: pol/1" in pt["body"] and pt["to"] == "claims@old.example"
+      and [i["src"] for i in it2["items"] if i["key"] == "paper"] == [OLD_DOC] and pt["warnings"] == [] and pt["stoppers"] == [], pt["policy"])
+pb, _ = M.build(INC, {}, {}, TWO, DRIVER, G2, "Supervisor One", LATER, policies=OLD_NEW[1:])
+check("the one before not recorded: said, and it does not stop Send",
+      pb["warnings"] == [{"code": "policy_not_begun", "start": "2026-12-11", "accidentDate": "2026-12-04"}] and pb["stoppers"] == [], pb["warnings"])
+pm, _ = M.build(INC, {}, {"accidentAt": ACC + 10 * 86400000}, TWO, DRIVER, G2, "Supervisor One", LATER + 10 * 86400000, policies=OLD_NEW)
+check("the day put right on the claim moves it to the new policy", pm["policy"]["number"] == "pol/2" and pm["to"] == "claims@new.example")
 
 print("\nThe licence goes only when ticked (owner's answer 7)")
 lic = [a for a in p["attachments"] if a["kind"].startswith("lic")]
