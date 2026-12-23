@@ -834,6 +834,15 @@ which it was, so every sending has a name and the server keeps which ones it too
   into the phone's snapshot of that copy before its request goes out, so the next try says
   the same from another tab or after the app was closed. A record made on the phone names
   every field in its first sending and has them out of the list from then on (above).
+- **A bus's papers one by one** (23 Dec). `docs` is one field with every paper of the bus
+  in it, so naming it took the sender's old copy of each of the others along. A push of a
+  bus whose `docs` it names carries `papers` beside `touched`: `[[type, number], …]`, every
+  paper this change, or a sending of it with no answer, has changed, added or taken off.
+  Every other paper is the stored one, there or not there as it is stored; of two stored
+  papers with one type and number, both. The guards judge the record after that, as they do
+  after `touched`. A push without `papers` (an older phone) is read as before, and so is a
+  list that is not of pairs. A crew member's `docs` is a map by paper and has no such list
+  yet: two people who change two papers of one person still have the later copy of both.
 - **The server** keeps, for each record of the paired stores, the last sending it took from
   each page: whose, its number, the stamp it left and whether it was stored as sent. The
   latest sixteen pages; in a column of its own, `records.heard`, which the server adds at
@@ -1489,3 +1498,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.4, an answer is waited for to its last byte** — no server change. The limit on a push came off when the headers came, and `/roster` had none: an answer that stopped after its first bytes held the sync, or the names of the sign-in screen, for as long as the phone kept the line open. A page had 25 seconds for the whole of it, so on a line of 6 KB a second one of 650 KB never came in. What is limited is silence now. | The sweep's lead (`test_sync_line.js` L9–L11) |
 | 2026-12-22 | **§4.7, `breakdowns`, `vendors` and `purchases` take the pair** — §4.4 has called their fields independent all along, and they were judged whole: of twenty random days with three people at the same breakdown, supplier and bill, eighteen ended with a change lost or two copies apart, and none of 220 since. A job card linked to a breakdown on one phone was lost under the hours typed at the desk, and a storekeeper's "paid" on a copy from before the office corrected the bill was refused as a change of its amount. An older phone sends no pair and is judged as before; an older server ignores it. | The sweep's lead (`test_sync_days.js`, `test_push_base.py`, `test_push_base_fields.py`) |
 | 2026-12-22 | **§4.4, `parts`: a level makes no count stale (`wholeAt`)** — an issue handed over with no signal was refused as older than the level the owner had set meanwhile: its stock line said four had gone, the shelf still had ten, and the storekeeper was told to save again, which would have issued them twice. A level set twice before its answer, or after a refused one, went as a whole part with that phone's old count; and a phone whose clock was put on by two minutes had its second save refused as older than its first. Of eight random days, seven ended with a wrong shelf; of ninety since, none. An older phone's level goes whole as before, and an older server ignores the field. | The sweep's lead (the review of the seven features, F1; `test_level_and_close.js`, `test_level_and_close.py`) |
+| 2026-12-23 | **§4.7, `papers`: which papers of a bus a push changed** — two people who put two papers of one bus right, each on a copy from before the other's change, ended with the later phone's old date on the other's paper: `docs` is one field, and naming it named them all. An older phone sends no list and is judged as before; an older server ignores it. | The insurance join (`test_push_base.py`, `test_sync_sendings.js` 10–10c) |

@@ -5874,6 +5874,38 @@ def _keep_untouched(store, data, stored, touched, actor):
     return cleared
 
 
+def _papers_said(r):
+    """Which of a bus's papers a push says it changed: {(type, number)}, or None when it does not say. Contract 4.7.
+
+    `papers` is [[type, number], ...] beside `touched` (v2/db.js _papersNamed). Anything else, and a phone from before
+    it, says nothing, and the list is joined as it was: every paper that comes in wins (_union_papers)."""
+    said = r.get("papers")
+    if not isinstance(said, list) or not all(isinstance(p, list) and len(p) == 2 for p in said):
+        return None
+    return {_elem_key({"type": p[0], "number": p[1]}, ("type", "number")) for p in said}
+
+
+def _keep_papers(data, stored, named):
+    """The papers of a bus this push did not name are the stored ones again, before the guards and the merge.
+
+    `docs` is one field and holds every paper of the bus, so _keep_untouched can only take it or leave it, and two people
+    who put two different papers right undid each other: the later push carried its old copy of the other's paper, and
+    that one won for being the one coming in. Where several papers share a type and a number, as two with none do, all
+    the stored ones stand for all of them. A paper the row does not have stays as sent; one left out of the list is
+    brought back by the merge, as before."""
+    fields, kept, there, met = ("type", "number"), [], {}, set()
+    for el in _as_list(stored.get("docs")):
+        there.setdefault(_elem_key(el, fields), []).append(el)
+    for el in _as_list(data.get("docs")):
+        k = _elem_key(el, fields)
+        if k in named or k not in there:
+            kept.append(el)
+        elif k not in met:
+            met.add(k)
+            kept.extend(there[k])
+    data["docs"] = kept
+
+
 def _decided_unseen(stored, data, seen, actor):
     """Why a go or a hold sent with `base` and `touched` does not count, when the check was sent to the office
     again since the copy it was decided on; or None. Contract 4.7, amendment of 22 Dec.
@@ -6858,6 +6890,9 @@ def push(records, actor=None):
                 if paired:
                     stored = json.loads(row[1])
                     cleared = _keep_untouched(store, data, stored, touched, actor)
+                    papers = _papers_said(r) if store == "buses" and "docs" in touched and "docs" in data else None
+                    if papers is not None:
+                        _keep_papers(data, stored, papers)
                     if store == "gatechecks":
                         reason = _decided_unseen(stored, data, seen, actor)
                     # A departure stands against a copy from before it, its status named or not (review of 18
