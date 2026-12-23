@@ -13,6 +13,7 @@ must give the same answers.
     GS_TEST_PG=postgresql://postgres@127.0.0.1:55432/postgres  <python with psycopg>  test_read_traffic.py
 """
 import base64
+import hashlib
 import json
 import os
 import re
@@ -34,7 +35,7 @@ class Meter:
     """Rows and bytes that came out of the database, and the lists whose records were among them."""
 
     def __init__(self):
-        self.stores, self.refuse = (), None
+        self.stores = ()
         self.reset()
 
     def reset(self):
@@ -42,8 +43,6 @@ class Meter:
         self.lists = set()
 
     def asked(self, sql, params):
-        if self.refuse and self.refuse in sql:
-            raise RuntimeError("cannot execute INSERT in a read-only transaction")
         if re.search(r"\bdata\b", re.split(r"\bFROM\b", sql)[0]):
             text = sql + " ".join("'%s'" % p for p in params if isinstance(p, str))
             self.lists |= {s for s in self.stores if "'%s'" % s in text}
@@ -113,7 +112,7 @@ class Claude:
     """`mute`: it answers, but not through the tool, so the job cannot read the answer and has to ask again."""
 
     def __init__(self, mute=False, batch=None):
-        self.sent, self.mute, self.batch = [], mute, batch
+        self.sent, self.pictures, self.mute, self.batch = [], [], mute, batch
 
     def __call__(self, method, path, payload):
         if path.endswith("/results"):
@@ -124,6 +123,7 @@ class Claude:
         tool, content = payload["tools"][0]["name"], payload["messages"][0]["content"]
         text = content if isinstance(content, str) else "\n".join(b.get("text", "") for b in content)
         self.sent.append(text)
+        self.pictures += [b["source"]["data"] for b in content if isinstance(b, dict) and b["type"] == "image"]
         if self.mute:
             return {"content": [{"type": "text", "text": "I would rather not"}], "stop_reason": "end_turn"}
         return {"content": [{"type": "tool_use", "name": tool, "input": getattr(self, tool)(text)}]}
@@ -188,11 +188,11 @@ def child(mode):
             print("AGAIN " + json.dumps([name, meter.bytes, res], sort_keys=True))
         return 0
 
-    fails, answers = [], []
+    fails, said = [], []
+    short = lambda text: hashlib.sha1(text.encode()).hexdigest()
 
     def check(name, cond):
         print(("  ok  " if cond else " FAIL ") + name)
-        answers.append([re.sub(r"[\d,]+ (bytes|rows)", "N", name), bool(cond)])     # the sizes differ, the answers must not
         if not cond:
             fails.append(name)
 
@@ -216,9 +216,11 @@ def child(mode):
 
     def run(name, claude=None):
         """(answer, bytes read, lists read) of one run."""
+        claude = claude or Claude()
         meter.reset()
-        code, res = JOBS[name][0](call=claude or Claude())
+        code, res = JOBS[name][0](call=claude)
         assert code == 200, (name, code, res)
+        said.append([name, res, claude.sent, [short(b) for b in claude.pictures]])
         return res, meter.bytes, set(meter.lists)
 
     def settle(name):
@@ -330,51 +332,55 @@ def child(mode):
         size = run(name)[1]
         check("%s: %s bytes in a whole look, under %s" % (name, format(size, ","), format(most, ",")), size < most)
 
-    print("New work is found, and asked again until it is answered")
+    print("New work is found, though it lands while the job is reading its lists, and asked again until it is answered")
     news = {
-        "gate": lambda: put("gatechecks", {"id": "gc-new", "status": "awaiting", "startedAt": T0 - H, "busId": "b2",
-                                           "items": {"cabin": {"ok": True, "photo": photo(200)}}}),
-        "core": lambda: put("jobcards", {"id": "j-new", "busId": "b2", "status": "open", "createdAt": T0 - H, "coreReturns": [
+        "gate": ("gatechecks", {"id": "gc-new", "status": "awaiting", "startedAt": T0 - H, "busId": "b2",
+                                "items": {"cabin": {"ok": True, "photo": photo(200)}}}),
+        "core": ("jobcards", {"id": "j-new", "busId": "b2", "status": "open", "createdAt": T0 - H, "coreReturns": [
             {"id": "cr-new", "partId": "p-1", "photo": photo(400), "condition": "worn", "at": T0 - H, "by": "u-m2"}]}),
-        "reports": lambda: put("driverreports", {"id": "dr-new", "busId": "b1", "status": "open", "category": "AC", "problem": "AC band", "at": T0 - H}),
-        "coaching": lambda: put("incidents", {"id": "in-new", "driverId": "d-05", "type": "scrape", "at": FRM + 3 * D}),
-        "names": lambda: put("rbassign", {"id": "as-503-2026-12-15", "serviceId": "503", "date": "2026-12-15", "obs": [
+        "reports": ("driverreports", {"id": "dr-new", "busId": "b1", "status": "open", "category": "AC", "problem": "AC band", "at": T0 - H,
+                                      "photo": photo(500)}),
+        "coaching": ("incidents", {"id": "in-new", "driverId": "d-05", "type": "scrape", "at": FRM + 3 * D}),
+        "names": ("rbassign", {"id": "as-503-2026-12-15", "serviceId": "503", "date": "2026-12-15", "obs": [
             {"at": T0 - D, "vehicleNo": "RJ14PB1204", "driver1": "Navin Dvr", "driver2": "", "cro": ""}]}),
-        "reviews": lambda: put("rbreviews", {"id": "rv-new", "pnr": "5588", "routeId": "9001", "stars": 1, "comment": "rash", "tags": [],
-                                             "boardAt": "2026-12-15 22:00:00"}),
+        "reviews": ("rbreviews", {"id": "rv-new", "pnr": "5588", "routeId": "9001", "stars": 1, "comment": "rash", "tags": [],
+                                  "boardAt": "2026-12-15 22:00:00"}),
     }
-    sizes = {}
+    real = S._store_rows
+
+    def landing(store, rec):
+        """Another server writes `rec` just after this one has read that list."""
+        def read(c, which, *a, **k):
+            rows = real(c, which, *a, **k)
+            if which == store:
+                S._store_rows = real
+                put(store, rec)
+            return rows
+        S._store_rows = read
+
+    sizes, asked = {}, {}
     for name, (tick, did, cap, _idle) in JOBS.items():
-        settle(name)
-        run(name)
-        news[name]()
+        idle = settle(name)
+        c_exec(S, "DELETE FROM sys WHERE k=?", ("idle:" + name,))
+        landing(*news[name])
+        check("%s: this run could not see it" % name, run(name)[0] == idle and S._store_rows is real)
         most = getattr(S, cap)
         setattr(S, cap, 0)
         res = run(name)[0]
         setattr(S, cap, most)
-        check("%s: the day's calls are used up: it says so" % name, res.get("limited") is True and res[did] == 0)
+        check("%s: the next one does; the day's calls are used up, and it says so" % name, res.get("limited") is True and res[did] == 0)
         check("%s: an answer it cannot read counts for nothing" % name, run(name, Claude(mute=True))[0][did] == 0)
-        claude = Claude()
+        asked[name] = claude = Claude()
         res, sizes[name], _lists = run(name, claude)
         check("%s: ...and it asks again, with nothing changed" % name, res[did] == 1 and len(claude.sent) == 1)
         settle(name)
-    check("a report is drafted from the repairs of its bus, their photos left where they are (%s bytes, under 60,000)" % format(sizes["reports"], ","),
-          sizes["reports"] < 60000)
+    check("a gate check, a returned part and a report are shown to Claude with their photos",
+          {n: c.pictures for n, c in asked.items() if c.pictures} == {n: [photo(k).split(",")[1]] for n, k in (("gate", 200), ("core", 400), ("reports", 500))})
+    check("a report is drafted from the repairs of its bus, their photos left where they are (%s bytes, under 100,000)" % format(sizes["reports"], ","),
+          sizes["reports"] < 100000 and re.findall(r"days ago: (.*)", asked["reports"].sent[0])
+          == ["Card 0 (verified)", "Card 4 (verified)", "Card 8 (verified)", "Pads (verified)"])
     check("a photo already used on an older card is still found out",
           json.loads(raw("coreai")["ca-cr-new"])["dupOf"] == "cr-old" and json.loads(raw("gateai")["ga-gc-new"])["dup"]["cabin"]["sameAsCheck"] == "gc-1")
-
-    print("Work that lands while a job is reading its lists")
-    c_exec(S, "DELETE FROM sys WHERE k LIKE ?", ("idle:%",))
-    real = S._store_rows
-
-    def landing(c, store, *a, **k):          # another container writes a gate check just after this one read them all
-        rows = real(c, store, *a, **k)
-        if store == "gatechecks":
-            S._store_rows = real
-            put("gatechecks", {"id": "gc-late", "status": "awaiting", "startedAt": T0 - MIN, "busId": "b3", "items": {"ac": {"ok": True, "photo": photo(201)}}})
-        return rows
-    S._store_rows = landing
-    check("this run could not see it, and the next one does", [run("gate")[0]["checked"] for _ in range(2)] == [0, 1])
 
     print("Reviews: a batch and a pause end by themselves, with no list changed")
     put("aimeta", {"id": "rv-batch", "batchId": "msgbatch_9", "model": "m", "chunks": {"c0": ["rv-01"]}, "hashes": {}})
@@ -391,7 +397,7 @@ def child(mode):
     gps = lambda i, at, **k: dict({"id": "ev-" + i, "reg": "RJ14PB1204", "type": "overspeed", "value": 90.0, "lat": 1.0, "lng": 2.0, "at": at}, **k)
     for i, at in (("first", FRM), ("last", TO - 1), ("before", FRM - 1), ("after", TO)):
         put("gpsevents", gps(i, at), at=at + 2000)
-    put("gpsevents", gps("ahead", FRM + H), at=FRM - 40 * H)                               # from a tracker whose clock runs ahead
+    put("gpsevents", gps("ahead", FRM + H), at=FRM - 30 * D)                               # from a tracker whose clock runs ahead
     put("gpsevents", gps("late", FRM + D, type="harshbrake"), at=T0)                       # sent days later
     for i, at in (("tight", FRM + D), ("tight-old", FRM - D)):                              # not as the server spaces it
         put("gpsevents", gps(i, at), text=json.dumps(gps(i, at, type="idle"), separators=(",", ":")), at=FRM + D)
@@ -409,6 +415,14 @@ def child(mode):
     settle("gate")
     clock[0] = T0
     check("a note from a clock that runs ahead is not believed", run("gate")[2])
+    got = []
+    for note in ("not json", "[]", "null", "{}", '{"key": 1, "at": 1}'):
+        c_exec(S, "UPDATE sys SET v=? WHERE k=?", (note, "idle:gate"))
+        try:
+            got.append((bool(run("gate")[2]), bool(run("gate")[2])))
+        except Exception as e:
+            got.append(type(e).__name__)
+    check("a note that cannot be read is no note: the job looks for itself, and leaves a good one", got == [(True, False)] * 5)
     for name in JOBS:
         settle(name)
     clock[0] = T0 + 23 * H
@@ -434,11 +448,18 @@ def child(mode):
     clock[0] = T0
 
     print("A database that takes no writes")
+    idle, writable = {name: settle(name) for name in JOBS}, S.db
+
+    def read_only():
+        c = writable()
+        c.execute("SET TRANSACTION READ ONLY" if os.environ.get("DATABASE_URL") else "PRAGMA query_only=ON")
+        return c
     c_exec(S, "DELETE FROM sys WHERE k LIKE ?", ("idle:%",))
-    meter.refuse = "INTO sys"
-    one, two = run("core"), run("core")
-    meter.refuse = None
-    check("the job answers as before and looks again the next time", one[0] == two[0] == JOBS["core"][3] and one[2] and two[2])
+    S.db = read_only
+    got = {name: [run(name) for _ in range(2)] for name in JOBS}
+    S.db = writable
+    check("every job answers as before, and looks again the next time", all(r[0] == idle[name] and r[2] for name in JOBS for r in got[name]))
+    check("...and is over it as soon as writes are taken again", all(run(name)[2] and not run(name)[2] for name in JOBS))
 
     print("The routes other programs ask, and a server starting")
     meter.reset()
@@ -496,7 +517,8 @@ def child(mode):
     check("no job wrote a record back without them", all(now[st][i] == t for st in pictures for i, t in pictures[st].items()))
     check("...and there are as many as were taken: 26 of the crew, 26 on job cards",
           [sum(t.count("data:image/jpeg;base64,") for t in now[st].values()) for st in ("drivers", "jobcards")] == [26, 26])
-    print("ANSWERS " + json.dumps(answers))
+    said += [["what is stored", st, i, short(t)] for st in sorted(meter.stores) for i, t in sorted(raw(st).items())]
+    print("ANSWERS " + json.dumps(said))
     print("%d FAILED" % len(fails) if fails else "all ok")
     return 1 if fails else 0
 
@@ -566,7 +588,9 @@ def main():
         finally:
             admin.execute('DROP DATABASE IF EXISTS "%s" WITH (FORCE)' % name)
         same = pg == lite
-        print(("  ok  " if same else " FAIL ") + "both databases gave the same answers")
+        print(("  ok  " if same else " FAIL ") + "both databases gave the same answers, asked Claude the same and hold the same records")
+        if not same:
+            print("\n".join("        %.700s" % json.dumps(x) for x in next(((a, b) for a, b in zip(lite or [], pg or []) if a != b), ("one of them stopped",))))
         ok = ok and pg_ok and same
     print("\nall passed" if ok else "\nFAILED")
     return 0 if ok else 1
