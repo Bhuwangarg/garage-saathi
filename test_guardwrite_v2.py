@@ -615,6 +615,19 @@ check("usage      a screen only one device saw is kept", (rec.get("screens") or 
 check("usage      and the one both saw is the larger", (rec.get("screens") or {}).get("home") == 7)
 check("usage      firstAt is the earliest", rec.get("firstAt") == now - 500)
 check("usage      lastAt is the latest", rec.get("lastAt") == now + 100)
+# One person, two devices: the later sending holds all of the first and one screen more, and was saved a moment before it.
+# Nothing is carried over from the stored row, so the merge does not make a correction of it: it was refused "stale", and
+# the person was told that the server had not taken a change nobody had made.
+day = {"id": "u-drv|2026-11-05", "userId": "u-drv", "taps": 3, "screens": {"home": 2}, "acts": {}, "slow": {}, "firstAt": now, "lastAt": now}
+more = dict(day, taps=4, screens={"home": 2, "me": 1})
+push(DRIVER, "usage", day, t + 5000)
+r = push(DRIVER, "usage", more, t + 4000)
+rec = stored("usage", "u-drv|2026-11-05")
+check("usage      a second device's counts, saved first and sent second, are taken", r["applied"] == 1 and not r["refused"])
+check("usage      and stored", (rec.get("taps"), rec.get("screens")) == (4, {"home": 2, "me": 1}))
+r = push(DRIVER, "usage", more, t + 4000)
+check("usage      sent once more, nothing is stored again", r["applied"] == 1 and not r["refused"]
+      and stored("usage", "u-drv|2026-11-05") == rec)
 
 print("\nAn **R** field is NOT merged — a real collision still reaches the refusal")
 t = tick()

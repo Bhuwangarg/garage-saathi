@@ -7700,12 +7700,16 @@ def push(records, actor=None):
                 # had yet to hear carried in it would have been open again.
                 stale_undo = ((store == "drivers" and not paired and _undoes_departure(existing, data)
                                or store == "driverreports") and row is not None and upd <= (row[0] or 0))
+                # A day's use counter is joined key by key, by the higher number (_merge_usage), so it has no order: of a
+                # person's two devices the one whose sending comes second is not stale. Refused, it told them that the
+                # server had not taken a change nobody had made.
+                second_use = store == "usage" and row is not None and upd <= (row[0] or 0)
                 for f, v in sent.items():
                     if isinstance(v, (int, float)):
                         data[f] = v              # the reading sent stands, below the stored one or not
                 # A part write is always such a correction: what is stored is never the copy that was sent. And whether
                 # it is stale is part_write's to say, above: the row's own stamp moves for an odometer too.
-                if (part or old_copy or unheard or restopped or answered
+                if (part or old_copy or unheard or restopped or answered or second_use
                         or _as_compared(store, data) != before_guard and not stale_undo
                         or (relinked or recast or marked or relevelled or repointed or m and m["off"])
                         and (row is None or upd > (row[0] or 0))):
