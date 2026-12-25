@@ -730,6 +730,16 @@ function checkPapers(P2, say) {
   asBefore({ local: { _deleted: true } }, 'the bus was deleted here');
   asBefore({ local: { _redacted: true } }, 'a copy with fields missing');
   asBefore({ local: { _insuranceSeen: {} }, opts: { refused: () => true } }, 'the office\'s save, which the server turned down');
+  /* A crew member's papers: a map by kind, one of each. */
+  const same = require('util').isDeepStrictEqual;
+  const crew = (mine, theirs, changed) => { const y = run(mine, theirs, changed, { store: 'drivers' }); return y.clean ? y.row.docs : 'one of the two copies was changed'; };
+  const L = (e) => ({ number: 'L', expiry: e });
+  say1('U16 of a driver\'s papers the one changed here and one the copy lacks go back, and the others are the arriving ones',
+    same(crew({ license: L(5), police: { expiry: 1 }, aadhaar: { number: '1' } }, { license: L(1), police: { expiry: 2 }, medical: { expiry: 3 } }, [['license', null], ['aadhaar', null]]),
+      { license: L(5), police: { expiry: 2 }, medical: { expiry: 3 }, aadhaar: { number: '1' } }));
+  say1('U17 none of them changed here: the arriving ones', same(crew({ license: L(1), police: { expiry: 1 } }, { license: L(1), police: { expiry: 2 } }, []), { license: L(1), police: { expiry: 2 } }));
+  say1('U18 the first paper of a driver who had none, on a copy that has none', same(crew({ license: L(5) }, undefined, [['license', null]]), { license: L(5) }));
+  say1('U19 which of them changed cannot be told: this device\'s own, as any field', same(crew({ license: L(1), police: { expiry: 1 } }, { license: L(1), police: { expiry: 2 } }, null), { license: L(1), police: { expiry: 1 } }));
   if (say) ok.forEach(([n, c]) => check(n, c));
   return ok.filter(([, c]) => !c).map(([n]) => n.split(' ')[0]);
 }
@@ -737,7 +747,9 @@ checkPapers(P, true);
 for (const [what, from, to, red] of [
   ['the arriving papers over the pending ones', 'if (kept) data.docs = kept;', '', 'U1'],
   ['the row made newer than the copy here', 'if (kept) data.docs = kept;', 'if (kept) { data.docs = kept; data.updatedAt++; }', 'U2'],
-  ['the whole list put back, as any other field', "const changed = store === 'buses' && f === 'docs' && base ? base._papers : null;", 'const changed = null;', 'U5'],
+  ['the whole list put back, as any other field', "const changed = f === 'docs' && base ? base._papers : null;", 'const changed = null;', 'U5'],
+  ['every paper of a driver put back, as any other field', "if (store === 'drivers' && Array.isArray(changed)) data.docs = crewPapers(copy.docs, local.docs, changed);\n    else if (Array.isArray(changed)", "if (store === 'buses' && Array.isArray(changed)", 'U16'],
+  ['a driver\'s paper the copy lacks left out', "if (known.has(kind) || !out[kind]) out[kind]", "if (known.has(kind) && out[kind]) out[kind]", 'U18'],
   ['which of them changed, guessed at as none', 'if (Array.isArray(changed) ||', "if (f === 'docs' ||", 'U15'],
   ['every paper here taken for a change', 'const put = known.has(k) ? ours', 'const put = true ? ours', 'U1'],
   ['the counter not read', 'const win = a > b && (theirs.removedAt || ours.removedAt) ? theirs : ours;', 'const win = ours;', 'U6'],

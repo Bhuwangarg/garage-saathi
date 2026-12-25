@@ -6570,10 +6570,11 @@ def _keep_untouched(store, data, stored, touched, actor):
 
 
 def _papers_said(r):
-    """Which of a bus's papers a push says it changed: {(type, number)}, or None when it does not say. Contract 4.7.
+    """Which papers of a bus or a crew member a push says it changed: {(type, number)}, or None when it does not say. Contract 4.7.
 
     `papers` is [[type, number], ...] beside `touched` (v2/db.js _papersNamed). Anything else, and a phone from before
-    it, says nothing, and the list is joined as it was: every paper that comes in wins (_union_papers)."""
+    it, says nothing, and the list is joined as it was: every paper that comes in wins (_union_papers). A crew
+    member's papers are a map by kind, one of each, and [kind, null] names one."""
     said = r.get("papers")
     if not isinstance(said, list) or not all(isinstance(p, list) and len(p) == 2 for p in said):
         return None
@@ -6581,7 +6582,7 @@ def _papers_said(r):
 
 
 def _keep_papers(data, stored, named):
-    """The papers of a bus this push did not name are the stored ones again, before the guards and the merge.
+    """The papers of a bus or a crew member this push did not name are the stored ones again, before the guards and the merge.
 
     `docs` is one field and holds every paper of the bus, so _keep_untouched can only take it or leave it, and two people
     who put two different papers right undid each other: the later push carried its old copy of the other's paper, and
@@ -6589,6 +6590,11 @@ def _keep_papers(data, stored, named):
     the stored ones stand for all of them. A paper the row does not have stays as sent; one left out of the list is
     brought back by the merge, as before."""
     fields, kept, there, met = ("type", "number"), [], {}, set()
+    ours, theirs = data.get("docs"), stored.get("docs")
+    if isinstance(ours, dict) or isinstance(theirs, dict):          # a crew member's
+        if isinstance(ours, dict) and isinstance(theirs, dict):
+            data["docs"] = {**ours, **{k: d for k, d in theirs.items() if _elem_key({"type": k, "number": None}, fields) not in named}}
+        return
     for el in _as_list(stored.get("docs")):
         there.setdefault(_elem_key(el, fields), []).append(el)
     for el in _as_list(data.get("docs")):
@@ -8004,7 +8010,7 @@ def push(records, actor=None):
                 if paired:
                     stored = json.loads(row[1])
                     cleared = _keep_untouched(store, data, stored, touched, actor)
-                    papers = _papers_said(r) if store == "buses" and "docs" in touched and "docs" in data else None
+                    papers = _papers_said(r) if store in ("buses", "drivers") and "docs" in touched and "docs" in data else None
                     if papers is not None:
                         _keep_papers(data, stored, papers)
                     if store == "gatechecks":

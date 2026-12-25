@@ -349,6 +349,13 @@
     here.forEach(function (ours, k) { if (!met.has(k)) ours.forEach(function (p) { out.push(p); }); });
     return sameVal(out, arrived) ? null : out;
   }
+  /* The same for a crew member, whose papers are a map by kind with one of each, and none is ever taken off: `changed` and
+   * what has not reached the server go back, every other paper is the arriving copy's. */
+  function crewPapers(theirs, mine, changed) {
+    const out = Object.assign({}, theirs), known = new Set(changed.map(function (c) { return c[0]; }));
+    Object.keys(mine || {}).forEach(function (kind) { if (known.has(kind) || !out[kind]) out[kind] = mine[kind]; });
+    return out;
+  }
   /* papersOnTop for one record: null for every store but `buses`, for a deleted bus on either side, and for a copy with
    * fields missing or one of the office's (`_insuranceSeen`), whose papers are insuranceOnTop's alone. */
   function papersKept(store, arrived, local, changed) {
@@ -357,11 +364,12 @@
   }
 
   /* ONE FIELD OF THIS DEVICE'S, PUT BACK ON `data`, a copy of the server's `copy`: its value here, gone where this device
-   * took it off, and of a bus's papers only the ones it changed. The two places that put a waiting change back both do it
+   * took it off, and of the papers of a bus or a crew member only the ones it changed. The two places that put a waiting change back both do it
    * through this, the pull (keepPending) and the re-apply after a stale refusal (v2/sync.js), so they cannot drift. */
   function putBack(store, data, copy, local, f, base) {
-    const changed = store === 'buses' && f === 'docs' && base ? base._papers : null;
-    if (Array.isArray(changed) || (store === 'buses' && f === 'docs' && local._insuranceSeen)) {
+    const changed = f === 'docs' && base ? base._papers : null;
+    if (store === 'drivers' && Array.isArray(changed)) data.docs = crewPapers(copy.docs, local.docs, changed);
+    else if (Array.isArray(changed) || (store === 'buses' && f === 'docs' && local._insuranceSeen)) {
       const kept = papersKept(store, copy, local, changed);
       if (kept) data.docs = kept;
     } else if (local[f] === undefined) delete data[f];

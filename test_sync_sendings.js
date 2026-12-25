@@ -30,7 +30,8 @@
  *   9  a change the server refuses: what somebody else changed on the record is on the phone under it, also when their
  *      copy had come down while the change was still on its way, and was left for the push
  *  10  a bus's papers are one field and many things: two people who put two different ones right both keep what they
- *      typed, whoever is sent last, with an answer lost in between, and from a page of the version before
+ *      typed, whoever is sent last, with an answer lost in between, and from a page of the version before; the same for
+ *      a crew member's, which are a map by kind, also one too big to be kept by its words
  *
  * The devices are the sync engine's own files against the real server on a clock the checks move (sync_days_kit.js).
  *
@@ -673,5 +674,28 @@ CASES.push(['10c an odometer typed on an old copy says nothing of the papers', a
   await agreed(w, 'odometer and paper', [sup, own], 'buses', 'b1');
   await w.close();
 }]);
+/* A crew member's papers. `long` is what one of them says in many words: over the size a snapshot keeps as it is, so the
+ * phone knows the papers it started from by their prints alone. */
+for (const [what, long] of [['', ''], [', when they are too long to be kept word for word', 'as told on the phone '.repeat(600)]]) {
+  CASES.push(['10d two people put two different papers of one driver right, one of them with no signal: both stand' + what, async () => {
+    const [w, sup, own] = await garage('u-sup', 'u-own');
+    const of = async (d) => (await d.DB.get('drivers', 'c1')).docs;
+    await w.seed('u-own', [['drivers', 'c1', Object.assign({}, FIXTURE[2][2], { docs: { license: { number: 'L-1', expiry: 1, notes: long }, police: { expiry: 1 }, medical: { expiry: 1 } } })]]);
+    await w.run(9000);
+    sup.online = false;
+    await sup.save('drivers', 'c1', { docs: Object.assign({}, await of(sup), { license: { number: 'L-1', expiry: 5, notes: long } }) });
+    await sup.save('drivers', 'c1', { docs: Object.assign({}, await of(sup), { aadhaar: { photo: '/uploads/a.jpg' } }) });
+    await saveSent(w, own, 'drivers', 'c1', { docs: Object.assign({}, await of(own), { police: { expiry: 2, photo: '/uploads/v.jpg' } }) });
+    sup.online = true; sup.fire('online');
+    await w.settle();
+    const there = (await w.data('drivers', 'c1')).docs;
+    check('the licence day and the paper added with no signal are on the server' + what, there.license.expiry === 5 && !!there.aadhaar, J(there).slice(0, 200));
+    check('and the verification put right at the desk meanwhile is still there' + what, same(there.police, { expiry: 2, photo: '/uploads/v.jpg' }) && there.medical.expiry === 1, J(there).slice(-200));
+    const said = sup.sent[sup.sent.length - 1].records.filter((r) => r.store === 'drivers')[0] || {};
+    check('the push said which papers it changed' + what, same((said.papers || []).slice().sort(), [['aadhaar', null], ['license', null]]), J(said.papers));
+    await agreed(w, 'both papers of the driver' + what, [sup, own], 'drivers', 'c1');
+    await w.close();
+  }]);
+}
 
 K.run(CASES);

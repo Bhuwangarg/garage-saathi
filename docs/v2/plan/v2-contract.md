@@ -894,8 +894,9 @@ which it was, so every sending has a name and the server keeps which ones it too
   Every other paper is the stored one, there or not there as it is stored; of two stored
   papers with one type and number, both. The guards judge the record after that, as they do
   after `touched`. A push without `papers` (an older phone) is read as before, and so is a
-  list that is not of pairs. A crew member's `docs` is a map by paper and has no such list
-  yet: two people who change two papers of one person still have the later copy of both.
+  list that is not of pairs. The same for a crew member (25 Dec), whose `docs` is a map with
+  one paper of a kind: `papers` is `[[kind, null], …]`, and every kind it does not name is the
+  stored one. None is taken off a crew member this way: a kind left out comes back, as before.
 - **The server** keeps, for each record of the paired stores, the last sending it took from
   each page: whose, its number, the stamp it left and whether it was stored as sent. The
   latest sixteen pages; in a column of its own, `records.heard`, which the server adds at
@@ -1582,3 +1583,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-25 | **The follow-up's five** (`saathi-next-follow-up-ui.md`): a job sent back and an Inbox row put away (§4.4 `jobcards`, `meta`; §4.7), the crew's `unsafe` tick, challan checks by the owner alone, and alerts for the gate and an unsafe bus only (§2 rows 5, 16, 32, 32b, 33) | The join |
 | 2026-12-25 | **§4.4, `fuel` and `def`: a removal and a putting back change nothing else** — a fill removed on a copy from before somebody's correction went into the log with that correction taken back, and came out of Removed with the old litres. A removal whose answer was lost, sent again after somebody had put the fill back, removed it a second time, and a putting back undid a later removal the same way; nobody was told. An older app's whole copy, late but newer by its stamp, moved a fill back to the day or the bus it had been corrected from, and one with an old putting back in it brought a removed fill back: the first is `stale` now, the second is refused as any change of a removed fill. | The independent check of the diesel calendar (`test_fuel_corrections.py`, `test_seam_data.js` 10, `test_fill_clears.py`) |
 | 2026-12-25 | **§4.4, `jobcards`: how often a copy says the job was sent back says which repair it is about** — a supervisor's phone with no signal sent a job back, repaired and closed it again, and the server kept the closing and lost the sending back; a finish or a closing from before somebody had heard of a sending back counted for the next repair. The count each copy carries decides, on the server and, for a change that waits, on the phone; no clock | The check of the follow-up |
+| 2026-12-25 | **§4.7, a crew member's papers one by one** — `papers` names them as it names a bus's: a licence day put right with no signal, sent after somebody else had put the police verification right, took the old verification home with it (11 of 30 random days of the office's papers before it, none of 180 since). No new route and no new field in the record; an older phone's push is read as before | The small faults (`test_push_base.py`, `test_sync_sendings.js` 10d, `test_sync_days.js`) |

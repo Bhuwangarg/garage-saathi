@@ -25,6 +25,8 @@ const kit = require('./sync_days_kit.js');
 const { same, clone, rng } = kit;
 const K = kit({ prefix: 'SYNCDAYS' });
 const J = (v) => (v === undefined ? '(none)' : JSON.stringify(v));
+/* A field's value in a record. 'docs/license' is one paper of a crew member's: people change different ones, and each is a field of its own here. */
+const val = (rec, f) => f.split('/').reduce((o, k) => (o === undefined || o === null ? undefined : o[k]), rec);
 const brief = (items) => ITEMS.filter((k) => items[k]).map((k) => k + (items[k].ok ? ' ok' : ' FAILED') + ' (' + (items[k].photo || items[k].note).replace(/\D/g, '') + ')').join(', ');
 
 const CARD = { busId: 'b1', problem: 'Clutch', priority: 'normal', status: 'in-progress', remark: '', notes: '', assignees: [{ userId: 'u-m1' }], assignedTo: 'u-m1',
@@ -32,7 +34,7 @@ const CARD = { busId: 'b1', problem: 'Clutch', priority: 'normal', status: 'in-p
 const FIXTURE = [
   ['buses', 'b1', { regNo: 'XX00 SY 0001', company: 'Test Travels', model: 'Test Coach', color: 'white', odometer: 1000 }],
   ['buses', 'b2', { regNo: 'XX00 SY 0002', company: 'Test Travels', model: 'Test Coach', odometer: 2000 }],
-  ['drivers', 'c1', { name: 'Driver One', userId: 'd-one', busId: 'b1', status: 'active' }],
+  ['drivers', 'c1', { name: 'Driver One', userId: 'd-one', busId: 'b1', status: 'active', docs: { license: { number: 'L', expiry: 1 }, police: { expiry: 1 }, medical: { expiry: 1 } } }],
   ['jobcards', 'j1', CARD],
   ['jobcards', 'j2', Object.assign({}, CARD, { problem: 'Brakes' })],
   ['parts', 'p1', { name: 'Clutch plate', partNo: 'SY-1', unit: 'pc', qty: 10, minQty: 2, unitCost: 500, rack: 'A1' }],
@@ -57,11 +59,14 @@ const CARDS = {
   'u-own': [['jobcards', 'j1', 'remark', ['', 'see me', 'before Friday']], ['jobcards', 'j2', 'remark', ['', 'r1']], ['jobcards', 'j2', 'priority', ['normal', 'high']]],
 };
 /* The office's papers: a breakdown one of them makes the job card for while another writes the hours off the road, a
- * supplier's phone and GST number, a bill marked paid while its photo goes up. */
+ * supplier's phone and GST number, a bill marked paid while its photo goes up, a driver's papers put right by each. */
 const PAPERS = {
-  'u-sup': [['breakdowns', 'bd1', 'jobId', ['', 'j1', 'j2']], ['vendors', 'v1', 'phone', ['1', '2', '3']], ['purchases', 'pb1', 'billPhoto', ['', '/uploads/p1.jpg', '/uploads/p2.jpg']]],
-  'u-own': [['breakdowns', 'bd1', 'downtimeHours', [null, 2, 5]], ['vendors', 'v1', 'gstin', ['', '08AAAAA0000A1Z5']], ['purchases', 'pb1', 'paymentStatus', ['pending', 'paid']]],
-  'u-sup2': [['breakdowns', 'bd1', 'place', ['On the road', 'Beawar', 'Kishangarh']], ['vendors', 'v1', 'notes', ['', 'closed on Sunday']], ['purchases', 'pb1', 'billNo', ['T-1', 'T-01']]],
+  'u-sup': [['breakdowns', 'bd1', 'jobId', ['', 'j1', 'j2']], ['vendors', 'v1', 'phone', ['1', '2', '3']], ['purchases', 'pb1', 'billPhoto', ['', '/uploads/p1.jpg', '/uploads/p2.jpg']],
+    ['drivers', 'c1', 'docs/license', [{ number: 'L', expiry: 1 }, { number: 'L', expiry: 2 }, { number: 'L-2', expiry: 3 }]]],
+  'u-own': [['breakdowns', 'bd1', 'downtimeHours', [null, 2, 5]], ['vendors', 'v1', 'gstin', ['', '08AAAAA0000A1Z5']], ['purchases', 'pb1', 'paymentStatus', ['pending', 'paid']],
+    ['drivers', 'c1', 'docs/police', [{ expiry: 1 }, { expiry: 2 }, { expiry: 3, photo: '/uploads/v.jpg' }]]],
+  'u-sup2': [['breakdowns', 'bd1', 'place', ['On the road', 'Beawar', 'Kishangarh']], ['vendors', 'v1', 'notes', ['', 'closed on Sunday']], ['purchases', 'pb1', 'billNo', ['T-1', 'T-01']],
+    ['drivers', 'c1', 'docs/medical', [{ expiry: 1 }, { expiry: 2 }]], ['drivers', 'c1', 'docs/aadhaar', [{ number: '1' }, { number: '2' }]]],
 };
 /* Fields any of them changes. Every value typed is a new one, so that whose it was can be read off the record. */
 const BOTH = [['jobcards', 'j1', 'problem'], ['jobcards', 'j2', 'notes'], ['jobcards', 'j2', 'problem'], ['drivers', 'c1', 'alias'], ['buses', 'b1', 'model'], ['jobcards', 'j1', 'towNote']];
@@ -85,20 +90,20 @@ class Book {
     for (const [k, f] of this.fields) {
       if (k.slice(0, key.length + 1) !== key + '|') continue;
       const name = k.slice(key.length + 1), mine = f.by[who];
-      if (!mine) { if (fresh) f.vals = [clone(data[name])]; continue; }
+      if (!mine) { if (fresh) f.vals = [clone(val(data, name))]; continue; }
       let i = mine.ops.length - 1;
       while (i >= 0 && mine.ops[i].n > n) i--;                       // made after the record was read
-      if (i < 0 || i <= mine.seen) { if (fresh) f.vals = [clone(data[name])]; continue; }
+      if (i < 0 || i <= mine.seen) { if (fresh) f.vals = [clone(val(data, name))]; continue; }
       const back = !fresh && same(mine.ops[i].v, mine.from) && mine.chain.indexOf(i) >= 0;
-      if (!same(data[name], mine.ops[i].v)) {
-        if (!back) this.bad.push('SENT WITHOUT IT ' + k + ': ' + who + ' set ' + J(mine.ops[i].v) + ', and what went says ' + J(data[name]));
+      if (!same(val(data, name), mine.ops[i].v)) {
+        if (!back) this.bad.push('SENT WITHOUT IT ' + k + ': ' + who + ' set ' + J(mine.ops[i].v) + ', and what went says ' + J(val(data, name)));
         continue;
       }
-      if (!back) f.vals = [clone(data[name])];
-      else if (mine.base !== base) f.vals = f.vals.concat([clone(data[name])]);
+      if (!back) f.vals = [clone(val(data, name))];
+      else if (mine.base !== base) f.vals = f.vals.concat([clone(val(data, name))]);
       mine.seen = i;
       mine.chain = mine.chain.filter((x) => x > i);                  // what they do next is a change of what the server has now
-      if (!back) mine.from = clone(data[name]);
+      if (!back) mine.from = clone(val(data, name));
       mine.base = undefined;
     }
   }
@@ -157,9 +162,9 @@ async function day(kind, seed) {
         for (const [k, f] of book.fields) {
           if (k.slice(0, key.length + 1) !== key + '|' || f.wrong) continue;
           const name = k.slice(key.length + 1);
-          if (f.vals.some((v) => same(v, now[name]))) continue;
+          if (f.vals.some((v) => same(v, val(now, name)))) continue;
           f.wrong = true;
-          book.bad.push('LOST ' + k + ' at ' + ((w.t - T0) / 1000).toFixed(1) + ': the server has ' + J(now[name]) + ' after ' + d.name + '\'s push, not ' + f.vals.map(J).join(' or '));
+          book.bad.push('LOST ' + k + ' at ' + ((w.t - T0) / 1000).toFixed(1) + ': the server has ' + J(val(now, name)) + ' after ' + d.name + '\'s push, not ' + f.vals.map(J).join(' or '));
         }
       }
     };
@@ -179,11 +184,12 @@ async function day(kind, seed) {
   T0 = w.t;
   const save = async (p, store, id, f, v) => {
     const d = pick(tabs[p]), cur = await d.DB.get(store, id);
-    if (!cur || same(cur[f], v)) return;
+    if (!cur || same(val(cur, f), v)) return;
     const snap = await d.DB._rawGet('outboxbase', store + '|' + id);
     n++;
-    book.change(store + '|' + id + '|' + f, p, clone(cur[f]), v, snap ? snap.baseAt : cur.updatedAt, n);
-    await d.save(store, id, { [f]: v });
+    book.change(store + '|' + id + '|' + f, p, clone(val(cur, f)), v, snap ? snap.baseAt : cur.updatedAt, n);
+    const [top, paper] = f.split('/');
+    await d.save(store, id, { [top]: paper ? Object.assign({}, cur[top], { [paper]: v }) : v });
     said(d.name + ' ' + store + '|' + id + '.' + f + ' = ' + J(v) + (d.online ? '' : ' (no signal)'));
   };
   const shared = BOTH.slice();
@@ -307,7 +313,7 @@ async function day(kind, seed) {
   }
   for (const [k, f] of book.fields) {
     const [store, id, name] = k.split('|'), row = await w.data(store, id);
-    if (!f.wrong && row && !f.vals.some((v) => same(v, row[name]))) bad.push('LOST ' + k + ': the server ends with ' + J(row[name]) + ', not ' + f.vals.map(J).join(' or '));
+    if (!f.wrong && row && !f.vals.some((v) => same(v, val(row, name)))) bad.push('LOST ' + k + ': the server ends with ' + J(val(row, name)) + ', not ' + f.vals.map(J).join(' or '));
     if (!row) bad.push('LOST ' + k + ': the server never had the record');
   }
   for (const d of devs) {
