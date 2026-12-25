@@ -114,8 +114,7 @@ K.run([
   ['6. The answer to a removal is lost, and a stop is added elsewhere before it is sent again', async () => {
     await sync(...all);
     await remove(sup, 6, 'b');
-    sup.net.cut = 1; sup.net.dead = true;
-    await sup.Sync.tick(); await sup.quiet();
+    await sup.loseAnswer(true);
     check('the server has it and the phone still owes it', sup.owes().waiting === 1 && names((await K.row('routes', 'rt-6')).data) === 'a c', sup.owes());
     await sync(owner);
     await add(owner, 6, 'x');

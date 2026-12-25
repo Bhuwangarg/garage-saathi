@@ -936,7 +936,9 @@ var NextInbox = (function (root) {
     var at = U ? U.lastSyncAt() : null;
     /* A count is drawn only when every kind this role holds has been read: a kind left out is not a 0 (spec 2.4). */
     var complete = !coming && !ix.skipped.length;
-    var sub = coming || (!complete ? '' : at ? W.t('n4IUpdated', [ix.counts.all, K.ago(at, now)]) : W.t('n4IWaitingN', [ix.counts.all]));
+    /* Until then the line under the title keeps its place, empty: drawn without it the list stood higher, and went down
+       under a finger on its way to the first row. */
+    var sub = coming || (!complete ? '\u00a0' : at ? W.t('n4IUpdated', [ix.counts.all, K.ago(at, now)]) : W.t('n4IWaitingN', [ix.counts.all]));
     /* The supervisor's "This week, in a sentence" (UX F14): a reader with dashboard whose home is not Today has no other
        place to see it. The owner's home is Today, which already draws it. */
     var summary = '';

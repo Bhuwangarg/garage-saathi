@@ -263,7 +263,7 @@ function makePage(send, b, sessionId, ctx) {
     async keys(text) { await S('Input.insertText', { text: String(text) }); },
     /* one key as the keyboard sends it: 'Tab' moves the focus on, 'Enter' presses what has it */
     async press(name) {
-      const code = { Tab: 9, Enter: 13, Escape: 27, Backspace: 8 }[name];
+      const code = { Tab: 9, Enter: 13, Escape: 27, Backspace: 8, ArrowUp: 38, ArrowDown: 40 }[name];
       const key = { key: name, code: name, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code };
       await S('Input.dispatchKeyEvent', Object.assign(name === 'Enter' ? { type: 'keyDown', text: '\r' } : { type: 'rawKeyDown' }, key));
       await S('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, key));

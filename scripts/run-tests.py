@@ -129,6 +129,11 @@ PORT_VARS = {
     # "Edit this fill" by each login that may correct a fill (18 Dec): what was taken off a fill stays off on the
     # server and on the phone, read back after the phone has pulled the server's copy.
     "test_next_fuel.js": "NEXTFUEL_PORT",
+    # The diesel calendar (25 Dec): the month, Put back, and a fill added on a day, phone, office PC and desk.
+    "test_next_dieselcal_browser.js": "NEXTDC_PORT",
+    # The correction form of a diesel fill (the diesel calendar, UI 7, 8.1): what each correction leaves on the server,
+    # two people on one fill, removal, offline, Hindi at 360.
+    "test_next_fueledit_browser.js": "NEXTFUELEDIT_PORT",
     # Pictures and papers for somebody signed in (22 Dec): a real browser, the server and a photo store closed to the public.
     "test_next_photos_browser.js": "NEXTPHOTOS_PORT",
     # The desk's pane asks before a click in the list or the sidebar, its own Back or the browser's Back throws away

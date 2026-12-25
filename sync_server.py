@@ -7900,17 +7900,30 @@ def push(records, actor=None):
                     _note_heard(c, store, rid, heard)
                 applied += 1
                 continue
+            fill = actor is not None and store in FILL_EDITORS and isinstance(existing, dict)
+            # A fill's removal, or its being put back, that the record has had, sent again because no answer came: what
+            # stands here now came after it. Judged anew, a removal took away what somebody had put back since, a putting
+            # back brought what somebody had removed, and nobody was told.
+            if (fill and said and (data.get("_deleted") or existing.get("_deleted"))
+                    and _took(heard, actor["id"], said["id"])):
+                if not behind:
+                    upd = max(upd, now_ms(), row[0] or 0) + 1
+                    rev = _upsert_record(c, store, rid, dict(existing, updatedAt=upd), upd, rev)
+                applied += 1
+                continue
             # A REMOVED FILL STAYS REMOVED until somebody puts it back (the diesel calendar, 22 Dec). Putting it back is
-            # `_deleted: false`, named where the write names anything: a fill put back once carries that value ever
-            # after. Sent as it was once more, its answer lost, or removed on this phone too, it has landed and stands
-            # as it is. A correction of it is refused, so that whoever made it is told: as a write to any other deleted
-            # record it brought the fill back, and one that had pulled the removal first changed it unseen.
-            if (actor and store in FILL_EDITORS and isinstance(existing, dict) and existing.get("_deleted")
-                    and may_write(actor["role"], store)):
+            # `_deleted: false`, and named: a fill put back once carries that value ever after, in the whole copy an older
+            # app sends as well, and those have no way to put one back. Sent as it was once more, its answer lost, or
+            # removed on this phone too, it has landed and stands as it is. A correction of it is refused, so that whoever
+            # made it is told: as a write to any other deleted record it brought the fill back, and one that had pulled
+            # the removal first changed it unseen.
+            if fill and existing.get("_deleted") and may_write(actor["role"], store):
                 named = touched if isinstance(touched, list) else None
-                back = data.get("_deleted") is False and (named is None or "_deleted" in named)
+                back = data.get("_deleted") is False and named is not None and "_deleted" in named
                 if not back and (named is not None and (not named or "_deleted" in named)
                                  or _same_except(existing, data, ("_deleted",))):
+                    if said:                    # known again should somebody put the fill back before its phone tries again
+                        _note_heard(c, store, rid, _hear(heard, actor["id"], said, row[0], False))
                     if not behind:              # the phone's stamp is the later one: it takes the removal only from this
                         upd = max(upd, now_ms(), row[0] or 0) + 1
                         rev = _upsert_record(c, store, rid, dict(existing, updatedAt=upd), upd, rev)
@@ -7954,6 +7967,13 @@ def push(records, actor=None):
                                                   touched if paired else None)
                     if not paired:
                         before_guard = _as_compared(store, data)
+                # Removing a fill, and putting it back, change nothing else of it: from a copy of before somebody's
+                # correction, either took the correction back, and the log had the remover down for it. Named, it is the
+                # person's word as any other field is, whatever their phone's clock says.
+                flipped = fill and bool(data.get("_deleted")) != bool(existing.get("_deleted"))
+                if flipped:
+                    flipped = isinstance(touched, list)
+                    cleared = _keep_untouched(store, data, json.loads(row[1]), touched if flipped else ["_deleted"], actor)
                 if behind and _sent_again(store, data, existing, seen, actor):
                     if said:
                         _note_heard(c, store, rid, _hear(heard, actor["id"], said, row[0], False))
@@ -7970,6 +7990,20 @@ def push(records, actor=None):
                     if m and not m["moved"]:
                         owed.pop(rid, None)
                     continue
+                # AN OLDER APP'S COPY OF A FILL, which does not say what of it was changed, is judged whole, as before the
+                # calendar: one older than the record is stale, though the guard has put back who logged it and when; a
+                # list of it that was joined still brings it in. And one of another day or another bus has not heard that
+                # the fill was moved. The older apps change neither, so what it wants there is the old day, the old bus
+                # and that day's reading: its person is told that somebody was first, however late the copy is stamped. A
+                # removal wants nothing there.
+                if fill and not existing.get("_deleted") and not isinstance(touched, list):
+                    came = json.loads(before_guard)
+                    joined = any(data.get(f) != came.get(f) for f in _MERGE_UNION_BY.get(store) or {})
+                    if (upd <= (row[0] or 0) and not joined or not data.get("_deleted")
+                            and any(data.get(f) != existing.get(f) for f in ("at", "busId"))):
+                        rejected += 1
+                        refused.append(_stale_refusal(store, rid, row))
+                        continue
                 for f in cleared:
                     if data.get(f) is None:
                         data.pop(f, None)       # named and not sent: no guard or rule brought it back
@@ -8036,7 +8070,7 @@ def push(records, actor=None):
                     upd = max(upd + 1, now_ms(), (row[0] or 0) + 1 if row is not None else 0)
                     data["updatedAt"] = upd
                     as_sent = False
-                elif paired and upd <= (row[0] or 0):
+                elif (paired or flipped) and upd <= (row[0] or 0):
                     # Made on the latest copy, so no older edit, but stamped by a phone whose clock is behind the
                     # one that wrote the row: it lands just above the row, where bc79b27 refused it "stale".
                     upd = (row[0] or 0) + 1

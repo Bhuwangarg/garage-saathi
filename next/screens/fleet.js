@@ -840,8 +840,10 @@ var NextFleet = (function (root) {
     });
     var byBus = busRowsH.length ? K.group({ head: W.t('n4FlByBus'), rows: busRowsH }) +
       (st.buses.length > shown.length ? '<button type="button" class="k-btn k-btn-plain n4-more" data-act="n4FuelAll">' + esc(W.t('n4FlMore', [st.buses.length - shown.length])) + '</button>' : '') : '';
+    /* who may put a fill right goes to the month of the trip the row names (diesel calendar, UI 4.2), the others to the bus */
+    var toCal = ctx.can('editFuelFill');
     var toCheck = st.check.length ? K.group({ head: W.t('n4FlToCheck'), rows: st.check.map(function (c) {
-      return K.row({ act: 'n4Bus', args: String(c.busId), title: c.reg, sub: c.why, chevron: true });
+      return K.row({ act: toCal ? 'n4Cal' : 'n4Bus', args: toCal ? c.busId + '|' + c.at : String(c.busId), title: c.reg, sub: c.why, chevron: true });
     }) }) : '';
     var all = fuelRows(cache), last = coming ? null : lastLogged(cache);
     var lastRows = last ? [K.row({
@@ -1038,7 +1040,11 @@ var NextFleet = (function (root) {
      and wrong). Readings that day already out of order leave fillAt's moment. A fill for today is now. */
   function placeAt(bus, fills, day, now, km) {
     var at = fillAt(day, now);
-    if (at === null || !bus || !isNum(km) || !(km > 0) || dayStart(at) >= dayStart(now)) return at;
+    return at === null || dayStart(at) >= dayStart(now) ? at : placeIn(bus, fills, at, km);
+  }
+  /* the moment `at`, or the nearest to it that the readings of the bus's other fills that day allow */
+  function placeIn(bus, fills, at, km) {
+    if (!bus || !isNum(km) || !(km > 0)) return at;
     var d0 = dayStart(at), after = null, before = null;
     for (var i = 0; i < fills.length; i++) {
       var f = fills[i];
@@ -1226,6 +1232,10 @@ var NextFleet = (function (root) {
     }
     if (typeof App !== 'undefined' && App.slotRows) K.on(el, 'slot', App.slotOpen(ctx));
     K.on(el, 'n4Bus', function (b) { ctx.open('bus', { id: String(b.args) }, b); });
+    K.on(el, 'n4Cal', function (b) {
+      var a = String(b.args), i = a.lastIndexOf('|');
+      ctx.open('dieselCal', { busId: a.slice(0, i), at: Number(a.slice(i + 1)) }, b);
+    });
     K.on(el, 'n4Person', function (b) { ctx.open('person', { id: String(b.args) }, b); });
     K.on(el, 'n4Chip', function (b) { var w = String(b.args); state.chip = state.chip === w ? null : w; state.limit = CAP; repaintAll(); });
     K.on(el, 'n4View', function (b) { state.view = String(b.args); state.limit = CAP; repaintAll(); });
@@ -1520,11 +1530,32 @@ var NextFleet = (function (root) {
      live panel of the last fill and this tank, "Odometer not working", pump and place, "Filled to full", then the date.
      A reading lower than the last (or above a later fill's) is not refused: the first Save says so, the second records
      it. Save is disabled, with its reason beside it, only while the bus, the litres or the reading are missing. The write
-     re-reads the bus and the fills at the tap, so a reading another phone logged meanwhile is still weighed. */
+     re-reads the bus and the fills at the tap, so a reading another phone logged meanwhile is still weighed.
+
+     FROM THE DIESEL CALENDAR (args.from 'calendar', UI 9) it is the same form for a fill of a day that is being put
+     right: diesel only, the bus fixed, any day since the log began, and a reading weighed against the fills just before
+     and just after that day, not the highest and lowest: in a clean-up a typo far back would otherwise refuse every
+     later fill. args.onDone is told what was saved as soon as it is on the device. */
+  function neighbours(bus, fills, at) {
+    var before = null, after = null;
+    if (bus) fills.forEach(function (f) {
+      if (!live(f) || f.busId !== bus.id || !isNum(f.odometer) || !(f.odometer > 0) || !isNum(f.at)) return;
+      if (f.at <= at) { if (!before || f.at > before.at) before = f; }
+      else if (!after || f.at < after.at) after = f;
+    });
+    return { before: before, after: after };
+  }
   function entrySpec(args, ctx) {
     var K = Kt(), u = T();
     var cache = u.cacheNow();
-    var form = { busId: args && args.busId != null ? args.busId : null, kind: args && args.kind === 'def' ? 'def' : 'fuel', busy: false, day: ymd(ctx.now()), noKm: false, full: true, odo: '', odoTouched: false };
+    var cal = !!(args && args.from === 'calendar');
+    if (cal && !ctx.can('editFuelFill')) return root.NextBusAdmin.lockedSpec(W.t('n4FlFillTitle'));
+    var form = { busId: args && args.busId != null ? args.busId : null, kind: !cal && args && args.kind === 'def' ? 'def' : 'fuel', busy: false, day: cal && args.day ? args.day : ymd(ctx.now()), noKm: false, full: true, odo: '', odoTouched: false };
+    /* the first day of the log: the 1st of the month of the earliest fill of any bus (next/sheets/dieselcal.js) */
+    function firstDay() {
+      var no = root.NextDieselCal.logStart(list(u.cacheNow().fuel) || [], ctx.now());
+      return new Date(Math.floor(no / 12), no % 12, 1).getTime();
+    }
     function fleetNow() { return (list(u.cacheNow().buses) || []).filter(live); }     // not only the buses that were here when it opened
     /* Pump and Where (UI 4.7) are drawn and read by next/sheets/busadmin.js, the same code fuelEdit uses; without that file the form is as it was. */
     var BA = root.NextBusAdmin;
@@ -1535,7 +1566,11 @@ var NextFleet = (function (root) {
       var b = busOf(form.busId);
       if (b && b.odoBroken === true && form.kind === 'fuel') form.noKm = true;
       if (form.odoTouched || !b) return;
-      var last = lastReading(b, list(u.cacheNow().fuel) || []);
+      var last, near;
+      if (cal) {
+        near = neighbours(b, list(u.cacheNow().fuel) || [], midnight(form.day) + DAY - 1).before;
+        last = near ? near.odometer : null;
+      } else last = lastReading(b, list(u.cacheNow().fuel) || []);
       form.odo = isNum(last) && last > 0 ? String(last) : '';
     }
     seed();
@@ -1543,27 +1578,34 @@ var NextFleet = (function (root) {
       var b = busOf(form.busId), diesel = form.kind === 'fuel';
       var broken = form.kind === 'def' && !!(b && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(b));
       var noOdo = broken || (diesel && form.noKm);
-      return K.segmented({ id: 'n4Kind', on: form.kind, items: [{ id: 'fuel', label: W.t('n4FlDiesel') }, { id: 'def', label: W.t('n4FlAdblue') }] }) +
-        K.group({ rows: [K.row({ act: 'n4PickBus', title: W.t('n4FlBusField'), right: { text: b ? String(b.regNo || b.id) : W.t('n4FlPickBus') }, chevron: true })] }) +
+      var reg = b ? String(b.regNo || b.id) : W.t('n4FlPickBus');
+      return (cal ? '' : K.segmented({ id: 'n4Kind', on: form.kind, items: [{ id: 'fuel', label: W.t('n4FlDiesel') }, { id: 'def', label: W.t('n4FlAdblue') }] })) +
+        K.group({ rows: [K.row(cal ? { title: W.t('n4FlBusField'), right: { text: reg } } : { act: 'n4PickBus', title: W.t('n4FlBusField'), right: { text: reg }, chevron: true })] }) +
         '<div class="k-group n4-fields">' + K.field({ id: 'n4-lit', label: W.t('n4FlLitres'), inputmode: 'decimal' }) + K.field({ id: 'n4-amt', label: W.t('n4FlAmount'), inputmode: 'decimal' }) +
-        (noOdo ? '' : K.field({ id: 'n4-odo', label: W.t(diesel ? 'n4FlKmField' : 'n4FlOdoField'), inputmode: 'numeric', value: form.odo })) + '</div>' +
+        (noOdo ? '' : K.field({ id: 'n4-odo', label: W.t(cal ? 'dcKm' : diesel ? 'n4FlKmField' : 'n4FlOdoField'), inputmode: 'numeric', value: form.odo })) + '</div>' +
         (b && diesel ? '<div id="n4-panelhost"></div>' : '') +
         (b && !diesel && !broken ? '<p class="k-foot" id="n4-lastkm"></p>' : '') +
         (diesel ? noKmBox(form.noKm) : '') +
         (broken ? '<p class="k-foot">' + esc(W.t('n4FlOdoBroken')) + '</p>' : '') +
         (fx && diesel ? '<div class="sh-gap"></div>' + fx.html() : '') +
         (diesel ? fullBox(form.full) : '') +
-        '<div class="k-group n4-fields">' + K.field({ id: 'n4-day', label: W.t('n4FlFillDate'), type: 'date', value: form.day }) + '</div>' +
+        '<div class="k-group n4-fields">' + K.field({ id: 'n4-day', label: W.t('n4FlFillDate'), type: 'date', value: form.day, min: cal ? ymd(firstDay()) : '', max: cal ? ymd(ctx.now()) : '' }) + '</div>' +
         (fx && !ctx.can('editFuelFill') ? '<p class="k-foot">' + esc(W.t('baNoEdit')) + '</p>' : '') +
+        (cal ? '<div id="dc-bill">' + billHtml() + '</div>' : '') +
         '<div class="n4-fuelsave" data-control="fuel-save">' + K.button({ label: W.t('n4FlSave'), act: 'n4Save', disabled: true, hint: W.t('n4FlNeedBus') }) + '</div>';
     }
+    /* a fill added to a month before this one changes that month's bill to the bus's company (busadmin.js) */
+    function billHtml() {
+      var BA_ = root.NextBusAdmin, d = midnight(form.day);
+      return BA_ && typeof BA_.billLine === 'function' && d !== null ? BA_.billLine(ctx, [{ busId: form.busId, at: d }]) : '';
+    }
     return {
-      name: 'fuelEntry', title: W.t('n4FlFillTitle'), detent: 'large', body: html(),
+      name: 'fuelEntry', title: W.t('n4FlFillTitle'), detent: 'large', body: html(), page: !!(args && args.page),
       onOpen: function (h) {
         var el = h.el;
         function vals() {
           function v(id) { var i = el.querySelector('#' + id); return i ? i.value : ''; }
-          return { busId: form.busId, kind: form.kind, litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), day: v('n4-day') || form.day, noKm: form.kind === 'fuel' && form.noKm };
+          return { busId: form.busId, kind: form.kind, litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), day: v('n4-day') || (cal ? '' : form.day), noKm: form.kind === 'fuel' && form.noKm };
         }
         function numOf(x) { var t = String(x == null ? '' : x).replace(/[,\s₹]/g, ''); return /^(\d+\.?\d*|\.\d+)$/.test(t) ? Number(t) : null; }
         /* the moment the fill goes at: its day, and within a day that has other fills, its reading (placeAt) */
@@ -1572,12 +1614,22 @@ var NextFleet = (function (root) {
           return placeAt(b, fills, v.day, now, !v.noKm && /^\d+$/.test(t) ? Number(t) : null);
         }
         function bounds(b, fills) {
+          if (cal) {
+            /* placed by its day and, within it, its reading; with no reading typed, after everything that day */
+            var v = vals(), t = String(v.odometer).replace(/[,\s]/g, ''), d0 = midnight(v.day);
+            var pos = !v.noKm && /^\d+$/.test(t) ? placeAt(b, fills, v.day, ctx.now(), Number(t)) : d0 === null ? null : d0 + DAY - 1;
+            var n = pos === null ? {} : neighbours(b, fills, pos);
+            return { now: ctx.now(), anyPast: true, minDay: firstDay(), last: n.before ? n.before.odometer : null, lastAt: n.before ? n.before.at : null,
+              next: n.after ? n.after.odometer : null, nextAt: n.after ? n.after.at : null };
+          }
           var at = atOf(b, fills, ctx.now()), back = at !== null && dayStart(at) < dayStart(ctx.now()), ni = back ? nextInfo(b, fills, at) : null;
           return { now: ctx.now(), last: lastReading(b, fills, back ? at : undefined), next: ni ? ni.km : null, nextAt: ni ? ni.at : null };
         }
         /* validateFill, with the original's second tap: a lower (or higher-than-later) reading is allowed once Save was
            tapped on it; a different reading asks again */
         function judge(c) {
+          /* a date box can be emptied, and the calendar's form has no day to fall back on that the person can see */
+          if (cal && !vals().day) return { ok: false, reason: W.t('dcDateMin', [dayYear(c.minDay)]) };
           var r = validateFill(vals(), c);
           if (isNum(r.lower)) {
             if (form.lowerFor !== r.lower) { form.lowerFor = r.lower; form.allowLower = false; }
@@ -1597,10 +1649,13 @@ var NextFleet = (function (root) {
           var c = bounds(b, fills), coming = arriving(ctx, filled); c.broken = broken;
           var r = judge(c), v = vals();
           var at = atOf(b, fills, ctx.now()), back = at !== null && dayStart(at) < dayStart(ctx.now());
+          if (cal && at !== null && !/\d/.test(v.odometer)) at = dayStart(at) + DAY - 1;
+          var bill = el.querySelector('#dc-bill');
+          if (bill) K.renew(bill, billHtml());
           var ph = el.querySelector('#n4-panelhost');
           if (ph) {
             var t = String(v.odometer == null ? '' : v.odometer).replace(/[,\s]/g, '');
-            ph.innerHTML = panelHtml(b, fills, { at: at === null ? ctx.now() : at, ref: lastInfo(b, fills, back ? at : undefined), odo: /^\d+$/.test(t) ? Number(t) : null, litres: numOf(v.litres), full: form.full, off: form.noKm, coming: coming });
+            ph.innerHTML = panelHtml(b, fills, { at: at === null ? ctx.now() : at, ref: cal ? null : lastInfo(b, fills, back ? at : undefined), odo: /^\d+$/.test(t) ? Number(t) : null, litres: numOf(v.litres), full: form.full, off: form.noKm, coming: coming });
           }
           var lk = el.querySelector('#n4-lastkm'); if (lk) lk.textContent = coming || lastKmText(lastInfo(b, fills, back ? at : undefined), !!b);
           var btn = el.querySelector('[data-act="n4Save"]'), hint = el.querySelector('.n4-fuelsave .k-hint');
@@ -1619,8 +1674,22 @@ var NextFleet = (function (root) {
           var o = el.querySelector('#n4-odo'); if (o) o.value = form.odo || '';
           check();
         }
+        /* from the calendar, a second tap is for the reading and the day it was asked about: either changed takes it away,
+           and a reading nobody typed follows the day */
+        function moved(target) {
+          if (!cal || !target || (target.id !== 'n4-odo' && target.id !== 'n4-day')) return;
+          form.lowerFor = null; form.allowLower = false; form.higherFor = null; form.allowHigher = false;
+          if (target.id !== 'n4-day' || !target.value) return;
+          form.day = target.value;
+          if (form.odoTouched) return;
+          form.odo = '';
+          seed();
+          var box = el.querySelector('#n4-odo');
+          if (box) box.value = form.odo;
+        }
         el.addEventListener('input', function (ev) {
           if (ev.target && ev.target.id === 'n4-odo') { form.odoTouched = true; form.odo = ev.target.value; }
+          moved(ev.target);
           check();
         });
         el.addEventListener('change', function (ev) {
@@ -1652,10 +1721,12 @@ var NextFleet = (function (root) {
           });
         });
         K.on(el, 'n4Save', function (b) {
-          if (form.busy) return;
+          /* the second of two quick taps on Save is not the answer to what the first one asked */
+          var ms = Date.now() - form.asked;
+          if (form.busy || (ms >= 0 && ms < 600)) return;
           var r = check();
-          if (!r.ok && isNum(r.lower) && !form.allowLower) { form.allowLower = true; K.toast(r.again); check(); return; }
-          if (!r.ok && isNum(r.higher) && !form.allowHigher) { form.allowHigher = true; K.toast(r.again); check(); return; }
+          if (!r.ok && isNum(r.lower) && !form.allowLower) { form.allowLower = true; K.toast(r.again); check(); form.asked = Date.now(); return; }
+          if (!r.ok && isNum(r.higher) && !form.allowHigher) { form.allowHigher = true; K.toast(r.again); check(); form.asked = Date.now(); return; }
           if (!r.ok) { K.shake(b.el || el.querySelector('[data-act="n4Save"]')); return; }
           form.busy = true; check();
           var lbl = el.querySelector('[data-act="n4Save"] span'); if (lbl) lbl.textContent = W.t('n4FlSaving');
@@ -1671,12 +1742,22 @@ var NextFleet = (function (root) {
           Promise.resolve(ctx.load(['fuel', 'buses'])).then(function () {
             var cur = u.cacheNow(), bus = null;
             (list(cur.buses) || []).forEach(function (x) { if (x.id === form.busId) bus = x; });
+            /* the calendar's bus is fixed on its form: one taken off the register meanwhile gets no more fills */
+            if (cal && !bus) { form.busy = false; var l1 = el.querySelector('[data-act="n4Save"] span'); if (l1) l1.textContent = W.t('n4FlSave'); check(); K.toast(W.t('baGone')); return null; }
             var c2 = bounds(bus, list(cur.fuel) || []); c2.broken = form.kind === 'def' && !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
             var again = judge(c2);
             if (!again.ok) { form.busy = false; var l0 = el.querySelector('[data-act="n4Save"] span'); if (l0) l0.textContent = W.t('n4FlSave'); check(); if (again.again) K.toast(again.again); return null; }
             if (isNum(again.belowLast)) rec.odoBelowLast = again.belowLast; else delete rec.odoBelowLast;
             if (isNum(again.aboveNext)) rec.odoAboveNext = again.aboveNext; else delete rec.odoAboveNext;
             var at2 = atOf(bus, list(cur.fuel) || [], now); if (at2 !== null) rec.at = at2;
+            /* back to the month as soon as the fill is on the device: it does not wait for the store to be read again */
+            if (cal) return ctx.write('fuel', rec, { early: function (saved) {
+              /* the browser's own word, as the other sheets ask it: the sync's status says so only after a try has failed */
+              var offline = !!(root.navigator && root.navigator.onLine === false);
+              h.close();
+              if (typeof args.onDone === 'function') args.onDone({ kind: 'added', rec: saved });
+              K.toast(W.t(offline ? 'shSavedPhone' : 'n4FlSaved'));
+            } });
             return ctx.write(form.kind === 'def' ? 'def' : 'fuel', rec).then(function () { K.toast(W.t('n4FlSaved')); h.close(); });
           }).then(null, function () { form.busy = false; var l = el.querySelector('[data-act="n4Save"] span'); if (l) l.textContent = W.t('n4FlSave'); check(); K.toast(W.t('n4FlSaveFailed')); });
         });
@@ -1706,14 +1787,14 @@ var NextFleet = (function (root) {
       crewReviews: { id: 'person-reviews', where: 'sheet:person' },
       crewNote: { id: 'person-notes', where: 'sheet:person' }
     });
-    App.defineSheet('fuelEntry', entrySpec, { addFuel: { id: 'fuel-save', where: 'sheet:fuelEntry' } });
+    App.defineSheet('fuelEntry', entrySpec, { addFuel: { id: 'fuel-save', where: 'sheet:fuelEntry' }, editFuelFill: { id: 'cal-add', where: 'sheet:fuelEntry' } });
     App.defineSheet('fuelFill', fillSpec);
   }
 
   var api = {
     segments: segments, busRows: busRows, busListHtml: busListHtml, insuranceStates: insuranceStates, papersOf: papersOf, scores: scores, crewRows: crewRows, viewRows: viewRows, faceOf: faceOf, docsExpiring: docsExpiring,
     dayShort: dayShort, loggedAt: loggedAt, loggedText: loggedText, whoName: whoName, tripWhy: tripWhy, kmplText: kmplText, tripsKmpl: tripsKmpl, monthStart: monthStart, live: live,
-    validateFill: validateFill, noKmBox: noKmBox, fullBox: fullBox, panelHtml: panelHtml, lastInfo: lastInfo, lastKmText: lastKmText, lowerBox: lowerBox, higherBox: higherBox, fillAt: fillAt, placeAt: placeAt, lastReading: lastReading, nextReading: nextReading, nextInfo: nextInfo, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, rvCard: rvCard, reviewDay: reviewDay, reviewIndex: reviewIndex, reviewsOf: reviewsOf, perFrame: perFrame, RV_CAP: RV_CAP, STORES: BUS_STORES, _state: state
+    validateFill: validateFill, noKmBox: noKmBox, fullBox: fullBox, panelHtml: panelHtml, lastInfo: lastInfo, lastKmText: lastKmText, lowerBox: lowerBox, higherBox: higherBox, fillAt: fillAt, placeAt: placeAt, placeIn: placeIn, lastReading: lastReading, nextReading: nextReading, nextInfo: nextInfo, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, rvCard: rvCard, reviewDay: reviewDay, reviewIndex: reviewIndex, reviewsOf: reviewsOf, perFrame: perFrame, RV_CAP: RV_CAP, STORES: BUS_STORES, _state: state
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;

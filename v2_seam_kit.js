@@ -362,7 +362,7 @@ module.exports = function seamKit(o) {
       if (at.app === 'next') nextPage(at.root).forEach((s) => s.runInContext(c));
       else V2_PAGE.forEach((f) => script(path.join(at.root, 'v2', f)).runInContext(c));
       const get = (n) => vm.runInContext('typeof ' + n + ' === "undefined" ? undefined : ' + n, c);
-      ['DB', 'Sync', 'Cache', 'PullApply', 'S', 'App', 'Session', 'Kit', 'NextJob', 'NextMyWork', 'NextCounter', 'NextBusAdmin', 'NextFleet', 'NextCrew', 'NextTonight', 'NextPasses', 'Profile', 'Fuel', 'NextRoutes']
+      ['DB', 'Sync', 'Cache', 'PullApply', 'S', 'App', 'Session', 'Kit', 'NextJob', 'NextMyWork', 'NextCounter', 'NextBusAdmin', 'NextFleet', 'NextCrew', 'NextTonight', 'NextPasses', 'Profile', 'Fuel', 'NextRoutes', 'NextDieselCal']
         .forEach((n) => { d[n] = get(n); });
       if (d.Kit) { d.Kit.toast = (x) => { d.toasts.push(typeof x === 'string' ? x : clone(x)); }; }
       /* What the app is told when the server turns a change down, written down before the app's own handler has it. */
@@ -472,6 +472,21 @@ module.exports = function seamKit(o) {
         await sleep(20);
       }
       return false;
+    };
+
+    /* What waits goes to the server, which writes it, and its answer is lost on the way back; `dead`: and the signal with
+     * it, until online(). A sync asked while the phone's own round is under way answers at once and sends nothing
+     * (v2/sync.js, busy), so it is asked until an answer was lost. Asked once, it now and then sent nothing on a busy
+     * machine: the server had never heard of the change that the check said it had (GitHub, 25 Dec 2026, a route). */
+    d.loseAnswer = async (dead) => {
+      d.net.cut = 1; d.net.dead = !!dead;
+      for (let i = 0; i < 60; i++) {
+        await d.Sync.tick();
+        await d.quiet();
+        if (!d.net.cut) return;
+        await sleep(20);
+      }
+      throw new Error(name + ' sent nothing whose answer could be lost: ' + JSON.stringify(d.owes()));
     };
 
     d.row = (store, id) => d.DB._rawGet(store, id).then((r) => (r == null ? null : clone(r)));

@@ -81,13 +81,16 @@ push(OWNER, "fuel", fill(litres=357, cost=33900, updatedAt=S.now_ms() + 5))
 check("a stamp-only write logs nothing", len(log(store="fuel", rid="f-1")) == 2)
 
 time.sleep(0.01)
-push(OWNER, "fuel", fill(litres=357, cost=33900, _deleted=True))
+gone = S.now_ms()
+push(OWNER, "fuel", fill(litres=357, cost=33900, _deleted=True), gone)
 rows = log(store="fuel", rid="f-1")
 check("a delete is logged as delete", rows and rows[0]["action"] == "delete")
 check("and keeps what the fill held", rows and rows[0]["fields"].get("litres") == [357, None]
       and rows[0]["fields"].get("cost") == [33900, None])
 time.sleep(0.01)
-push(OWNER, "fuel", fill(litres=357, cost=33900, _deleted=False))
+# as the calendar's Put back sends it: a fill comes back only by `_deleted: false` that is named (contract 4.4)
+S.push([{"store": "fuel", "id": "f-1", "updatedAt": S.now_ms(), "base": gone, "touched": ["_deleted"],
+         "data": fill(litres=357, cost=33900, _deleted=False)}], OWNER)
 rows = log(store="fuel", rid="f-1")
 check("a restore is logged as restore", rows and rows[0]["action"] == "restore")
 check("and says what the fill holds again", rows and rows[0]["fields"].get("litres") == [None, 357])

@@ -426,7 +426,7 @@ var NextChangelog = (function (root) {
       one: args && args.store && args.recId ? { store: String(args.store), recId: String(args.recId) } : null,
       ui: { kind: 'all', by: '', byName: '', open: null } };
     return {
-      name: 'changes', title: W.t(st.one ? 'clTitleOne' : 'clLogTitle'), detent: 'large', body: bodyHtml(st),
+      name: 'changes', title: W.t(st.one ? 'clTitleOne' : 'clLogTitle'), detent: 'large', body: bodyHtml(st), page: !!(args && args.page),
       onClose: function () { st.closed = true; },
       onOpen: function (h) {
         st.closed = false;                        // the desk opens it again from this same spec
@@ -485,11 +485,14 @@ var NextChangelog = (function (root) {
   if (typeof App !== 'undefined' && App.defineSheet) {
     App.defineSheet('changes', changesSpec, { viewAdoption: { id: 'changes-open', where: 'sheet:changes' } });
   }
-  /* "Show changes" on a diesel or AdBlue fill's sheet, under "Edit this fill" (ui 4) */
+  /* "Show changes" on a diesel or AdBlue fill's sheet, under "Edit this fill" (ui 4), and at the end of that form itself,
+     where it opens as a page so that what was typed stays under it (diesel calendar, D18) */
   if (typeof App !== 'undefined' && App.slot) {
-    App.slot('fillActions', {
-      cap: 'viewAdoption', title: function () { return W.t('clShow'); }, icon: 'clock', sheet: 'changes', order: 20, control: 'fuel-changes',
-      args: function (ctx, rec) { return { store: rec.kind, recId: rec.id }; }
+    ['fillActions', 'fuelEditMore'].forEach(function (slot) {
+      App.slot(slot, {
+        cap: 'viewAdoption', title: function () { return W.t('clShow'); }, icon: 'clock', sheet: 'changes', order: 20, control: 'fuel-changes',
+        args: function (ctx, rec) { var a = { store: rec.kind, recId: rec.id }; if (slot === 'fuelEditMore') a.page = true; return a; }
+      });
     });
   }
 

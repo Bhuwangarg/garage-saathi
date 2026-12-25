@@ -166,6 +166,35 @@ var Kit = (function () {
     el.__said = html;
     for (var p = el.parentNode; p; p = p.parentNode) if (p.__said !== undefined) p.__said = null;
   }
+  /* keepPlace(el, draw): draw() puts new elements into `el`, and whoever works with the keyboard keeps their place in it.
+     The control that Tab had reached is another element by then, and the browser gives the focus of one that is gone to the
+     page: the Enter that followed did nothing, without a word, and the way there with Tab began anew (25 Dec 2026, the
+     office's desk with the keyboard alone: 3 walks of 60, each time a sync had drawn the page between the Tab and the
+     Enter). So the focus goes to the same control in the new drawing: with several alike to the one at the same turn, and
+     to none when it is not there any more. What draws may give the focus a place of its own, and then that holds.
+     Only for a control the keyboard has reached (:focus-visible). The focus a click leaves is seen by nobody and goes with
+     what was clicked, as ever: after a click on a place at the desk the arrows move in its list (desk.js onKey). A box
+     that is typed in is not one: a search box is kept by renew (below) or app.js underTyping, and a form is not drawn over. */
+  function knownBy(x) {
+    var act = x.getAttribute('data-act');
+    return act !== null ? 'act ' + act + ' ' + x.getAttribute('data-args') : x.id ? 'id ' + x.id : x.getAttribute('href') ? 'to ' + x.getAttribute('href') : '';
+  }
+  function reached(x) {
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(x.tagName)) return false;
+    try { return x.matches(':focus-visible'); } catch (e) { return false; }      // a browser that does not know the word
+  }
+  function keepPlace(el, draw) {
+    var at = el && hasDom() ? document.activeElement : null, name = '', turn = 0;
+    function alike() { return Array.prototype.filter.call(el.querySelectorAll('[data-act], [id], [href]'), function (x) { return knownBy(x) === name; }); }
+    if (at && at !== el && el.contains(at) && reached(at)) name = knownBy(at);
+    if (name) turn = alike().indexOf(at);
+    var r = draw();
+    if (name && (!document.activeElement || document.activeElement === document.body)) {
+      var now = alike(), to = now[Math.min(turn, now.length - 1)];
+      if (to) to.focus({ preventScroll: true });
+    }
+    return r;
+  }
   function renew(el, html) {
     if (!el || el.__said === html) return false;
     said(el, html);
@@ -184,7 +213,7 @@ var Kit = (function () {
       while (twin.nextSibling) p.appendChild(twin.nextSibling);
       box = p; twin = q;
     }
-    if (!twin || box !== el || twin !== made) el.innerHTML = html;      // no box, or it stands somewhere else now
+    if (!twin || box !== el || twin !== made) keepPlace(el, function () { el.innerHTML = html; });      // no box, or it stands somewhere else now
     return true;
   }
 
@@ -375,11 +404,13 @@ var Kit = (function () {
     return '<div class="k-seg" role="tablist" data-i="' + on + '" style="--n:' + o.items.length + '"><span class="k-seg-thumb"></span>' + btns + '</div>';
   }
 
+  /* A count that is still being read is asked for as `count: undefined`: its place is kept, as wide as one figure, or the
+     buttons go to a second line when the counts come and everything under them moves down. */
   function chips(o) {
     return '<div class="k-chips" role="tablist">' + o.items.map(function (it) {
-      var sel = it.id === o.on;
+      var sel = it.id === o.on, known = it.count !== undefined && it.count !== null;
       return '<button type="button" role="tab" class="k-chip' + (sel ? ' on' : '') + '" aria-selected="' + sel + '" data-act="' + esc(o.id) + '" data-args="' + esc(it.id) + '">' +
-        esc(it.label) + (it.count !== undefined && it.count !== null ? ' <span class="k-chip-n">' + esc(it.count) + '</span>' : '') + '</button>';
+        esc(it.label) + (known ? ' <span class="k-chip-n">' + esc(it.count) + '</span>' : 'count' in it ? ' <span class="k-chip-n" aria-hidden="true">\u2007</span>' : '') + '</button>';
     }).join('') + '</div>';
   }
 
@@ -999,7 +1030,7 @@ var Kit = (function () {
       if (e.el !== el) return;
       var b = el.querySelector('.k-sheet-body');
       var s = b.scrollTop;
-      if (over) { said(b, html); b.innerHTML = html; } else if (!renew(b, html)) return;
+      if (over) { said(b, html); keepPlace(b, function () { b.innerHTML = html; }); } else if (!renew(b, html)) return;
       b.scrollTop = s;
       /* new content can be taller: a medium sheet grows to keep all of it in reach */
       if (e.detent === 'medium') { e.rest = restingTransform(e); el.style.transform = e.rest; }
@@ -1205,7 +1236,7 @@ var Kit = (function () {
   }
 
   return {
-    esc: esc, on: on, afterPress: afterPress, renew: renew, said: said, header: header, search: search, group: group, row: row, badge: badge,
+    esc: esc, on: on, afterPress: afterPress, renew: renew, said: said, keepPlace: keepPlace, header: header, search: search, group: group, row: row, badge: badge,
     segmented: segmented, chips: chips, hero: hero, tile: tile, button: button, tabbar: tabbar,
     avatar: avatar, avatarColour: avatarColour, initials: initials, pic: pic, picsAgain: picsAgain,
     empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, setClock: setClock, otherYear: otherYear, field: field, photo: photo, picBad: picBad,

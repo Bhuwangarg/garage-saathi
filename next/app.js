@@ -723,7 +723,7 @@ var App = (function (root) {
     if (!def) {
       el.innerHTML = '<div class="fr-pad">' + K.empty({ icon: 'warning', title: t('frNoScreen') }) + '</div>';
     } else {
-      def.render(el, ctx);
+      K.keepPlace(el, function () { def.render(el, ctx); });
     }
     el.scrollTop = scrolls[id] || 0;
     shown = id;
@@ -768,7 +768,7 @@ var App = (function (root) {
       els.frame.className = 'fr-frame' + (h.tabs ? ' fr-has-tabs' : '');
       var ctx = context(false);
       drawScreen(id, ctx);
-      els.tabs.innerHTML = h.tabs ? K.tabbar({ items: tabItems(h), on: id }) : '';
+      K.keepPlace(els.tabs, function () { els.tabs.innerHTML = h.tabs ? K.tabbar({ items: tabItems(h), on: id }) : ''; });
     }
     drawPages();
     if (opts && opts.entered) unlock();

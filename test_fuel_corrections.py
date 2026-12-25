@@ -218,8 +218,96 @@ r = push(CM, "fuel", dict(back, litres=300), base=at, touched=["litres"])
 check("put back once and removed again: a correction of the copy in between does not bring it back",
       back.get("_deleted") is False and why(r) == [GONE] and row("fuel", copy["id"]) == before, "%s %s" % (r, row("fuel", copy["id"])))
 
+# An older page puts the whole of its copy, the false that a fill put back carries ever after with it, and it has no way to put one back.
+r = push(CM, "fuel", dict(back, litres=310))
+twice = copy["id"]
+check("nor does one that an older app sends whole", why(r) == [GONE] and row("fuel", copy["id"]) == before, "%s %s" % (r, row("fuel", copy["id"])))
+
+print("\nSent again, its answer lost")
+P1, P2 = "pageofcm", "pageofsup"
+assert S._is_sending([P1, 1]) and S._is_sending([P2, 1])
+for store in ("fuel", "def"):
+    copy, base = logged(store)
+    take = {"base": base, "touched": ["_deleted"], "sending": {"id": [P1, 1]}}
+    at1 = stamp()
+    assert landed(push(CM, store, dict(copy, _deleted=True), at1, **take))
+    gone, at = row(store, copy["id"])
+    assert landed(push(SUP, store, dict(gone, _deleted=False), base=at, touched=["_deleted"], sending={"id": [P2, 1]}))
+    before = row(store, copy["id"])
+    r = push(CM, store, dict(copy, _deleted=True), at1, **take)
+    check("%s: a removal, after somebody put the fill back: landed, and the fill stays" % store, landed(r) and row(store, copy["id"]) == before, "%s %s" % (r, row(store, copy["id"])))
+    r = push(CM, store, dict(copy, _deleted=True), stamp(before[1]), **take)
+    now, now_at = row(store, copy["id"])
+    check("  ...under a later stamp: stamped above it, so that the fill comes back on that phone too",
+          landed(r) and not now.get("_deleted") and now_at > before[1] and now["_by"] == SUP["id"], "%s %s" % (r, now))
+    r = push(CM, store, dict(now, _deleted=True), now_at - 90000, base=now_at, touched=["_deleted"], sending={"id": [P1, 2]})
+    check("  ...and removed anew by somebody who has seen it put back: gone, also from a phone whose clock is slow",
+          landed(r) and row(store, copy["id"])[0].get("_deleted") is True and row(store, copy["id"])[1] > now_at, str(r))
+
+    copy, base = logged(store)
+    assert landed(push(SUP, store, dict(copy, _deleted=True), base=base, touched=["_deleted"], sending={"id": [P2, 1]}))
+    gone, at = row(store, copy["id"])
+    give, at1 = {"base": at, "touched": ["_deleted"], "sending": {"id": [P1, 1]}}, stamp()
+    assert landed(push(CM, store, dict(gone, _deleted=False), at1, **give))
+    back, at = row(store, copy["id"])
+    assert landed(push(SUP, store, dict(back, _deleted=True), base=at, touched=["_deleted"], sending={"id": [P2, 2]}))
+    before = row(store, copy["id"])
+    r = push(CM, store, dict(gone, _deleted=False), at1, **give)
+    check("%s: a putting back, after somebody removed the fill again: landed, and it stays removed" % store, landed(r) and row(store, copy["id"]) == before, "%s %s" % (r, row(store, copy["id"])))
+
+    copy, base = logged(store)
+    assert landed(push(SUP, store, dict(copy, _deleted=True), base=base, touched=["_deleted"], sending={"id": [P2, 1]}))
+    take, at1 = {"base": base, "touched": ["_deleted"], "sending": {"id": [P1, 1]}}, stamp()
+    assert landed(push(CM, store, dict(copy, _deleted=True), at1, **take))
+    gone, at = row(store, copy["id"])
+    assert landed(push(SUP, store, dict(gone, _deleted=False), base=at, touched=["_deleted"], sending={"id": [P2, 2]}))
+    before = row(store, copy["id"])
+    r = push(CM, store, dict(copy, _deleted=True), at1, **take)
+    check("%s: a removal of a fill that was removed already, sent again after it was put back: the fill stays" % store,
+          landed(r) and row(store, copy["id"]) == before, "%s %s" % (r, row(store, copy["id"])))
+
+print("\nRemoved, or put back, from a copy of before somebody's correction")
+for store in ("fuel", "def"):
+    for how, pair in (("this app", {"touched": ["_deleted"]}), ("an older app, the whole copy", {})):
+        copy, base = logged(store)
+        assert landed(push(CM, store, dict(copy, litres=357, at=T - DAY), base=base, touched=["at", "litres"]))
+        r = push(SUP, store, dict(copy, _deleted=True), **(dict(pair, base=base) if pair else {}))
+        gone, at = row(store, copy["id"])
+        check("%s, %s: the correction is still on what was removed" % (store, how),
+              landed(r) and gone.get("_deleted") is True and (gone["litres"], gone["at"]) == (357, T - DAY), "%s %s" % (r, gone))
+        r = push(CM, store, dict(copy, _deleted=False), base=base, touched=["_deleted"])
+        back, _ = row(store, copy["id"])
+        check("  ...and on what is put back, from the older copy as well", landed(r) and not back.get("_deleted") and (back["litres"], back["at"]) == (357, T - DAY), "%s %s" % (r, back))
+        said = [(x["action"], x["by"], x["fields"].get("litres")) for x in S.read_changelog(store=store, rid=copy["id"])["rows"]]
+        check("  ...and in the log nobody but its corrector has changed the litres",
+              said == [("restore", CM["id"], [None, 357]), ("delete", SUP["id"], [357, None]), ("edit", CM["id"], [375, 357]), ("add", STORE["id"], [None, 375])], str(said))
+
+print("\nAn older app, which sends the whole of its copy, has not heard that the fill was moved")
+for store in ("fuel", "def"):
+    for later in (False, True):
+        copy, base = logged(store)
+        made = None if later else stamp()
+        assert landed(push(CM, store, dict(copy, at=T - 4 * DAY, busId="b2", odometer=120000), base=base, touched=["at", "busId", "odometer"]))
+        before = row(store, copy["id"])
+        r = push(SUP, store, dict(copy, litres=340), made)
+        check("%s: its correction of the litres, made %s the move, is told that somebody was first; the fill stays where it was moved" % (store, "after" if later else "before"),
+              why(r) == ["stale"] and row(store, copy["id"]) == before, "%s %s" % (r, row(store, copy["id"])))
+        r = push(SUP, store, dict(copy, _deleted=True), made)
+        gone, _ = row(store, copy["id"])
+        check("  ...its removal %s" % ("too" if not later else "lands, and says nothing about the day or the bus"),
+              (why(r) == ["stale"] and (gone, _) == before) if not later else landed(r) and gone.get("_deleted") is True and (gone["at"], gone["busId"], gone["odometer"]) == (T - 4 * DAY, "b2", 120000),
+              "%s %s" % (r, gone))
+    copy, base = logged(store)
+    assert landed(push(CM, store, dict(copy, at=T - 4 * DAY, busId="b2"), base=base, touched=["at", "busId"]))
+    moved, _ = row(store, copy["id"])
+    r = push(SUP, store, dict(moved, litres=340))
+    got, _ = row(store, copy["id"])
+    check("%s: once it has heard, its correction lands" % store, landed(r) and (got["litres"], got["at"], got["busId"]) == (340, T - 4 * DAY, "b2"), "%s %s" % (r, got))
+    r = push(STORE, store, dict(copy, litres=340))
+    check("%s: the storekeeper is told what the rule is, not that somebody was first" % store, why(r) and why(r) != ["stale"], str(r))
+
 print("\nThe log has it")
-lines = S.read_changelog(store="fuel", rid=copy["id"])["rows"]
+lines = S.read_changelog(store="fuel", rid=twice)["rows"]
 check("added, removed, put back, removed: four lines, and the refused correction none",
       [x["action"] for x in lines] == ["delete", "restore", "delete", "add"], str([x["action"] for x in lines]))
 

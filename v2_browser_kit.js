@@ -785,8 +785,19 @@ srv.serve_forever()
         continue;
       }
       if (st === 'in') return i;
-      if (st === 'role') { await t.press(roleSel, 'the old app\'s ' + role + ' row'); st = await until(['in', 'pad', 'name'], 15000); }
-      if (st === 'name') { await t.press(nameSel, uid + ' on the old app\'s name list'); st = await until(['in', 'pad'], 8000); }
+      /* The old app draws its sign-in again from the start, the role list, as its own data arrives (below, at the pad).
+       * It does so between a row being seen and pressed too: the names stood there, and the press found the roles
+       * (GitHub, 25 Dec 2026). A row that went is no end of the check: this try is over, and the next one looks again. */
+      const row = async (sel, what) => {
+        try { await t.press(sel, what); return true; } catch (e) {
+          const now = await t.eval(look).catch(() => '');
+          if (now === st) throw e;                 // it still stands there and cannot be pressed: that is what the check is for
+          RETRIES.push('[' + t.tag + '] the old app\'s sign-in, try ' + i + ': ' + what + ' went before it was pressed, the screen then showing "' + (now || 'none of the role, the name or the pad') + '"' + await why(load0));
+          return false;
+        }
+      };
+      if (st === 'role') { if (!await row(roleSel, 'the old app\'s ' + role + ' row')) continue; st = await until(['in', 'pad', 'name'], 15000); }
+      if (st === 'name') { if (!await row(nameSel, uid + ' on the old app\'s name list')) continue; st = await until(['in', 'pad'], 8000); }
       if (st === 'pad') {
         /* The pad can go while it is typed in (round 6b, point 8's shape): on a busy Mac the old app drew its sign-in
          * screen again from the start, the role list, as its own data arrived (fit8 stress, 29 Nov: "Who are you?" on
