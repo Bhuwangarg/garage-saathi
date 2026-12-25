@@ -220,6 +220,26 @@
     }, true);
   }
 
+  /* A press is on from pointerdown until its click comes. A background redraw between the two took the button from under
+   * the finger, and then no click comes at all: while the photo before was still going up, one press of Take photo in
+   * twenty did nothing (25 Dec 2026). The rule and its times are the new app's (next/kit.js, afterPress): a click follows
+   * its lift by 400 ms at most, and nothing waits longer than 2 s for one that never comes. */
+  const CLICK_MS = 400, PRESS_MS = 2000;
+  let press = null;                      // { id: the pointer's, until: when it counts as over }
+  function pressing() { return !!press && Date.now() < press.until; }
+  function watchPress() {
+    if (!root || typeof root.addEventListener !== 'function') return;
+    root.addEventListener('pointerdown', function (ev) {
+      // another button of the mouse and a second finger do not click
+      if (!ev.button && ev.isPrimary !== false) press = { id: ev.pointerId, until: Date.now() + PRESS_MS };
+    }, true);
+    root.addEventListener('pointerup', function (ev) {
+      if (press && ev.pointerId === press.id) press.until = Math.min(press.until, Date.now() + CLICK_MS);
+    }, true);
+    root.addEventListener('pointercancel', function (ev) { if (press && ev.pointerId === press.id) press = null; }, true);
+    root.addEventListener('click', function () { press = null; }, true);
+  }
+
   let redrawTimer = null;
   let routeChanged = false;
   /* Draw the screen again, coalesced to one mount per REDRAW_MS.
@@ -227,9 +247,9 @@
    * `opts.route` says the person moved: a route change, a sign-in, a sign-out.
    * Anything else is a BACKGROUND redraw -- data arrived, a refusal came back --
    * and a background redraw never lands under a field that has the cursor
-   * (audit A4): it waits for the field to let go. The screen being redrawn is
-   * the one that is already showing, so nothing is late that was not already
-   * on screen. */
+   * (audit A4): it waits for the field to let go. Nor under a press (pressing),
+   * whose end it waits for. The screen being redrawn is the one that is already
+   * showing, so nothing is late that was not already on screen. */
   function redraw(opts) {
     if (opts && opts.route) routeChanged = true;
     if (redrawTimer) return;
@@ -237,6 +257,7 @@
       redrawTimer = null;
       const moved = routeChanged;
       routeChanged = false;
+      if (!moved && pressing()) { redraw(); return; }
       if (!moved && S.user && editing()) { redrawOnBlur(); return; }
       const sh = shell();
       if (!sh || typeof sh.mount !== 'function') return;
@@ -998,6 +1019,7 @@
     watchBuild();
     // And whose tab this is: it follows the device's sign-in (point 4).
     watchDevice();
+    watchPress();
     /* Back to the screen this person was on (round 5, audit D7): ONE record of where they are, the entry the tab is on
      * in its own history (v2/history.js), read here alike for a reload and for a move to a new build. The move's own
      * note now keeps only when it last moved, its loop guard; a page of the build before this one wrote where it was
@@ -1247,11 +1269,13 @@
     signInAgain: function () { expireWhenFree(); },
     /* A BACKGROUND redraw, for a part of the page that holds data of its own and is told when it changed: the server's
      * trace of every review (v2/crewrv.js, round 6b returned). The frame's own redraw, never a route change: coalesced,
-     * and never under a field that has the cursor (audit A4). It takes nothing, so nobody can ask it for a move. */
+     * and never under a field that has the cursor (audit A4) nor under a press. It takes nothing, so nobody can ask it
+     * for a move. */
     redraw: function () { redraw(); },
     // Test seam only (round 2b), the shape of `Shell._reset`: the page's half of a move to a new build, without the
-    // rest of the boot. Nothing in the app reads either.
+    // rest of the boot; and what a press is. Nothing in the app reads these.
     _watchBuild: watchBuild,
+    _watchPress: watchPress,
     _expire: expire,
     _moveState: function () {
       return { page: move.page, servedBy: move.servedBy, inCharge: move.inCharge, contract: move.contract, due: move.due,

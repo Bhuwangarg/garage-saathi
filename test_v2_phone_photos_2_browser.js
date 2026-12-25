@@ -1,4 +1,4 @@
-/* Garage Saathi v2 -- the phone-photos checks, part 2: checks 8 to 13 of test_v2_phone_photos_browser.js's list (the
+/* Garage Saathi v2 -- the phone-photos checks, part 2: checks 8 to 14 of test_v2_phone_photos_browser.js's list (the
  * second photo while the card is drawn again, the weak-signal closes, Sign off with no signal, a full phone, the old
  * app's photos as bytes). Split off on round 7's branch (the audit's point 10 of 29 Nov), each part with its own server
  * and Chrome; the checks are in v2_phone_photos_checks.js, unchanged.
