@@ -210,11 +210,12 @@ var NextBusAdmin = (function (root) {
   function busById(ctx, id) { var r = rowsOf(ctx, 'buses'); for (var i = 0; i < r.length; i++) if (String(r[i].id) === String(id)) return r[i]; return null; }
 
   /* A record this phone saved that has not reached the server (UI 3.3). */
-  function pendingBadge(store, id) {
+  function unsent(store, id) {
     var S = root.Sync, ids = null;
     try { ids = S && typeof S.pendingIds === 'function' ? S.pendingIds(store) : null; } catch (e) { ids = null; }
-    return ids && ids.indexOf(String(id)) >= 0 ? Kt().badge(W.t('baUnsent'), 'grey') : '';
+    return !!ids && ids.indexOf(String(id)) >= 0;
   }
+  function pendingBadge(store, id) { return unsent(store, id) ? Kt().badge(W.t('baUnsent'), 'grey') : ''; }
 
   function lockedSpec(title) {
     return { title: title, detent: 'medium', body: Kt().empty({ icon: 'lock', title: W.t('baNoOpen'), sub: W.t('baNoOpenSub') }) };
@@ -1560,7 +1561,8 @@ var NextBusAdmin = (function (root) {
   /* ===== R4: correct the odometer (small rules) ============================================================ */
 
   /* The highest reading wins everywhere, so one typed with a digit too many stays for good. The owner writes the right one.
-     `odoFix` names the readings it replaces: the server refuses it when the bus's has moved meanwhile, and does not take
+     `odoFix` names the readings it replaces (`wasBefore`: and the ones that corrections still waiting here replaced):
+     the server refuses it when the bus's has moved meanwhile, and does not take
      the wrong one back from a phone that still holds it. Fills and job cards keep their readings, each put right on its
      own page. */
   W.register({
@@ -1610,11 +1612,13 @@ var NextBusAdmin = (function (root) {
   function doOdoFix(ctx, o) {
     return Promise.resolve(root.DB.get('buses', o.busId)).then(function (bus) {
       if (!live(bus) || reading(bus.odometer) !== o.was || reading(bus.lastServiceOdo) !== o.svc) return { ok: false, why: 'moved' };
-      var now = ctx.now();
+      /* corrected once more while the last correction waits to go: the server may have the number that one was about */
+      var now = ctx.now(), last = unsent('buses', bus.id) && bus.odoFix && isNum(bus.odoFix.was) ? bus.odoFix : null;
       bus.odometer = o.odometer;
       bus.odometerAt = now;
       if (o.service !== null) bus.lastServiceOdo = o.service;
       bus.odoFix = { was: o.was, svcWas: o.service !== null ? o.svc : null, at: now };
+      if (last) bus.odoFix.wasBefore = [last.was].concat(last.wasBefore || []).slice(0, 9);
       bus.updatedAt = now;
       return ctx.write('buses', bus).then(function () { return { ok: true }; });
     });

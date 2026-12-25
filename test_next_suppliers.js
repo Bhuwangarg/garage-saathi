@@ -212,6 +212,9 @@ test('the spaces inside a name say nothing: a bill with two of them is that supp
   assert.deepStrictEqual([ix.loose, ix.owed.map((r) => [r.id, r.due.owed])], [0, [['v1', 300]]]);
   assert.strictEqual(global.NextCounter.vendorOf(VENDORS, ' test auto  electricals').id, 'v1');
   assert.strictEqual(global.NextCounter.vendorOf([vendor('w', 'Shree  Ganesh Auto')], 'Shree Ganesh Auto').id, 'w');
+  /* two shops of one name: a bill that names no record goes by its GST number, and to the first without one */
+  const two = [vendor('a', 'Test One'), Object.assign(vendor('b', 'Test One'), { gstin: '08AAACU1234K1Z5' })], of = P.finder(two), same = assert.deepStrictEqual;
+  same([of({ supplier: 'test one', gstin: '08aaacu 1234k1z5' }).id, of({ supplier: 'Test One', gstin: '' }).id, of({ supplier: 'Test One', vendorId: 'b' }).id], ['b', 'a', 'b']);
 });
 
 /* Small rules R6b: two phones offline each add the same new supplier; the server keeps the first and stores the second as a

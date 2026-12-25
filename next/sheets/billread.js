@@ -122,15 +122,21 @@ var NextBillRead = (function (root) {
     return { ok: true, bill: bill, checks: Array.isArray(out.checks) ? out.checks : [], model: said(out.model) };
   }
 
+  /* The supplier of that name, of two of one name the one with that number (NextCounter.vendorOf's rule); else the one
+     with the number, whatever it is called here. */
   function supplierBy(vendors, name, gstin) {
-    var want = low(name), by = null, i, v;
+    var want = low(name), first = null, by = null, i, v, his;
     for (i = 0; vendors && i < vendors.length; i++) {
       v = vendors[i];
       if (!v || v._deleted || !trim(v.name)) continue;
-      if (want && low(v.name) === want) return v;
-      if (!by && gstin && said(v.gstin).toUpperCase() === gstin) by = v;
+      his = !!gstin && said(v.gstin).toUpperCase() === gstin;
+      if (want && low(v.name) === want) {
+        if (his) return v;
+        if (!first) first = v;
+      }
+      if (!by && his) by = v;
     }
-    return by;
+    return first || by;
   }
 
   /* The answer put into the draft. `uid()` names a line or an item. Returns the groups it changed, for the fade.
@@ -145,6 +151,7 @@ var NextBillRead = (function (root) {
     if (!(st.typed.supplier && (trim(st.supplier) || trim(st.newSupplier)))) {
       var v = supplierBy(vendors, b.supplier, b.gstin);
       put('supplier', v ? trim(v.name) : '', 'supplier');
+      st.supplierId = v ? String(v.id) : '';
       put('newSupplier', v ? '' : b.supplier, 'supplier');
     }
     if (!(st.typed.billNo && trim(st.billNo))) put('billNo', b.billNo, 'bill');

@@ -721,6 +721,13 @@ test('doOdoFix: the reading, its day, the service only when it was asked, and wh
   await BA.doOdoFix(e.ctx, { busId: 'b1', was: 512000, svc: 498000, odometer: 510000, service: null });
   b = e.db.buses.get('b1');
   assert.deepStrictEqual([b.odometer, b.lastServiceOdo, b.odoFix], [510000, 498000, { was: 512000, svcWas: null, at: NOW }]);
+  /* corrected once more while the first correction waits to go: the number that one was about goes with it */
+  for (const [waits, more] of [[['b1'], { wasBefore: [512000] }], [[], {}]]) {
+    e = env('owner', { buses: [bus({ odometer: 51200, lastServiceOdo: 49800, odoFix: { was: 512000, svcWas: null, at: NOW - DAY } })] });
+    global.Sync.pendingIds = (s) => (s === 'buses' ? waits : []);
+    await BA.doOdoFix(e.ctx, { busId: 'b1', was: 51200, svc: 49800, odometer: 51000, service: null });
+    assert.deepStrictEqual(e.db.buses.get('b1').odoFix, Object.assign({ was: 51200, svcWas: null, at: NOW }, more));
+  }
   /* the cache still holds what the sheet showed; the phone's own store has moved on */
   for (const moved of [{ odometer: 512400 }, { lastServiceOdo: 511000 }, { _deleted: true }]) {
     e = env('owner', { buses: [HIGH()] });

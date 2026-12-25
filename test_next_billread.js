@@ -169,6 +169,16 @@ test('C6 what he typed himself is never replaced, field by field; what he did no
 test('the supplier: by name whatever its case, else by its GSTIN; no total read leaves the field empty, not the sum', () => {
   same([filled({}, BILL({ supplier: ' test spares ' })).supplier, filled({}, BILL({ supplier: 'Tst Elctricls', gstin: '08aaact1234k1z5' })).supplier], ['Test Spares', 'Test Electricals']);
   same(filled({}, BILL({ supplier: 'Test Spares', gstin: '08AAACT1234K1Z5' })).supplier, 'Test Spares', 'the name before the number');
+  /* Two shops of one name: the one with the bill's number, the one that was picked, and without either the first. */
+  const TWO = VENDORS.concat([{ id: 'v3', name: 'Test Spares', gstin: '08AAACU1234K1Z5' }]), shop = (st, vendors) => C.receiveWrites(st, PARTS, vendors || TWO, { id: 'u-store' }, NOW);
+  const read2 = C.newDraft(NOW);
+  B.fill(read2, ANSWER(BILL({ supplier: 'Test Spares', gstin: '08AAACU1234K1Z5' })), PARTS, TWO, uid);
+  same([read2.supplier, read2.supplierId, shop(read2).purchase.vendorId], ['Test Spares', 'v3', 'v3'], 'the number says which');
+  B.fill(read2, ANSWER(BILL({ supplier: 'Test Spares', gstin: '' })), PARTS, TWO, uid);
+  same([read2.supplierId, shop(read2).purchase.vendorId], ['v2', 'v2'], 'no number: the first of them');
+  const by = (more) => { const w = shop(Object.assign(C.newDraft(NOW), { supplier: 'Test Spares' }, more)); return [w.purchase.vendorId, w.vendor]; };
+  same([by({ supplierId: 'v3' }), by({ gstin: '08aaacu1234k1z5' }), by({})], [['v3', null], ['v3', null], ['v2', null]], 'picked, by its number, and neither');
+  same(shop(Object.assign(C.newDraft(NOW), { supplier: 'Test Spares', supplierId: 'v3' }), TWO.map((v) => (v.id === 'v3' ? Object.assign({}, v, { name: 'Test Spares 2' }) : v))).purchase.vendorId, 'v3', 'renamed since it was picked');
   const st = filled({}, BILL({ total: null }), [{ what: 'no total read' }]);
   same([st.total, C.totalOf(st), C.receiveReady(st).hint], ['', '', 'Type the bill total.']);
   assert.ok(first.words(stock(st)).indexOf('No total could be read. Type the bill\'s total.') > 0);

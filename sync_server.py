@@ -6081,16 +6081,29 @@ _MERGE_STORES = frozenset({
 # THE OWNER PUTS A BUS'S READING RIGHT (contract 4.4, `buses`; the owner's answer of 22 Dec). The record then carries
 # `odoFix`: { was, svcWas, at }, the reading and the last service that were wrong, and when. A phone out of signal, or
 # one that had yet to hear of a fill, sends it on an old copy, where a lower reading is never the newer truth; `was` is
-# what says that the number put down is still the one its person looked at.
+# what says that the number put down is still the one its person looked at. Corrected once more before the first
+# correction had gone, `was` is a number that never came here, and `wasBefore` has the ones that phone put down before it.
 def _odo_fix_refusal(stored, data, actor):
     """Why a write that names `odoFix` is not taken, or None: the three readings then stand as they were sent."""
     if actor["role"] not in ODOMETER_ROLES:
         return "only the owner corrects the odometer of a bus"
-    fix = data.get("odoFix")
-    was = fix.get("was") if isinstance(fix, dict) else None
-    if was is None or was != stored.get("odometer"):
+    fix, here = data.get("odoFix"), stored.get("odometer")
+    if not isinstance(fix, dict) or here is None or here not in [fix.get("was")] + _as_list(fix.get("wasBefore")):
         return "the reading of this bus changed after it was opened"
     return None
+
+
+def _service_after(stored, data, touched):
+    """Whether a bus's last service was written above anything the bus has read, and this is the service after it.
+
+    Its reading then stands below the other one: a digit too many there kept every later service out of the record, with
+    nobody told, and the next one was counted from a number the bus will not see for years."""
+    at, was = data.get("lastServiceDate"), stored.get("lastServiceDate")
+    km, had = data.get("lastServiceOdo"), stored.get("lastServiceOdo")
+    if not ("lastServiceOdo" in touched and "lastServiceDate" in touched and isinstance(at, (int, float)) and isinstance(km, (int, float))
+            and isinstance(had, (int, float)) and had > km > 0) or isinstance(was, (int, float)) and at < was:
+        return False
+    return all(isinstance(r.get("odometer"), (int, float)) and r["odometer"] < had for r in (stored, data))
 
 
 def _wrong_ones(stored, data):
@@ -8006,7 +8019,7 @@ def push(records, actor=None):
                 cleared = ()
                 reason = None
                 came = dict(data) if store == "jobcards" else None          # as its phone has it, what it did not name too
-                fixing = store == "buses" and paired and "odoFix" in touched
+                fixing, serviced = store == "buses" and paired and "odoFix" in touched, False
                 if paired:
                     stored = json.loads(row[1])
                     cleared = _keep_untouched(store, data, stored, touched, actor)
@@ -8015,8 +8028,10 @@ def push(records, actor=None):
                         _keep_papers(data, stored, papers)
                     if store == "gatechecks":
                         reason = _decided_unseen(stored, data, seen, actor)
+                    serviced = store == "buses" and _service_after(stored, data, touched)
                     if fixing:
                         reason = _odo_fix_refusal(stored, data, actor)
+                    if fixing or serviced:
                         data["odoWrong"] = _wrong_ones(stored, data)
                     # A departure stands against a copy from before it, its status named or not (review of 18
                     # Dec, R2-1; _undoes_departure): it goes back with what was written beside it, and the
@@ -8046,7 +8061,7 @@ def push(records, actor=None):
                     applied += 1
                     continue
                 sent = ({f: data.get(f) for f in _MERGE_MAX.get(store, ()) + _MERGE_NONNULL_MAX.get(store, ())}
-                        if lowering or fixing else
+                        if lowering or fixing else {"lastServiceOdo": data["lastServiceOdo"]} if serviced else
                         _wrong_again(existing, data) if store == "buses" and not paired else {})
                 reason = reason or _guard_write(store, rid, data, actor, existing, c)
                 if reason:
