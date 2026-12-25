@@ -387,6 +387,13 @@ test('bills: newest first, found by supplier, item or bill number, with Unpaid /
   assert.ok(has(spec.body, 'Balaji Spares') && has(spec.body, 'Unpaid') && has(spec.body, 'Paid') && has(spec.body, 'Bill 2231'));
   assert.ok(has(spec.body, '₹4,450'));
 });
+test('a bill\'s payment row is headed Payment, paid or not, and the badge says which', () => {
+  ['pur-1', 'pur-2'].forEach((id) => {
+    const body = reg.sheets.ctBill({ id }, ctxFor('store')).body, word = purchases.filter((p) => p.id === id)[0].paymentStatus === 'paid' ? 'Paid' : 'Unpaid';
+    assert.ok(new RegExp('>Payment<[\\s\\S]*k-badge[^>]*>' + word + '<').test(body), id + ': ' + body.slice(-300));
+    assert.strictEqual(body.split('>' + word + '<').length, 2, id + ': the word once');
+  });
+});
 test('the part sheet: the four figures, the history, Count this part, and Issue only with issuePart', () => {
   const spec = reg.sheets.part({ id: 'p1' }, ctxFor('store'));
   assert.strictEqual(spec.title, 'Clutch Plate');
