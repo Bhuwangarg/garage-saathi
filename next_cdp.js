@@ -268,6 +268,11 @@ function makePage(send, b, sessionId, ctx) {
       await S('Input.dispatchKeyEvent', Object.assign(name === 'Enter' ? { type: 'keyDown', text: '\r' } : { type: 'rawKeyDown' }, key));
       await S('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, key));
     },
+    /* the space bar, held down until it is let go: a button clicks as it comes up */
+    space: {
+      down: () => S('Input.dispatchKeyEvent', { type: 'keyDown', text: ' ', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 }),
+      up: () => S('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 })
+    },
     /* a box emptied as a person empties it: a click, its text selected, then Backspace as the keyboard sends it */
     async clear(sel, o) {
       await page.click(sel, o);

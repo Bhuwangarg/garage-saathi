@@ -15,9 +15,12 @@
  *       lands behind it, and the photo is there when the list is left
  *   P5  a colleague's change that arrives while a row of the Yard is held down is drawn after the click, and the row
  *       that was pressed is the card that opens; the same for one that waited for the search box
- *   P6  Kit.afterPress itself, on a page of its own
+ *   P6  Kit.afterPress itself, on a page of its own, the space bar too
  *   P7  each other place that draws by itself: held down on one of its buttons, its draw is made to land. The button
  *       stands until its click, and the draw comes then.
+ *   P8  two quick taps on a Save that closes its sheet, on a question's answer and beside a sheet, on the phone and at the
+ *       desk: the second does nothing to what stands in that place by then. Taken are a tap on another place, one half a
+ *       second later, one after Escape, and one on the close button of the sheet below.
  *   R6c (small rules) the Inbox is being scrolled, a report arrives and the finger comes down 200 ms later: the row under
  *       the finger opens, also where the page is told late that it is being scrolled. A page nobody touches draws what
  *       arrived at once, and one scrolled without a stop within 3 s.
@@ -329,7 +332,7 @@ async function kit(say, { browser }) {
   const p = await K.pageOn(await browser.newContext(K.PHONE));
   await p.setContent('<!DOCTYPE html><body style="margin:0"><textarea id="t" style="position:absolute;top:10px;left:10px;width:200px;height:60px"></textarea>' +
     '<div id="b" style="position:absolute;top:100px;left:10px"><button id="go" style="width:200px;height:60px">Next</button></div><div style="height:3000px"></div></body>');
-  await p.addScriptTag({ content: fs.readFileSync(path.join(ROOT, 'next/kit.js'), 'utf8') });
+  for (const f of ['words.js', 'icons.js', 'kit.js']) await p.addScriptTag({ content: fs.readFileSync(path.join(ROOT, 'next', f), 'utf8') });
   if (!(await p.evaluate(() => typeof Kit.afterPress === 'function'))) { say('P6 Kit.afterPress is there', false, 'no such function'); return p; }
   await p.evaluate(() => {
     const b = document.getElementById('b'), full = b.innerHTML, one = (n) => () => { did.push(n); at[n] = performance.now(); };
@@ -416,6 +419,136 @@ async function kit(say, { browser }) {
   const end = { did: await did(1), ms: await p.evaluate(() => Math.round(at.a - at.asked)) };
   await HAND.finger.up(p);
   say('P6 nothing waits longer than 2 s, and no less than the gate\'s hold (1.5 s)', end.did === 'a' && end.ms > 1900 && end.ms < 3500, end);
+
+  await p.evaluate(() => { document.getElementById('go').focus(); return true; });
+  await p.space.down();
+  await p.evaluate(() => { Kit.afterPress(() => { did.push('drawn'); draw(); }); return true; });
+  await sleep(150);
+  const under = await did();
+  await p.space.up();
+  const bar = await did(2);
+  say('P6 the space bar held down on a button is a press: the page is drawn after its click', under === '' && bar === 'click drawn', { under, bar });
+
+  await p.evaluate(() => { document.body.innerHTML = ''; return true; });
+  await p.addStyleTag({ content: ['tokens.css', 'kit.css'].map((f) => fs.readFileSync(path.join(ROOT, 'next', f), 'utf8')).join('\n') });
+  for (const how of ['mouse', 'finger']) await twoTaps(p, how, say, 'on the phone, ' + how, true, (which) => p.evaluate((w) => {
+    const s = window.__sheet(w);
+    s.onOpen(Kit.sheet.open(s));                           // what App does for a sheet of the app
+    return true;
+  }, which));
+  return p;
+}
+
+/* Two sheets, one over the other, with their buttons in the same place: `below` counts what is pressed on it, and `above`
+   closes a twentieth of a second after its Save was pressed, as a save on this device takes. `open(which)` opens one. */
+const SHEETS = () => {
+  window.__got = []; window.__up = []; window.__shut = window.__tapped = 0;
+  const gone = () => { window.__shut = performance.now(); };
+  window.__sheet = (which) => ({
+    name: 'two-' + which, title: which, detent: 'large', body: '<p style="height:80px"></p><button type="button" class="k-btn" data-act="other" style="height:48px;width:200px">Other</button>',
+    actions: ['<button type="button" class="k-btn k-btn-p" data-act="go" style="width:100%;height:50px">' + which + '</button>'],
+    onOpen: (h) => {
+      if (window.__up.indexOf(h) < 0) window.__up.push(h);
+      Kit.on(h.el, 'other', () => { window.__got.push('other ' + which); });
+      Kit.on(h.el, 'go', () => {
+        window.__got.push(which);
+        if (which === 'above') setTimeout(() => { gone(); h.close(); }, 50);
+        else if (which === 'asks') Kit.dialog({ title: 'Sure?', ok: 'Yes' }).then((v) => { gone(); window.__got.push('answer ' + v); });
+      });
+    }
+  });
+  window.addEventListener('click', () => { window.__tapped = performance.now(); }, true);
+  return true;
+};
+async function twoTaps(p, how, say, where, keys, open) {
+  const got = () => p.evaluate(() => window.__got.splice(0).join(', '));
+  const tap = async (q) => { await HAND[how].down(p, q); await HAND[how].up(p); };
+  const middle = (sel) => spot(p, sel);
+  /* off the page, seen as the page itself sees it: the next tap comes at once */
+  const gone = (sel) => p.evaluate((q) => new Promise((go, no) => {
+    const end = performance.now() + 4000;
+    (function look() { if (!document.querySelector(q)) go(true); else if (performance.now() > end) no(new Error('still there: ' + q)); else requestAnimationFrame(look); })();
+  }), sel);
+  const of = (which, act) => '[data-sheet="two-' + which + '"] [data-act="' + act + '"]';
+  /* a tap on `first`, and one on `then` as soon as nothing matches `over` any more (null: after `ms`). Done again when the
+     machine stood still in between, and the second came too late to be one of two. */
+  const twice = async (start, first, then, over, ms) => {
+    for (let turn = 0; turn < 8; turn++) {
+      await start();
+      const q = await middle(first), at = then ? await middle(then) : q;
+      await got();
+      await tap(q);
+      if (over) await gone(over); else await sleep(ms);
+      await tap(at);
+      const late = await p.evaluate(() => Math.round(window.__tapped - window.__shut));
+      await sleep(450);
+      const did = await got();
+      if (late < 430) return did;
+    }
+    return 'never two quick taps, the machine is too busy';
+  };
+  await p.evaluate(SHEETS);
+  await open('below');
+  const under = await middle(of('below', 'go')), other = await middle(of('below', 'other'));
+  const above = () => open('above'), GONE = '[data-sheet="two-above"]';
+  const same = await twice(above, of('above', 'go'), null, GONE), there = await middle(of('below', 'go'));
+  say('P8 ' + where + ': two quick taps on a Save, and the button of the sheet below in that place is not pressed', same === 'above' && Math.abs(under.y - there.y) < 2 && Math.abs(under.x - there.x) < 2, { same, under, there });
+  const soon = await twice(above, of('above', 'go'), null, null, 120);
+  say('P8 ' + where + ': nor is its own Save pressed again while the sheet goes', soon === 'above', soon);
+  await sleep(200); await tap(under); await sleep(100);
+  const next = await got();
+  say('P8 ' + where + ': the same place half a second later is taken', next === 'below', next);
+  await open('above'); await tap(await middle(of('above', 'go')));
+  await gone(GONE);
+  await tap(other); await sleep(100);
+  const beside = await got();
+  say('P8 ' + where + ': the next tap on another place is taken at once', beside === 'above, other below', beside);
+  /* gone by a key (a sheet of the phone's; the desk's pane has none): that was no tap, and the next one is taken at once */
+  if (keys) {
+    await open('above');
+    const key = await middle(of('above', 'other'));
+    await tap(key); await p.press('Escape');
+    await gone(GONE);
+    await tap(key); await sleep(100);
+    const esc = await got();
+    say('P8 ' + where + ': a sheet that went by Escape leaves the next tap alone', esc === 'other above, other below', esc);
+  }
+  /* the close buttons of two sheets stand in one place, and who closes both presses there twice (the desk: the Back of two
+     sheets that stand on a third) */
+  if (!keys) await open('asks');
+  await open('above');
+  const X = keys ? ' .k-close' : ' .dk-back', left = () => p.evaluate(() => Array.prototype.map.call(document.querySelectorAll('[data-sheet^="two-"]'), (e) => e.getAttribute('data-sheet')).join());
+  const x = await middle(GONE + X);
+  await tap(x); await gone(GONE); await tap(x); await sleep(400);
+  const both = await left();
+  say('P8 ' + where + ': two sheets are closed with two quick taps on their close buttons', both === (keys ? '' : 'two-below'), both);
+  /* a question over a sheet: its Yes, twice, with a button of the sheet in that place */
+  await open('asks');
+  const asked = await twice(async () => {
+    await p.evaluate(() => { const b = document.getElementById('two-under'); if (b) b.remove(); return true; });
+    await tap(await middle(of('asks', 'go')));
+    const q = await middle('.k-dialog [data-v="1"]');
+    await p.evaluate((x) => {
+      const b = document.createElement('button');
+      b.id = 'two-under'; b.style.cssText = 'position:fixed;z-index:50;left:' + (x.x - 60) + 'px;top:' + (x.y - 25) + 'px;width:120px;height:50px';
+      b.addEventListener('click', () => window.__got.push('under the question'));
+      document.querySelector('[data-sheet="two-asks"]').appendChild(b);
+      return true;
+    }, q);
+  }, '.k-dialog [data-v="1"]', null, '.k-dialog');
+  say('P8 ' + where + ': two quick taps on a question\'s Yes are one answer', asked === 'answer true', asked);
+  await p.evaluate(() => { document.getElementById('two-under').remove(); return true; });
+  await p.evaluate(() => { window.__up.splice(0).reverse().forEach((h) => { try { h.close(); } catch (e) { /* gone already */ } }); return true; });
+  await sleep(400);
+}
+/* the same at the office's desk, where a sheet stands in the pane beside the list */
+async function deskTaps(say, { person }) {
+  const p = await person('u-sup', K.DESK);
+  await twoTaps(p, 'mouse', say, 'at the desk', false, (which) => p.evaluate((w) => {
+    if (!window.__two) { window.__two = true; ['below', 'above', 'asks'].forEach((n) => App.defineSheet('two-' + n, () => window.__sheet(n))); }
+    App.context().open('two-' + w);
+    return true;
+  }, which));
   return p;
 }
 
@@ -691,6 +824,7 @@ K.run(launch, async ({ browser, dir, check, server }) => {
     ['phone', (say) => work('phone', 'finger', say, all)],
     ['desk', (say) => work('desk', 'mouse', say, all)],
     ['kit', (say) => kit(say, all)],
+    ['kit, desk', (say) => deskTaps(say, all)],
     ['places, phone', (say) => places('phone', say, all)],
     ['places, desk', (say) => places('desk', say, all)]
   ].filter((x) => ONLY.test(x[0]));
