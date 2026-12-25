@@ -474,6 +474,21 @@ module.exports = function seamKit(o) {
       return false;
     };
 
+    /* What waits goes to the server, which writes it, and its answer is lost on the way back; `dead`: and the signal with
+     * it, until online(). A sync asked while the phone's own round is under way answers at once and sends nothing
+     * (v2/sync.js, busy), so it is asked until an answer was lost. Asked once, it now and then sent nothing on a busy
+     * machine: the server had never heard of the change that the check said it had (GitHub, 25 Dec 2026, a route). */
+    d.loseAnswer = async (dead) => {
+      d.net.cut = 1; d.net.dead = !!dead;
+      for (let i = 0; i < 60; i++) {
+        await d.Sync.tick();
+        await d.quiet();
+        if (!d.net.cut) return;
+        await sleep(20);
+      }
+      throw new Error(name + ' sent nothing whose answer could be lost: ' + JSON.stringify(d.owes()));
+    };
+
     d.row = (store, id) => d.DB._rawGet(store, id).then((r) => (r == null ? null : clone(r)));
     d.pushes = () => d.net.log.filter((e) => e.path === '/push');
     /* Every sending of one record: { base, touched, data, updatedAt, answered, refused }. */
