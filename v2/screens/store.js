@@ -151,7 +151,8 @@
     stCountOffline: { en: 'This count saves on this phone and sends when there is signal.', hi: '' },
     stCountConfirm: { en: 'Save this count? {v} parts will be corrected.', hi: '' },
     stCountSaved: { en: 'Count saved. {v} parts corrected.', hi: '' },
-    stCountFailed: { en: 'Not sent. The count is saved on this phone. It will send when there is signal.', hi: '' },
+    // It said the count was saved on this phone, and nothing was: a count or a delivery is there whole or not at all (putAll).
+    stNotSaved: { en: 'Not saved. Try again.', hi: 'सेव नहीं हुआ। दोबारा कोशिश कीजिए।' },
     stModeBlind: { en: 'Count without the book showing (blind)', hi: '' },
     stModeFull: { en: 'Count with the book showing', hi: '' },
     stCountMode: { en: 'How will you count?', hi: '' },
@@ -2540,11 +2541,22 @@
     redraw();
   }
 
-  /* Saving a count writes audits FIRST, then the corrected parts, then one
-   * append-only ledger row per correction. The audit row first, because an
-   * interruption must leave a record of the count rather than silently
-   * corrected stock with nothing to explain it — the same ordering argument as
-   * the part issue, applied here. */
+  /* ONE SAVE, ONE TRANSACTION: all of it is on this device or none of it, and it is listed to be sent together. In the
+   * order given: where the device's store has no such write (an older copy of v2/db.js), one after another in that order.
+   * THE STOCK LINES COME BEFORE THE PARTS, and each record takes its stamp in that order: a part made on a bill has its
+   * first stock on it, and what is stamped later than the part is stock that came after (sync_server.py
+   * _in_first_count). */
+  async function putAll(entries) {
+    var d = root.DB;
+    if (typeof d.putMany === 'function') { await d.putMany(entries); return; }
+    for (var i = 0; i < entries.length; i++) await d.put(entries[i].store, entries[i].obj);
+  }
+  function entriesOf(store, rows) { return arr(rows).map(function (o) { return { store: store, obj: o }; }); }
+
+  /* Saving a count writes the audit, one append-only ledger row per correction
+   * and the corrected parts, all or none (putAll). The server sets a count by
+   * its ledger row and reads no number off the part, so a save that broke off
+   * before the row was a count nobody else ever saw. */
   function countWrites(s, parts, who, now) {
     var lines = [], updates = [], moves = [], i;
     var rows = sessionRows(s, parts, {});
@@ -2610,14 +2622,12 @@
     session.saving = true;
     redraw();
     try {
-      await root.DB.put('audits', w.audit);
-      for (var i = 0; i < w.parts.length; i++) await root.DB.put('parts', w.parts[i]);
-      for (var j = 0; j < w.ledger.length; j++) await root.DB.put('ledger', w.ledger[j]);
+      await putAll(entriesOf('audits', [w.audit]).concat(entriesOf('ledger', w.ledger), entriesOf('parts', w.parts)));
     } catch (e) {
       // A typed count is never thrown away by a failure: the fields keep their
       // values and the message says what happened.
       session.saving = false;
-      toast(say('stCountFailed'), 'warn');
+      toast(say('stNotSaved'), 'bad');
       return redraw();
     }
     session = null;
@@ -2868,7 +2878,7 @@
       cur.updatedAt = now;
       moves.push({
         id: uidOf('l-', now) + '-' + i, partId: p.id, type: 'in', qty: qty, jobId: null,
-        reason: recordValue('stRecPurchase', { supplier: supplier }), by: by, at: now
+        reason: recordValue('stRecPurchase', { supplier: supplier }), rate: rate, by: by, at: now     // rate: the server works the average out from it
       });
     }
     var updates = [];
@@ -2920,22 +2930,13 @@
     var photo = arr(receive.photos)[0] || '';
     if (photo) w.purchase.billPhoto = photo;
     try {
-      if (w.vendor) await root.DB.put('vendors', w.vendor);
-      for (var n = 0; n < w.made.length; n++) {
-        var fresh = null;
-        for (var u = 0; u < w.parts.length; u++) if (w.parts[u].id === w.made[n].id) fresh = w.parts[u];
-        await root.DB.put('parts', fresh || w.made[n]);
-      }
-      await root.DB.put('purchases', w.purchase);
-      for (var i = 0; i < w.parts.length; i++) {
-        var isNew = false;
-        for (var j = 0; j < w.made.length; j++) if (w.made[j].id === w.parts[i].id) isNew = true;
-        if (!isNew) await root.DB.put('parts', w.parts[i]);
-      }
-      for (var k = 0; k < w.ledger.length; k++) await root.DB.put('ledger', w.ledger[k]);
+      // a part made on this bill that got no stock on it is saved as it was made
+      var bare = w.made.filter(function (p) { return !w.parts.some(function (q) { return q.id === p.id; }); });
+      await putAll(entriesOf('ledger', w.ledger).concat(entriesOf('vendors', w.vendor ? [w.vendor] : []), entriesOf('purchases', [w.purchase]),
+                                                   entriesOf('parts', w.parts.concat(bare))));
     } catch (e) {
       receive.working = false;
-      toast(say('stIssueFailed'), 'bad');
+      toast(say('stNotSaved'), 'bad');
       return repaintReceive();
     }
     if (/^data:/i.test(photo) && root.Sync && typeof root.Sync.queuePhoto === 'function') {

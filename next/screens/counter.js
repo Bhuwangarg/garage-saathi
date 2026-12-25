@@ -27,12 +27,12 @@
  *     record and queued for upload (Sync.queuePhoto), as v2 does. The bill's amount is its total, typed or read, never
  *     the sum of its lines: before tax the two differ by the tax, and a supplier is owed the bill (parity UX, 0.3).
  *     next/sheets/billread.js reads the bill from its photo and fills the form; it writes nothing.
- *   - Count: countWrites() and saveCount(). The audit row FIRST, then the corrected parts, then one ledger row per
- *     correction (shortfall 'out', surplus 'in'). A line nobody typed is not a line.
+ *   - Count: countWrites() and saveCount(). The audit row, one ledger row per correction (shortfall 'out', surplus
+ *     'in') and the corrected parts, all or none. A line nobody typed is not a line.
  *   - Bills: the list's sort and search (supplier, items, bill number, and the names of the parts on its lines), and
  *     markPaid(): paymentStatus, paidAt, paidBy, after asking.
  * Records go through ctx.write (DB.put and the local copy re-read), so what the person did is on screen before the
- * server has heard of it. A bill is the one save of many records: they go in one transaction (commit below). */
+ * server has heard of it. A bill and a count are saves of many records: each goes in one transaction (commit below). */
 var NextCounter = (function (root) {
   'use strict';
 
@@ -460,7 +460,7 @@ var NextCounter = (function (root) {
       cur.qty = have + qty;
       cur.updatedAt = now;
       moves.push({ id: uidOf('l-', now) + '-' + i, partId: p.id, type: 'in', qty: qty, jobId: null,
-                   reason: 'Purchase from ' + supplier, by: by, at: now });
+                   reason: 'Purchase from ' + supplier, rate: rate, by: by, at: now });      // rate: the server works the average out from it
     }
     arr(draft.lines).forEach(function (l) { unmatched++; said.push(String(l.text) + (Number(l.qty) > 0 ? ' ×' + Number(l.qty) : '')); });
     var updates = [];
@@ -1184,12 +1184,10 @@ var NextCounter = (function (root) {
     var K = root.Kit, cache = cacheOf(ctx), entries = countRows(st, cache).map(function (p) { return { id: p.id, typed: Object.prototype.hasOwnProperty.call(st.typed, p.id) ? st.typed[p.id] : '' }; });
     var w = countWrites(entries, cache.parts, ctx.user, ctx.now(), 'full');
     if (!w.audit.lines.length) return Promise.resolve({ ok: false });
-    /* The audit first: an interruption must leave a record of the count rather than silently corrected stock. */
-    var chain = ctx.write('audits', w.audit), i;
-    w.parts.forEach(function (p) { chain = chain.then(function () { return ctx.write('parts', p); }); });
-    w.ledger.forEach(function (l) { chain = chain.then(function () { return ctx.write('ledger', l); }); });
-    void i;
-    return chain.then(function () {
+    /* One transaction (commit below). The server sets a count by its ledger line and reads no number off the part, so a
+       save that broke off before the line was a count nobody else ever saw. */
+    var as = function (store) { return function (o) { return { store: store, obj: o }; }; };
+    return commit(ctx, [{ store: 'audits', obj: w.audit }].concat(w.ledger.map(as('ledger')), w.parts.map(as('parts')))).then(function () {
       K.toast(!w.mismatches ? W.t('ctCountSavedAll') : (w.mismatches === 1 ? W.t('ctCountSavedOne') : W.t('ctCountSaved', [w.mismatches])));
       return { ok: true };
     }, function () { K.toast(W.t('ctCountFailed')); return { ok: false }; });
@@ -1384,7 +1382,10 @@ var NextCounter = (function (root) {
      And the records are listed to be sent together. The server calls a changed count accounted for only by the stock lines
      that reach it in the same sending; with one put after another, a bill of forty lines is saved over some seconds and a
      sending in between took parts without theirs: an honest delivery stood among the stock nobody can explain. From the
-     list on, v2/sync.js push() keeps a part and its lines in one sending, however full it is. */
+     list on, v2/sync.js push() keeps a part and its lines in one sending, however full it is.
+     THE STOCK LINES ARE LISTED BEFORE THE PARTS, and each record takes its stamp in that order: a part made on a bill has
+     its first stock on it, and what is stamped later than the part is stock that came after (sync_server.py
+     _in_first_count). */
   function commit(ctx, entries) {
     var D = root.DB, stores = [], chain = Promise.resolve();
     if (D && typeof D.putMany === 'function') {
@@ -1405,9 +1406,8 @@ var NextCounter = (function (root) {
         items: st.items.map(function (it) { var p = it.newKey ? newPartOf(st, it.newKey) : byId(ctx.rows('parts'), it.partId); return { partId: it.partId, newKey: it.newKey, name: p ? p.name : it.name, qty: it.qty, rate: it.rate }; }),
         newParts: st.newParts, lines: st.lines, read: st.read }, r[0], r[1], ctx.user, ctx.now());
       w.purchase.billPhoto = st.photo || '';
-      var made = function (p) { return w.made.indexOf(p.id) >= 0; }, as = function (store) { return function (o) { return { store: store, obj: o }; }; };
-      return commit(ctx, w.parts.filter(made).map(as('parts')).concat(w.vendor ? [{ store: 'vendors', obj: w.vendor }] : [], [{ store: 'purchases', obj: w.purchase }],
-        w.parts.filter(function (p) { return !made(p); }).map(as('parts')), w.ledger.map(as('ledger'))));
+      var as = function (store) { return function (o) { return { store: store, obj: o }; }; };
+      return commit(ctx, w.ledger.map(as('ledger')).concat(w.vendor ? [{ store: 'vendors', obj: w.vendor }] : [], [{ store: 'purchases', obj: w.purchase }], w.parts.map(as('parts'))));
     }).then(function () {
       if (/^data:/i.test(st.photo) && root.Sync && typeof root.Sync.queuePhoto === 'function') root.Sync.queuePhoto('purchases', w.purchase.id, 'billPhoto', st.photo);
       var n = w.parts.length;
@@ -1880,7 +1880,7 @@ var NextCounter = (function (root) {
   var api = {
     waiting: waiting, shelf: shelf, low: low, partHits: partHits, billRows: billRows, age: age,
     issueView: issueView, hand: hand, issueWrites: issueWrites, receiveWrites: receiveWrites, receiveReady: receiveReady,
-    newDraft: newDraft, sumOf: sumOf, totalOf: totalOf, dupBill: dupBill, warnings: warnings, stockBody: stockBody, saveReceive: saveReceive, saveLevel: saveLevel, partFinder: partFinder,
+    newDraft: newDraft, sumOf: sumOf, totalOf: totalOf, dupBill: dupBill, warnings: warnings, stockBody: stockBody, saveReceive: saveReceive, saveCount: saveCount, saveLevel: saveLevel, partFinder: partFinder,
     countWrites: countWrites, billBody: billBody, markPaid: markPaid, vendorOf: vendorOf, html: html, _reset: _reset, _handed: _handed
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

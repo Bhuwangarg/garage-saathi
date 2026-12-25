@@ -15,6 +15,8 @@
  *   10i-k  a part's count goes by its stock lines (contract 4.4 `parts`): two phones with no signal each take two of the
  *          same ten; two are taken, the answer is lost and three more are taken; and one is sent again after a colleague
  *          took one too and gave the part another name. Every line is counted once, and nobody is told anything
+ *   10l    two deliveries of that part from two phones with no signal, at two prices, from a supplier both typed as new:
+ *          both prices are in what it costs, and both bills stand under one supplier, on every phone
  *   11     forty trackers' positions posted while five people save and sync: every push lands, no pull misses a
  *          record, and the positions kept for bus timing (bt_pings) are the ones sent
  *
@@ -22,7 +24,7 @@
  * entries cannot be changed once recorded") although the server has it: the store does not say what a phone changed
  * (contract 4.4), so a record sent again over somebody else's cannot be told from a new change. Nothing is lost; the
  * build before this does the same. (A job card, a bus or a crew record says which sending it is: test_sync_sendings.js.
- * A part goes by its lines: 10i-k.)
+ * A part goes by its lines: 10i-l.)
  *
  * Env: SEAMLINE_PORT (scripts/run-tests.py gives it one), SEAMLINE_SERVER and SEAMLINE_CLIENT (another tree's server or
  * pages), SEAMLINE_ONLY (a pattern of case names). */
@@ -48,7 +50,7 @@ const FIXTURE = [
   { store: 'parts', id: 'p-sl-2', at: T, data: { name: 'Oil filter', partNo: 'SL-2', unit: 'pc', qty: 4, minQty: 2, unitCost: 300 } },
   { store: 'parts', id: 'p-sl-3', at: T, data: { name: 'Fan belt', partNo: 'SL-3', unit: 'pc', qty: 6, minQty: 2, unitCost: 700 } },
   { store: 'vendors', id: 'vend-sl-1', at: T, data: { name: 'Test Supplier', category: '', isRepairVendor: false, phone: '' } },
-].concat(['4', '5', '6'].map((n) => ({ store: 'parts', id: 'p-sl-' + n, at: T, data: { name: 'Belt ' + n, partNo: 'SL-' + n, unit: 'pc', qty: 10, minQty: 2, unitCost: 700 } })),
+].concat(['4', '5', '6', '7'].map((n) => ({ store: 'parts', id: 'p-sl-' + n, at: T, data: { name: 'Belt ' + n, partNo: 'SL-' + n, unit: 'pc', qty: 10, minQty: 2, unitCost: 700 } })),
   ['1', '2', '3', '4', '5', '6', '7', '8'].map((n) => card('j-sl-' + n)));
 
 let owner, sup, store, store2, m1, all;
@@ -65,13 +67,12 @@ const close = (d, id, hours) => d.edit(id, (c) => { c.labourHours = hours; c.sta
 const signOff = (d, id) => d.edit(id, (c) => { if (!d.NextJob.mayVerify(c, d.S.user, d.ctx().can)) return false; c.status = 'verified'; c.verifiedBy = d.uid; c.verifiedAt = Date.now(); });
 const COUNTER = ['parts', 'ledger', 'jobcards', 'audits', 'purchases', 'vendors', 'components', 'buses', 'users', 'meta'];
 const issue = async (d, cardId, partId, qty, reqId) => { await d.read(COUNTER); const r = await d.NextCounter.hand({ cardId, partId, qty: String(qty), reqId }, d.ctx()); if (!r.ok) throw new Error('not handed over'); };
-/* Stock arrived, written in saveReceive's order (next/screens/counter.js). */
-const receive = async (d, items) => {
-  const c = await d.read(COUNTER), w = d.NextCounter.receiveWrites({ supplier: 'Test Supplier', billNo: 'SL-77', date: '', items }, c.parts, c.vendors, d.S.user, Date.now());
-  await d.ctx().write('purchases', w.purchase);
-  for (const p of w.parts) await d.ctx().write('parts', p);
-  for (const l of w.ledger) await d.ctx().write('ledger', l);
-  return w;
+/* Stock arrived, saved as its sheet saves it. */
+const receive = async (d, items, more) => {
+  await d.read(COUNTER);
+  const r = await d.NextCounter.saveReceive(Object.assign(d.NextCounter.newDraft(Date.now()), { supplier: 'Test Supplier', billNo: 'SL-77', items }, more), d.ctx());
+  if (!r.ok) throw new Error('the delivery was not saved');
+  return r.writes;
 };
 /* A new fill and a check-in as their sheets write them (next/screens/fleet.js n4Save, next/screens/profile.js pfSave). */
 const fillAt = async (d, id, more) => { const now = Date.now(); await d.ctx().write('fuel', Object.assign({ id, busId: 'b-sl-1', at: now, loggedAt: now, by: d.uid, litres: 120, cost: 11040, odometer: 118500, full: true, pump: 'Test Pump' }, more)); };
@@ -263,6 +264,25 @@ K.run([
     const p = await server('parts', 'p-sl-6');
     check('seven are left, and the new name stands', p.qty === 7 && p.name === 'Belt, long' && same(await moves('p-sl-6'), [[10, 8, true], [8, 7, true]]), { part: p, moves: await moves('p-sl-6') });
     await everywhere('the part', [store, store2, sup], 'parts', 'p-sl-6');
+    quietly('both storekeepers', [store, store2]);
+  }],
+
+  ['10l. two storekeepers with no signal, each a delivery of the same part from one new supplier, at another price', async () => {
+    await sync(store, store2);
+    store.offline(); store2.offline();
+    const bought = { supplier: '', newSupplier: 'Test Tyre House' };
+    const a = await receive(store, [{ partId: 'p-sl-7', qty: 10, rate: 900 }], bought);
+    const b = await receive(store2, [{ partId: 'p-sl-7', qty: 20, rate: 1000 }], Object.assign({}, bought, { newSupplier: 'Test tyre  house' }));
+    store.online(); store2.online();
+    await sync(store); await sync(store2); await sync(store, sup);
+    /* ten at 700 and ten at 900 make twenty at 800; twenty more at 1000 make forty at 900 */
+    const p = await server('parts', 'p-sl-7');
+    check('both deliveries are on the shelf, and both prices in what one costs', p.qty === 40 && p.unitCost === 900, { qty: p.qty, unitCost: p.unitCost });
+    const shops = (await K.rows('vendors')).filter((v) => /tyre/i.test(v.name) && !v._deleted), bills = await Promise.all([a, b].map((w) => server('purchases', w.purchase.id)));
+    check('one supplier, and both bills are its own', shops.length === 1 && bills.every((x) => x.vendorId === shops[0].id), { shops, bills: bills.map((x) => x.vendorId) });
+    await everywhere('the part', [store, store2, sup], 'parts', 'p-sl-7');
+    for (const w of [a, b]) await everywhere('the bill', [store, store2, sup], 'purchases', w.purchase.id);
+    for (const w of [a, b]) await everywhere('the supplier', [store, store2, sup], 'vendors', w.vendor.id);
     quietly('both storekeepers', [store, store2]);
   }],
 
