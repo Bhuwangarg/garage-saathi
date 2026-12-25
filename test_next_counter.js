@@ -335,6 +335,32 @@ test('count: v2\'s audit, corrected parts and one ledger row per correction, sho
   assert.strictEqual(got.corrected, 2);
   assert.deepStrictEqual(got.ledger.map((l) => l.type), ['out', 'in']);
   assert.strictEqual(got.mismatches, 2);
+  /* the line of a shelf count says what was counted: the server sets the book by it (small rules R6a) */
+  assert.deepStrictEqual(got.ledger.map((l) => [l.partId, l.counted]), [['p1', 5], ['p3', 4]]);
+});
+/* The server works the price out from the line, and sets a count by its line (small rules R6a): what each line says, that
+   none is saved without the others, and that a part's first stock is stamped no later than the part. */
+test('a delivery and a count are each one write of all their records, the stock lines before the parts', async () => {
+  C._reset();
+  const who = { id: 'u-store' };
+  const w = C.receiveWrites({ supplier: 'S', items: [{ partId: 'p1', qty: 2, rate: 5000 }, { partId: 'p2', qty: 3, rate: 0 }] }, parts, vendors, who, NOW);
+  assert.deepStrictEqual(w.ledger.map((l) => l.rate), [5000, 0], 'what each cost is on its line, and so is that nobody typed it');
+  const D = global.DB, toasts = [], calls = [];
+  global.Kit = Object.assign({}, require(path.join(NEXT, 'kit.js')), { toast: (t) => toasts.push(t) });
+  global.DB = { putMany: (entries) => { calls.push(entries.map((e) => e.store)); return Promise.resolve(); }, all: (s) => Promise.resolve(CACHE[s]) };
+  try {
+    const ctx = ctxFor('store');
+    assert.strictEqual((await C.saveCount({ partId: 'p1', shelf: '', typed: { p1: '5' } }, ctx)).ok, true);
+    const st = Object.assign(C.newDraft(NOW), { photo: 'x', newSupplier: 'Someone New', items: [{ key: 'k1', partId: 'p1', qty: 1, rate: 10 }] });
+    st.newParts = [{ key: 'n1', name: 'Test Hose', unit: 'pc', level: '', partNo: '' }];
+    st.items.push({ key: 'k2', newKey: 'n1', qty: 2, rate: 40 });
+    assert.strictEqual((await C.saveReceive(st, ctx)).ok, true);
+    assert.deepStrictEqual(calls, [['audits', 'ledger', 'parts'], ['ledger', 'ledger', 'vendors', 'purchases', 'parts', 'parts']]);
+    assert.deepStrictEqual(ctx.writes, [], 'and nothing beside them');
+    global.DB.putMany = () => Promise.reject(new Error('disk'));
+    assert.strictEqual((await C.saveCount({ partId: 'p1', shelf: '', typed: { p1: '5' } }, ctx)).ok, false);
+    assert.strictEqual(toasts[toasts.length - 1], W.t('ctCountFailed'));
+  } finally { global.DB = D; global.Kit = require(path.join(NEXT, 'kit.js')); }
 });
 /* A date that is no date (a bill saved without one, or with text in it) reached W.t('kitMon' + NaN), an unregistered word,
    and the throw took the whole sheet with it (client sweep, L1). It draws no date instead, as Kit.ago does. */
@@ -360,6 +386,13 @@ test('bills: newest first, found by supplier, item or bill number, with Unpaid /
   const spec = reg.sheets.bills(undefined, ctxFor('store'));
   assert.ok(has(spec.body, 'Balaji Spares') && has(spec.body, 'Unpaid') && has(spec.body, 'Paid') && has(spec.body, 'Bill 2231'));
   assert.ok(has(spec.body, '₹4,450'));
+});
+test('a bill\'s payment row is headed Payment, paid or not, and the badge says which', () => {
+  ['pur-1', 'pur-2'].forEach((id) => {
+    const body = reg.sheets.ctBill({ id }, ctxFor('store')).body, word = purchases.filter((p) => p.id === id)[0].paymentStatus === 'paid' ? 'Paid' : 'Unpaid';
+    assert.ok(new RegExp('>Payment<[\\s\\S]*k-badge[^>]*>' + word + '<').test(body), id + ': ' + body.slice(-300));
+    assert.strictEqual(body.split('>' + word + '<').length, 2, id + ': the word once');
+  });
 });
 test('the part sheet: the four figures, the history, Count this part, and Issue only with issuePart', () => {
   const spec = reg.sheets.part({ id: 'p1' }, ctxFor('store'));

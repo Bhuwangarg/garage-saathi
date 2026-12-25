@@ -686,6 +686,26 @@ test('money category sheet lists the records of that category and its total is t
   assert.strictEqual(sum, M.totals(cache, 'this', NOW).parts[0].value, 'the rows add to the figure above them');
 });
 
+test('a row of Money\'s unpaid bills opens that bill, and a bill marked paid leaves the list', () => {
+  const cache = fixture(), c = ctxOf('owner', cache), opened = [];
+  c.open = (name, args) => { opened.push([name, args]); };
+  const spec = reg.sheets.n4Bills({}, c), rows = spec.body.match(/data-act="n4Bill" data-args="[^"]*"/g) || [];
+  const unpaid = cache.purchases.filter((p) => !p._deleted && p.paymentStatus !== 'paid').sort((a, b) => a.at - b.at);
+  assert.ok(unpaid.length > 0, 'the fixture has an unpaid bill');
+  assert.deepStrictEqual(rows.map((r) => /data-args="([^"]*)"/.exec(r)[1]), unpaid.map((p) => p.id), 'one pressable row a bill, the oldest first');
+  let click = null;
+  const el = { addEventListener: (type, fn) => { if (type === 'click') click = fn; }, contains: () => true };
+  spec.onOpen({ el });
+  const row = { args: undefined, getAttribute: (k) => (k === 'data-act' ? 'n4Bill' : k === 'data-args' ? unpaid[0].id : null), closest: () => row, parentElement: null };
+  click({ target: row });
+  assert.deepStrictEqual(opened, [['ctBill', { id: unpaid[0].id }]]);
+  /* paid meanwhile: the sheet draws itself again without it */
+  S.cache = Object.assign({}, cache, { purchases: cache.purchases.map((p) => (p.id === unpaid[0].id ? Object.assign({}, p, { paymentStatus: 'paid' }) : p)) });
+  let drawn = null;
+  spec.fresh({ renew: (html) => { drawn = html; } });
+  assert.ok(drawn !== null && drawn.indexOf('data-args="' + unpaid[0].id + '"') < 0, 'the paid bill is still listed');
+});
+
 test('Inbox item: a gate decision needs a reason, and a login without gateDecide gets no decision control', () => {
   const cache = fixture();
   const c = ctxOf('owner', cache);

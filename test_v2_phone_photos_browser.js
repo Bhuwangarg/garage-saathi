@@ -31,6 +31,9 @@
  *   the owner asks for a part on it from another device: the closer is told nothing about a change the server did not
  *   take, nothing is set aside, and once the photos have gone the server holds the close, the four photos once each and
  *   the owner's request. Red on ba3771a.
+ *   25 Dec 2026: 14 (it stands after 8). Take photo held down while the card is to be drawn again, a photo having gone
+ *   up: the drawing waits for the press, the camera opens, and the card is as high while a photo is sent as once it has
+ *   gone. Red on 163f60c.
  * The pictures are made by the page's own canvas in the run's folder (v2_browser_kit.js bigPhoto), never kept here.
  *
  * EVERY TOUCH IS REAL INPUT (mouse presses, keys, the page's own file chooser); the page is READ from script, except in 4,
@@ -41,7 +44,7 @@
  * PYTHON. No PIN is printed or kept: the accounts get random PINs when the server starts (v2_browser_kit.js).
  *
  * Round 7's branch, the audit's point 10 of 29 Nov: this file runs checks 1 to 7 (the first seven above) and
- * test_v2_phone_photos_2_browser.js checks 8 to 13, each with its own server and Chrome; the checks are in
+ * test_v2_phone_photos_2_browser.js checks 8 to 14, each with its own server and Chrome; the checks are in
  * v2_phone_photos_checks.js, unchanged. Knobs as above; the second file's are V2PHOTO2_PORT, V2PHOTO2_ROOT,
  * V2PHOTO2_ONLY, V2PHOTO2_KEEPGOING. */
 'use strict';

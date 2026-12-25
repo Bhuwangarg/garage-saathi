@@ -941,7 +941,9 @@ test('a count session is scoped to one category, not 2,384 parts', () => {
   assert(rowCount(html) < 50, 'a count session drew the whole catalogue');
 });
 
-test('saving a count writes audits FIRST, then the corrected parts, then one append-only ledger row each', async () => {
+/* CHANGED ON PURPOSE (small rules R6a): the server sets a count by its ledger row and no longer reads the number off the
+ * part, so the row comes before the part, and where the store can write them together none is saved without the others. */
+test('saving a count writes audits FIRST, then one append-only ledger row each, then the corrected parts', async () => {
   const l = asRole('u-store');
   l.win.Store.tab('store', 'counts');
   l.win.Store._session({ mode: 'blind', scope: { kind: 'category', value: 'Filters' },
@@ -949,16 +951,60 @@ test('saving a count writes audits FIRST, then the corrected parts, then one app
   await l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stSaveCount' } }),
                               preventDefault: function () {} });
   await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(l.db.order(), ['audits', 'parts', 'ledger'],
+  assert.deepEqual(l.db.order(), ['audits', 'ledger', 'parts'],
     'the audit row is not written first, so an interruption leaves corrected stock with nothing to explain it');
   const a = l.db.puts[0].obj;
   assert.strictEqual(a.mode, 'blind');
   assert.strictEqual(a.lines.length, 2, 'a line nobody counted was written as a count');
   assert.strictEqual(a.shrinkValue, 820, 'the shortfall value is wrong: ' + a.shrinkValue);
   assert.strictEqual(a.foundValue, 0);
-  assert.strictEqual(l.db.puts[1].obj.qty, 1, 'the counted figure did not reach the book');
-  assert.strictEqual(l.db.puts[2].obj.reason, 'Audit shortfall (shrinkage)');
-  assert.strictEqual(l.db.puts[2].obj.type, 'out');
+  assert.strictEqual(l.db.puts[2].obj.qty, 1, 'the counted figure did not reach the book');
+  assert.strictEqual(l.db.puts[1].obj.reason, 'Audit shortfall (shrinkage)');
+  assert.strictEqual(l.db.puts[1].obj.type, 'out');
+});
+
+test('a count and a delivery are each ONE write of all their records, the stock lines before the parts, and one that fails keeps what was typed', async () => {
+  const press = async (l, act) => {
+    await l.win.Store.onClick({ target: target({ attrs: { 'data-act': act } }), preventDefault: function () {} });
+    await new Promise((r) => setTimeout(r, 20));
+  };
+  const together = (l, fails) => {
+    const calls = [];
+    l.db.putMany = async (entries) => { calls.push(entries.map((e) => [e.store, JSON.parse(JSON.stringify(e.obj))])); if (fails) throw new Error('disk'); };
+    return calls;
+  };
+  const session = () => ({ mode: 'blind', scope: { kind: 'category', value: 'Filters' }, typed: { 'p-low': '1', 'p-ok': '9' } });
+  const draft = () => ({ supplier: 'NEW TYRE CO', billNo: 'MT-993', total: 1300, model: '', paid: 'pending', lines: [
+    { key: 'k1', partId: 'p-ok', qty: 2, rate: 650 }, { key: 'k2', newName: 'Test Hose', qty: 3, rate: '' }, { key: 'k3', partId: 'p-ok', qty: 1, rate: 700 },
+    { key: 'k4', newName: 'Test Clip', qty: 0.4, rate: 5 }] });
+  const l = asRole('u-store');
+  l.win.Store.tab('store', 'counts');
+  l.win.Store._session(session());
+  let calls = together(l);
+  await press(l, 'stSaveCount');
+  assert.deepEqual(calls.map((c) => c.map((e) => e[0])), [['audits', 'ledger', 'parts']], 'the count: ' + JSON.stringify(calls));
+  assert.deepEqual(l.db.puts, [], 'and nothing beside it');
+  l.win.Store._receive({ photos: [], reading: false, draft: draft() });
+  calls = together(l);
+  await press(l, 'stReceiveSave');
+  assert.strictEqual(calls.length, 1, JSON.stringify(l.toasts));
+  assert.deepEqual(calls[0].map((e) => e[0]), ['ledger', 'ledger', 'ledger', 'vendors', 'purchases', 'parts', 'parts', 'parts']);
+  assert.deepEqual(l.db.puts, [], 'and nothing beside it');
+  /* what each line cost, said on the line: nothing typed is said too, or the server takes the line for one of an older app */
+  assert.deepEqual(calls[0].slice(0, 3).map((e) => e[1].rate), [650, 0, 700]);
+  assert.strictEqual(calls[0][0][1].partId, 'p-ok');
+  assert.deepEqual(calls[0].slice(5).map((e) => [e[1].name, e[1].qty]).filter((x) => /^Test/.test(x[0])), [['Test Hose', 3], ['Test Clip', 0]],
+    'a part made on the bill is one record, its first stock on it, and it is made with none on it too');
+  /* it did not go through: nothing is on this device, so everything typed is still on the sheet */
+  l.win.Store.tab('store', 'counts');
+  l.win.Store._session(session());
+  together(l, true);
+  await press(l, 'stSaveCount');
+  l.win.Store._receive({ photos: [], reading: false, draft: draft() });
+  await press(l, 'stReceiveSave');
+  assert.deepEqual(l.toasts.slice(-2).map((t) => [t.text, t.kind]), [['Not saved. Try again.', 'bad'], ['Not saved. Try again.', 'bad']]);
+  assert(l.win.Store._receive().draft.lines.length === 4 && l.win.Store._session().typed['p-low'] === '1', 'what was typed is gone');
+  assert.deepEqual(l.db.puts, []);
 });
 
 test('Save count asks for the consequence in words first, and a refused confirmation writes nothing', async () => {
@@ -991,6 +1037,8 @@ test('a surplus and a shortfall are two numbers and never one net figure', () =>
                            STOCKED, { id: 'u-store' }, NOW);
   assert.strictEqual(w.audit.shrinkValue, 820);
   assert.strictEqual(w.audit.foundValue, 1300);
+  /* each correction's line says what was counted: the server sets the book by it (small rules R6a) */
+  assert.strictEqual(JSON.stringify(w.ledger.map((r) => [r.partId, r.counted]).sort()), JSON.stringify([['p-low', 1], ['p-ok', 11]]));      // the arrays are the page's own
   assert.strictEqual(w.ledger.filter((r) => r.type === 'in')[0].reason, 'Audit surplus');
 });
 
@@ -1103,8 +1151,10 @@ test('a bill with no number says so on the bill, the list is headed by the suppl
     'the payment states carry no mark of their own');
 });
 
+/* CHANGED ON PURPOSE (small rules R1): Mark paid was the storekeeper's here and in R9.9. It is the owner's and the
+ * supervisor's now, so the supervisor marks. */
 test('a saved bill says in words that it cannot be changed, and Mark paid is a control that works', async () => {
-  const l = asRole('u-store');
+  const l = asRole('u-sup');
   const sheet = l.win.Store.billSheet(model(l), 'pur-1');
   assert(/A saved bill cannot be changed\. Ask a supervisor\./.test(sheet));
   assert(/data-act="stMarkPaid"/.test(sheet));
@@ -1114,16 +1164,39 @@ test('a saved bill says in words that it cannot be changed, and Mark paid is a c
   assert.strictEqual(l.db.puts.length, 1);
   const b = l.db.puts[0].obj;
   assert.strictEqual(b.paymentStatus, 'paid');
-  assert.strictEqual(b.paidBy, 'u-store');
+  assert.strictEqual(b.paidBy, 'u-sup');
   assert(b.paidAt > 0);
   assert.strictEqual(b.amount, 28400, 'marking a bill paid changed another field');
   assert.strictEqual(b.billNo, 'MT-991');
 });
 
 test('a paid bill draws no Mark paid control at all', () => {
-  const l = asRole('u-store');
+  const l = asRole('u-sup');
   const sheet = l.win.Store.billSheet(model(l), 'pur-3');
   assert.strictEqual(countOf(sheet, /data-act="stMarkPaid"/g), 0);
+});
+
+test('a storekeeper reads Paid or Unpaid and is offered neither the button nor the choice; their delivery is entered unpaid', async () => {
+  const l = asRole('u-store');
+  const sheet = l.win.Store.billSheet(model(l), 'pur-1');
+  assert(/28,400/.test(sheet) && /MIDAS TYRE/.test(sheet), 'the bill itself is not drawn');
+  assert.strictEqual(countOf(sheet, /data-act="stMarkPaid"/g), 0, 'the storekeeper is offered Mark paid');
+  await l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stMarkPaid', 'data-bill': 'pur-1' } }), preventDefault: function () {} });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(l.db.puts, [], 'a press from an old page wrote the payment');
+  const draft = () => ({ supplier: 'MIDAS TYRE', billNo: 'MT-992', total: 1300, model: '', paid: 'pending', lines: [{ key: 'k1', partId: 'p-ok', qty: 2, rate: 650 }] });
+  l.win.Store._receive({ photos: [{ url: 'u1' }], reading: false, draft: draft() });
+  assert.strictEqual(countOf(l.win.Store.receiveSheet(model(l)), /stBillPaid/g), 0, 'the storekeeper is asked Unpaid or Paid');
+  /* a draft that says paid all the same is entered unpaid */
+  l.win.Store._receive({ photos: [], reading: false, draft: Object.assign(draft(), { paid: 'paid' }) });
+  await l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stReceiveSave' } }), preventDefault: function () {} });
+  await new Promise((r) => setTimeout(r, 20));
+  const bill = l.db.puts.filter((p) => p.store === 'purchases')[0];
+  assert(bill, 'the delivery was not saved: ' + JSON.stringify(l.toasts));
+  assert.deepStrictEqual([bill.obj.paymentStatus, bill.obj.paidAt, bill.obj.paidBy], ['pending', null, null]);
+  const s = asRole('u-sup');
+  s.win.Store._receive({ photos: [], reading: false, draft: draft() });
+  assert.strictEqual(countOf(s.win.Store.receiveSheet(model(s)), /data-field="stBillPaid"/g), 1, 'the supervisor lost the choice');
 });
 
 /* =====================================================================================================
@@ -1781,18 +1854,18 @@ async function r9PaidRule(l, opts) {
   assert.strictEqual(l.db.puts.length - before, opts.no ? 0 : 1, opts.no ? 'Cancel wrote the payment' : 'Mark paid did not write it');
 }
 test('R9.9a "Mark paid" asks first, naming the supplier and the amount; Cancel writes nothing; yes writes it', async () => {
-  await r9PaidRule(asRole('u-store'), { no: true });
-  await r9PaidRule(asRole('u-store'));
+  await r9PaidRule(asRole('u-sup'), { no: true });
+  await r9PaidRule(asRole('u-sup'));
 });
 test('R9.9b a bill with no supplier is asked about by its amount alone', async () => {
-  const l = asRole('u-store', { cache: { purchases: [{ id: 'pur-9', supplier: '', billNo: 'X1', amount: 1500, paymentStatus: 'pending', at: Date.now() }] } });
+  const l = asRole('u-sup', { cache: { purchases: [{ id: 'pur-9', supplier: '', billNo: 'X1', amount: 1500, paymentStatus: 'pending', at: Date.now() }] } });
   await l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stMarkPaid', 'data-bill': 'pur-9' } }), preventDefault: function () {} });
   await new Promise((r) => setTimeout(r, 0));
   const ask = l.confirms[l.confirms.length - 1];
   assert(ask && ask.text === 'Mark this bill, ₹1,500, paid?', 'the question: ' + JSON.stringify(ask));
 });
 test('R9.9c a "Mark paid" that is not saved says so', async () => {
-  const l = asRole('u-store');
+  const l = asRole('u-sup');
   l.win.DB.put = function () { return Promise.reject(new Error('the disk said no')); };
   await l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stMarkPaid', 'data-bill': 'pur-1' } }), preventDefault: function () {} });
   await new Promise((r) => setTimeout(r, 0));
@@ -1807,8 +1880,8 @@ test('MUTANT must fail: "Mark paid" writes without asking (round 9, item 9)', as
   fs.writeFileSync(f, src.replace(from, '    var now = Date.now(), next = {}, k;'));
   let red = false;
   try {
-    const l = load({ me: USERS.filter((u) => u.id === 'u-store')[0], screen: f });
-    l.me = USERS.filter((u) => u.id === 'u-store')[0]; l.win.S.user = l.me; l.win.S.cache = cacheOf();
+    const l = load({ me: USERS.filter((u) => u.id === 'u-sup')[0], screen: f });
+    l.me = USERS.filter((u) => u.id === 'u-sup')[0]; l.win.S.user = l.me; l.win.S.cache = cacheOf();
     try { await r9PaidRule(l, { no: true }); } catch (e) { red = true; }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   assert(red, 'a payment written although the question was answered no went unnoticed');

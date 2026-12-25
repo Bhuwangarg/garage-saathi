@@ -241,10 +241,10 @@ def bill(rid, state):
                                    "paidAt": None, "paidBy": None, "at": t0, "by": STORE["id"], "gstin": "",
                                    "readByAi": {"at": t0, "total": 4800}}, t0), "entering " + rid)
     if state == "paid":
-        latest(STORE, "purchases", rid, paymentStatus="paid", paidAt=stamp(), paidBy=STORE["id"])
-    # Since: the office corrects the bill. The storekeeper, who may only mark one paid, marks the bill they see.
-    pay = {"paymentStatus": "paid", "paidAt": stamp(), "paidBy": STORE["id"]}
-    return "purchases", rid, [(OWNER, {"amount": 4700, "billNo": "SA-78"})], {} if state == "paid" else {STORE["id"]: pay}
+        latest(SUP, "purchases", rid, paymentStatus="paid", paidAt=stamp(), paidBy=SUP["id"])
+    # Since: the office corrects the bill. The storekeeper changes nothing on it (owner, 22 Dec); a supervisor marks it paid.
+    pay = {"paymentStatus": "paid", "paidAt": stamp(), "paidBy": SUP["id"]}
+    return "purchases", rid, [(OWNER, {"amount": 4700, "billNo": "SA-78"})], {} if state == "paid" else {SUP["id"]: pay}
 
 
 PDF = "/uploads/" + "a" * 32 + ".pdf"

@@ -384,7 +384,7 @@ CASES.push(['5d nor, on a store judged by the stamp, behind one that found the v
 }]);
 
 CASES.push(['6a a reading typed wrong, its answer lost, is put right by the owner', async () => {
-  const [w, own, sup] = await garage('u-own', 'u-sup');
+  const [w, own, sup, desk] = await garage('u-own', 'u-sup', 'u-own');
   await saveLost(w, own, 'buses', 'b1', { odometer: 125000 });
   await own.save('buses', 'b1', { odometer: 12500 });
   await w.settle();
@@ -392,11 +392,11 @@ CASES.push(['6a a reading typed wrong, its answer lost, is put right by the owne
   await agreed(w, 'the bus', [own, sup], 'buses', 'b1');
   await saveLost(w, own, 'buses', 'b1', { odometer: 135000 });
   await w.run(5000);
-  await saveSent(w, sup, 'buses', 'b1', { odometer: 14100, model: 'Test Coach 2' });   // seen by the supervisor, who corrects it
+  await saveSent(w, desk, 'buses', 'b1', { odometer: 14100, model: 'Test Coach 2' });   // seen at the owner's desk and corrected there: only an owner may (22 Dec)
   await own.save('buses', 'b1', { odometer: 13500 });
   await w.settle();
-  await holds(w, 'but a reading somebody else has taken since is not put down unseen', 'buses', 'b1', { odometer: 14100, model: 'Test Coach 2' });
-  await agreed(w, 'the bus after both', [own, sup], 'buses', 'b1');
+  await holds(w, 'but a reading corrected elsewhere since is not put down unseen', 'buses', 'b1', { odometer: 14100, model: 'Test Coach 2' });
+  await agreed(w, 'the bus after both', [own, sup, desk], 'buses', 'b1');
   await w.close();
 }]);
 

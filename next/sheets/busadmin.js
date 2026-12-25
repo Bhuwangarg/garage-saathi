@@ -485,7 +485,7 @@ var NextBusAdmin = (function (root) {
     if (!bus || !def) return goneSpec(title);
     var cur = paperInForce(bus.docs, def.key);
     var exp = cur ? expiryMs(cur.expiry) : null;
-    var st = { url: (cur && text(cur.photo)) || '', shown: (cur && text(cur.photo)) || '', state: '' };
+    var st = { url: (cur && text(cur.photo)) || '', shown: (cur && text(cur.photo)) || '', state: '', bad: false };
     var body = pendingBadge('buses', bus.id) +
       K.group({
         rows: [
@@ -506,7 +506,7 @@ var NextBusAdmin = (function (root) {
           if (st.state === 'sending') return W.t('baPhotoSending');
           return null;
         }
-        function photoErr() { var p = el.querySelector('#ba-pp-err'); if (p) { p.textContent = st.state === 'failed' ? W.t('baPhotoFail') : ''; p.hidden = st.state !== 'failed'; } }
+        function photoErr() { var p = el.querySelector('#ba-pp-err'); if (p) { p.textContent = st.bad ? W.t('kPicBad') : st.state === 'failed' ? W.t('baPhotoFail') : ''; p.hidden = !p.textContent; } }
         function drawPhoto() { var b = el.querySelector('#ba-pp-ph'); if (b) b.innerHTML = slotHtml(!!st.shown, st.shown, W.t('baPaperPhoto'), 'paper'); photoErr(); paint(el, need(), busy); }
         function photoLater() { K.afterPress(drawPhoto); }      // made small, then sent: neither lands under a press
         el.addEventListener('input', function () { paint(el, need(), busy); });
@@ -515,7 +515,8 @@ var NextBusAdmin = (function (root) {
           if (!t || !t.getAttribute || t.getAttribute('data-ba-photo') !== 'paper' || !t.files || !t.files[0]) return;
           /* made small as the old app makes a document (1400 px), sent at once, its link kept (v2 takePaperPhoto) */
           shrink(t.files[0], 1400).then(function (data) {
-            if (!data) return null;
+            st.bad = !data;       // its own flag: an upload of the earlier picture may still be on its way
+            if (!data) { t.value = ''; photoLater(); return null; }
             st.shown = data; st.state = 'sending'; photoLater();
             return Promise.resolve(root.Sync && typeof root.Sync.uploadPhoto === 'function' ? root.Sync.uploadPhoto(data) : '').then(function (url) { return url; }, function () { return ''; });
           }).then(function (url) {
@@ -705,7 +706,7 @@ var NextBusAdmin = (function (root) {
     var vendors = distinct(rowsOf(ctx, 'vendors').map(function (x) { return x.name; })
       .concat(rowsOf(ctx, 'jobcards').map(function (j) { return j.externalVendor; }))
       .concat(rowsOf(ctx, 'gatepasses').map(function (g) { return g.vendorName; })), 60);
-    var st = { before: '', after: '', bill: '' };
+    var st = { before: '', after: '', bill: '' }, bad = false;
     function photosHtml(asBill) {
       var tk = W.t('kitTakePhoto');
       function cell(label, key) {
@@ -714,8 +715,9 @@ var NextBusAdmin = (function (root) {
           ? '<label class="ba-ph"><img class="fl-thumb" alt="" src="' + pic(st[key]) + '">' + inp + '</label>'
           : '<label class="fl-add" aria-label="' + esc(tk) + '">' + root.Icon('camera', 22) + inp + '</label>') + '</div>';
       }
-      if (asBill) return slotHtml(!!st.bill, st.bill, W.t('baBill'), 'bill');
-      return '<div class="fl-thumbs">' + cell(W.t('baBefore'), 'before') + cell(W.t('baAfter'), 'after') + '</div>';
+      var line = root.Kit.picBad('ba-sv-bad', bad);
+      if (asBill) return slotHtml(!!st.bill, st.bill, W.t('baBill'), 'bill') + line;
+      return '<div class="fl-thumbs">' + cell(W.t('baBefore'), 'before') + cell(W.t('baAfter'), 'after') + '</div>' + line;
     }
     var body = K.group({
         rows: [K.field({ id: 'ba-sv-date', label: W.t('baDate'), type: 'date', value: today })].concat(asks
@@ -757,7 +759,11 @@ var NextBusAdmin = (function (root) {
         el.addEventListener('change', function (ev) {
           var t = ev.target, key = t && t.getAttribute ? t.getAttribute('data-ba-photo') : null;
           if (!key || !t.files || !t.files[0]) return;
-          shrink(t.files[0], 900).then(function (data) { if (data) { st[key] = data; K.afterPress(function () { drawPhotos(); paint(el, need(), busy); }); } });
+          shrink(t.files[0], 900).then(function (data) {
+            bad = !data;
+            if (data) st[key] = data; else t.value = '';
+            K.afterPress(function () { drawPhotos(); paint(el, need(), busy); });
+          });
         });
         K.on(el, 'baSave', function (b) {
           if (busy) return;
@@ -1081,6 +1087,157 @@ var NextBusAdmin = (function (root) {
     knownPumps: knownPumps, parsePlace: parsePlace, applyFill: applyFill, fillExtra: fillExtra, floorFor: floorFor, doEditFill: doEditFill,
     sheets: { busAdd: addSpec, busPaper: paperSpec, busGps: gpsSpec, busService: serviceSpec, fuelEdit: editSpec }
   };
+  /* ===== R4: correct the odometer (small rules) ============================================================ */
+
+  /* The highest reading wins everywhere, so one typed with a digit too many stays for good. The owner writes the right one.
+     `odoFix` names the readings it replaces: the server refuses it when the bus's has moved meanwhile, and does not take
+     the wrong one back from a phone that still holds it. Fills and job cards keep their readings, each put right on its
+     own page. */
+  W.register({
+    baOdoFix: { en: 'Correct the odometer', hi: 'मीटर की रीडिंग ठीक करें' },
+    adPl_odoFix: { en: 'Correct the odometer', hi: 'मीटर की रीडिंग ठीक करें' },
+    baOdoNow: { en: 'Written now', hi: 'अभी दर्ज' },
+    baOdoRight: { en: 'Right reading, km', hi: 'सही रीडिंग, किमी' },
+    baOdoSvc: { en: 'Reading at the last service, km', hi: 'पिछली सर्विस की रीडिंग, किमी' },
+    baOdoLower: { en: 'Type a reading lower than {0} km.', hi: '{0} किमी से कम रीडिंग लिखिए।' },
+    baOdoSvcHigh: { en: 'The last service cannot be above the right reading.', hi: 'पिछली सर्विस सही रीडिंग से ऊपर नहीं हो सकती।' },
+    baOdoSvcWhy: { en: 'The last service is written at {0} km, which is higher. The next one is counted from it.', hi: 'पिछली सर्विस {0} किमी पर दर्ज है, जो ज़्यादा है। अगली सर्विस उसी से गिनी जाती है।' },
+    baOdoHigher: { en: 'Also higher; each is corrected on its own page', hi: 'ये भी ऊपर हैं; हर एक उसी के पन्ने पर ठीक होता है' },
+    baOdoSave: { en: 'Save the reading', hi: 'रीडिंग दर्ज करें' },
+    baOdoAsk: { en: 'Correct it to {0} km?', hi: '{0} किमी लिखें?' },
+    baOdoAskMsg: { en: '{0} had {1} km. Fills and job cards are not changed.', hi: '{0} पर {1} किमी दर्ज था। डीज़ल और जॉब कार्ड नहीं बदलते।' },
+    baOdoSaved: { en: 'Reading corrected', hi: 'रीडिंग ठीक हुई' },
+    baOdoMoved: { en: 'The reading changed while this was open. Look again.', hi: 'यह खुला था तब रीडिंग बदल गई। फिर देखिए।' }
+  });
+
+  /* a reading as it is typed: digits, with or without the commas it is shown with */
+  function kmOf(s) { var t = String(s == null ? '' : s).replace(/[,\s]/g, ''); return /^\d+$/.test(t) && Number(t) > 0 ? Number(t) : null; }
+
+  /* What the sheet asks for, and what stops it: `was` and `svc` are the bus's reading and its last service's, `right` and
+     `service` are what is typed. The second is asked only when the last service is written above the right reading. */
+  function odoFixAsk(was, svc, right, service) {
+    var v = kmOf(right), s = kmOf(service), asks;
+    if (v === null || !(v < was)) return { v: null, asks: false, service: null, need: W.t('baOdoLower', [group(was)]) };
+    asks = svc !== null && svc > v;
+    return { v: v, asks: asks, service: asks ? s : null, need: !asks ? null : (s === null ? W.t('baNeedOdo') : (s > v ? W.t('baOdoSvcHigh') : null)) };
+  }
+
+  /* The newest five diesel fills, AdBlue fills and job cards of this bus whose reading is above `v`. */
+  function higherReadings(ctx, busId, v) {
+    var out = [];
+    [['fuel', 'n4FlDiesel'], ['def', 'n4FlAdblue'], ['jobcards', 'ctJobCard']].forEach(function (k) {
+      rowsOf(ctx, k[0]).forEach(function (r) {
+        if (String(r.busId) !== String(busId) || !(reading(r.odometer) > v)) return;
+        var at = isNum(r.at) ? r.at : (isNum(r.createdAt) ? r.createdAt : (isNum(r.enterAt) ? r.enterAt : null));
+        out.push({ at: at, km: r.odometer, word: k[1] });
+      });
+    });
+    return out.sort(function (a, b) { return (b.at || 0) - (a.at || 0); }).slice(0, 5);
+  }
+
+  /* o: { busId, was, svc, odometer, service }, `service` null when it was not asked. The bus is read again: when either
+     reading is not the one the sheet showed, nothing is written. */
+  function doOdoFix(ctx, o) {
+    return Promise.resolve(root.DB.get('buses', o.busId)).then(function (bus) {
+      if (!live(bus) || reading(bus.odometer) !== o.was || reading(bus.lastServiceOdo) !== o.svc) return { ok: false, why: 'moved' };
+      var now = ctx.now();
+      bus.odometer = o.odometer;
+      bus.odometerAt = now;
+      if (o.service !== null) bus.lastServiceOdo = o.service;
+      bus.odoFix = { was: o.was, svcWas: o.service !== null ? o.svc : null, at: now };
+      bus.updatedAt = now;
+      return ctx.write('buses', bus).then(function () { return { ok: true }; });
+    });
+  }
+
+  function odoFixBody(ctx, bus) {
+    var K = Kt(), was = reading(bus.odometer), svc = reading(bus.lastServiceOdo);
+    return pendingBadge('buses', bus.id) +
+      K.group({ rows: [K.row({ title: W.t('baOdoNow'), sub: isNum(bus.odometerAt) ? K.day(bus.odometerAt) : '', right: { text: W.t('n4FlTripKm', [group(was)]) } })] }) +
+      '<div class="sh-gap"></div>' + K.group({ rows: [K.field({ id: 'ba-odo-right', label: W.t('baOdoRight'), stack: true, inputmode: 'numeric' })] }) +
+      '<div id="ba-odo-svc" hidden>' + (svc === null ? '' : '<p class="sh-fact">' + esc(W.t('baOdoSvcWhy', [group(svc)])) + '</p>') +
+      '<div class="sh-gap"></div>' + K.group({ rows: [K.field({ id: 'ba-odo-service', label: W.t('baOdoSvc'), stack: true, inputmode: 'numeric' })] }) + '</div>' +
+      '<div id="ba-odo-higher"></div>';
+  }
+
+  function odoFixSpec(args, ctx) {
+    var K = Kt(), title = W.t('baOdoFix');
+    if (!ctx.can('correctOdometer')) return lockedSpec(title);
+    var bus = busById(ctx, args && args.busId);
+    if (!bus || reading(bus.odometer) === null) return goneSpec(title);
+    return {
+      name: 'odoFix', title: title, sub: String(bus.regNo || bus.id), detent: 'large', body: odoFixBody(ctx, bus),
+      actions: [primary(W.t('baOdoSave'), W.t('baOdoLower', [group(bus.odometer)]))],
+      onOpen: function (h) {
+        var el = h.el, busy = false, loading = true, own = false;      // own: the service reading has been typed by hand
+        function box(id) { return el.querySelector('#' + id); }
+        function val(id) { var i = box(id); return i ? i.value : ''; }
+        function state() { return odoFixAsk(reading(bus.odometer), reading(bus.lastServiceOdo), val('ba-odo-right'), val('ba-odo-service')); }
+        function draw() {
+          var st = state(), wrap = box('ba-odo-svc'), more = box('ba-odo-higher'), found, html = '';
+          var wait = loading ? W.t('kitLoading') : (ctx.arriving ? ctx.arriving(draw) : '');
+          if (wrap) wrap.hidden = !st.asks;
+          if (st.asks && !own && box('ba-odo-service')) { box('ba-odo-service').value = String(st.v); st = state(); }
+          if (wait) html = '<div class="sh-gap"></div>' + K.group({ rows: [K.row({ title: { html: '<span class="k-muted">' + esc(wait) + '</span>' } })] });
+          else if (st.v !== null) {
+            found = higherReadings(ctx, bus.id, st.v);
+            if (found.length) html = K.group({ head: W.t('baOdoHigher'), rows: found.map(function (f) {
+              return K.row({ title: W.t(f.word), sub: f.at === null ? '' : K.day(f.at), right: { text: W.t('n4FlTripKm', [group(f.km)]) } });
+            }) });
+          }
+          if (more) K.renew(more, html);
+          paint(el, st.need, busy);
+        }
+        function stop(word) { busy = false; setLabel(el, W.t('baOdoSave')); paint(el, state().need, false); if (word) K.toast(W.t(word)); }
+        function moved() {
+          return Promise.resolve(ctx.load(['buses'])).then(function () {
+            K.toast(W.t('baOdoMoved'));
+            bus = busById(ctx, bus.id);
+            if (!bus || reading(bus.odometer) === null) { h.close(); return; }
+            own = false;
+            h.update(odoFixBody(ctx, bus));
+            h.dirty(false);
+            stop();
+            draw();
+          });
+        }
+        el.addEventListener('input', function (ev) {
+          if (ev.target && ev.target.id === 'ba-odo-service') own = true;
+          draw();
+        });
+        K.on(el, 'baSave', function (b) {
+          if (busy) return;
+          var st = state(), was = reading(bus.odometer), svc = reading(bus.lastServiceOdo);
+          if (st.need) { K.shake(b.el || primaryOf(el)); return; }
+          busy = true; paint(el, null, true);
+          K.dialog({ title: W.t('baOdoAsk', [group(st.v)]), body: W.t('baOdoAskMsg', [String(bus.regNo || bus.id), group(was)]), ok: W.t('baOdoSave') }).then(function (yes) {
+            if (!yes) { stop(); return null; }
+            setLabel(el, W.t('baSaving'));
+            return doOdoFix(ctx, { busId: bus.id, was: was, svc: svc, odometer: st.v, service: st.service }).then(function (r) {
+              if (!r.ok) return moved();
+              K.toast(W.t(offline() ? 'shSavedPhone' : 'baOdoSaved'));
+              h.close();
+            });
+          }).then(null, function () { stop('shNotSaved'); });
+        });
+        Promise.resolve(ctx.load(['fuel', 'def', 'jobcards'])).then(null, function () {}).then(function () { loading = false; K.afterPress(draw); });
+        draw();
+      }
+    };
+  }
+
+  if (typeof App !== 'undefined') {
+    App.defineSheet('odoFix', odoFixSpec, { correctOdometer: { id: 'bus-odofix', where: 'sheet:odoFix' } });
+    App.slot('busFoot', {
+      cap: 'correctOdometer', icon: 'wrench', sheet: 'odoFix', order: 10, control: 'bus-odofix',
+      title: function (ctx, bus) { return bus && reading(bus.odometer) !== null ? W.t('baOdoFix') : null; },
+      args: function (ctx, bus) { return { busId: bus.id }; }
+    });
+  }
+  api.odoFixAsk = odoFixAsk;
+  api.higherReadings = higherReadings;
+  api.doOdoFix = doOdoFix;
+  api.sheets.odoFix = odoFixSpec;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.NextBusAdmin = api;
   return api;

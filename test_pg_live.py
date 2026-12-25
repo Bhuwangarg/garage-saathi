@@ -43,8 +43,9 @@ What must hold, and the finding each section is about:
       made on the copy of a check sent to the office again since is refused, saying so (22 Dec). A field the
       sender's role is never sent cannot be removed by naming it. Without the pair, as a delete, or onto a
       deleted record, as before, W1 included. test_push_base.py has the rest on SQLite.
-  W2  The owner or a supervisor, on the latest copy, can put a reading down: an odometer, a last service,
-      labour hours. They could not, nor can anyone else, nor anyone on an old copy.
+  W2  The owner or a supervisor, on the latest copy, can put labour hours down; they could not, nor can
+      anyone else, nor anyone on an old copy. A bus's own readings the owner alone (22 Dec), and on an
+      old copy too, by the number that was wrong.
   Sent again  A push whose answer was lost, sent again as it was, is answered applied and changes nothing: each
       step of a gate check, a card closed and signed off, a check-in timed by the server, the night list, a name
       on redBus, an edit on an old copy; and a gate check's sending after the office decided on it leaves the
@@ -58,6 +59,8 @@ What must hold, and the finding each section is about:
   The change log (22 Dec). Its lines are written in the transaction of the changes they are about, and what cannot be
       written leaves those standing: on Postgres a statement that fails ends the whole transaction. test_changelog.py has
       the rest on SQLite.
+  Own PIN  One person's PIN changed at two containers at once: one is done, and the PIN is that one's.
+  One supplier  The same new supplier sent to two containers at once is one supplier.
   R2-3 A sign-in is answered without waiting out another container's write (review of 18 Dec). The time
       it puts on the roster record needs the lock D4 hands revs out under, and a sign-in waited for a
       1,000-row push to commit, alone or behind a push of its own container waiting for it; it now waits
@@ -933,7 +936,16 @@ try:
         check("the owner puts a typed odometer 1,250,000 down to 125,000, and the last service with it",
               landed(a) and got["odometer"] == 125000 and got["lastServiceOdo"] == 124000, str(got))
         a, got = correct("u-sup", "buses", "b-w", {"odometer": 120000})
-        check("a supervisor puts it down again: 120,000", landed(a) and got["odometer"] == 120000, str(got))
+        check("a supervisor puts it down again: it stays, a bus's own reading is the owner's to put down (22 Dec)",
+              landed(a) and got["odometer"] == 125000, str(got))
+        a, got = correct("u-owner", "buses", "b-w", {"odometer": 121000, "odoFix": {"was": 125000, "svcWas": None, "at": ms()}},
+                         old=True)
+        check("the owner does on an old copy, saying which number was wrong: 121,000", landed(a) and got["odometer"] == 121000, str(got))
+        whole = {k: v for k, v in dict(got, odometer=125000).items() if k != "odoFix"}
+        a = send("u-sup", "buses", whole, ms())
+        got = row_of("buses", "b-w")[0]
+        check("  ...and an old phone's whole copy does not raise it to that number again",
+              landed(a) and got["odometer"] == 121000 and got["odoFix"]["was"] == 125000, "%s %s" % (a, got))
         for n, (who, old, alone, want) in enumerate((("u-sup", False, False, 4), ("u-m1", False, False, 10),
                                                      ("u-owner", True, False, 10), ("u-owner", False, True, 10))):
             rid = "jc-w-%d" % n
@@ -1054,6 +1066,71 @@ try:
             check("%d. all four are answered 200 with the one login there is" % (n + 1),
                   len(made) == 1 and [st for st, _b in got] == [200] * 4 and {b["user"]["id"] for _st, b in got} == set(made),
                   "answers %s, %d login(s)" % (sorted(str(st) for st, _b in got), len(made)))
+    finally:
+        for sv in srvs:
+            sv.stop()
+
+    print("\nOwn PIN. One person's PIN changed at two containers at once")
+    name, url = scratch_db("ownpin")
+    srvs = [Server(url, extra={"GS_TEST_SLOW_PIN": "0.05"}) for _ in range(2)]
+    try:
+        for n, uid in enumerate(("u-m1", "u-m2", "u-m3")):
+            tok = srvs[0].login(uid)
+            new = [p for p in (S.random_pin() for _ in range(40)) if p != PINS[uid]]
+            new = [new[0], next(p for p in new if p != new[0])]
+            go, got = threading.Barrier(2), {}
+
+            def change(i, uid=uid, tok=tok, new=new, go=go, got=got):
+                go.wait()
+                got[i] = srvs[i].req("POST", "/auth/setpin", {"old": PINS[uid], "pin": new[i]}, token=tok)
+            ths = [threading.Thread(target=change, args=(i,)) for i in range(2)]
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join()
+            won = [i for i in got if got[i][0] == 200]
+            lets_in = [srvs[0].req("POST", "/auth/login", {"userId": uid, "pin": new[i]})[0] for i in range(2)]
+            # 401 for the second: its session ended with the first change, before it was looked at.
+            check("%d. one is done and the other told no, and the PIN is the one that was said to be done" % (n + 1),
+                  len(won) == 1 and got[1 - won[0]][0] in (401, 403) and lets_in[won[0]] == 200 and lets_in[1 - won[0]] == 401,
+                  "answers %s, sign-ins %s" % ([got[i][0] for i in sorted(got)], lets_in))
+            check("  ...and its token opens /pull", len(won) == 1 and srvs[1].req(
+                "GET", "/pull?since=999999999", token=got[won[0]][1].get("token"))[0] == 200)
+    finally:
+        for sv in srvs:
+            sv.stop()
+
+    print("\nOne supplier. The same new supplier sent to two containers at once, each with a bill of its own")
+    name, url = scratch_db("supplier")
+    srvs = [Server(url) for _ in range(2)]
+    try:
+        toks = [srvs[0].login("u-store"), srvs[1].login("u-sup")]
+        for n in range(3):
+            go, got, what = threading.Barrier(2), {}, "Test Spares %d" % n
+
+            def type_it(i, n=n, go=go, got=got, what=what):
+                one = {"name": (what, " " + what.upper() + " ")[i], "phone": ("", "9000000001")[i], "gstin": "", "city": ("Jaipur", "")[i]}
+                bill = {"supplier": one["name"], "vendorId": "v-%d-%d" % (n, i), "amount": 100, "lines": [], "paymentStatus": "pending"}
+                go.wait()
+                got[i] = srvs[i].push(toks[i], [rec("purchases", "pb-%d-%d" % (n, i), bill, int(time.time() * 1000)),
+                                                rec("vendors", "v-%d-%d" % (n, i), one, int(time.time() * 1000))][::(1, -1)[n % 2]])
+            ths = [threading.Thread(target=type_it, args=(i,)) for i in range(2)]
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join()
+            with psycopg.connect(url) as c:
+                both = [json.loads(r[0]) for r in c.execute(
+                    "SELECT data FROM records WHERE store='vendors' AND id LIKE %s", ("v-%d-%%" % n,)).fetchall()]
+                bills = [json.loads(r[0])["vendorId"] for r in c.execute(
+                    "SELECT data FROM records WHERE store='purchases' AND id LIKE %s", ("pb-%d-%%" % n,)).fetchall()]
+            one, fold = [v for v in both if not v.get("_deleted")], [v for v in both if v.get("_deleted")]
+            check("%d. both are taken, there is one supplier with what either knew, and the other says which it is" % (n + 1),
+                  all(got[i][0] == 200 and got[i][1]["applied"] == 2 for i in got) and len(one) == len(fold) == 1
+                  and (one[0]["phone"], one[0]["city"]) == ("9000000001", "Jaipur") and fold[0]["sameAs"] == one[0]["id"],
+                  "%s %s" % (got, both))
+            check("   and both bills are that one's, %s its supplier" % ("sent before", "sent after")[n % 2],
+                  len(one) == 1 and bills == [one[0]["id"]] * 2, "%s %s" % (bills, both))
     finally:
         for sv in srvs:
             sv.stop()
@@ -1289,6 +1366,91 @@ try:
         check("and the next change is in the log again", got[0]["fields"] == {"litres": [320, 330]} and len(got) == 3, str(got)[:300])
     finally:
         srv.stop()
+
+    print("\nR6a. A part's count goes by its stock lines, through two containers at once (test_stock_lines.py has the table)")
+    name, url = scratch_db("lines")
+    a, b = Server(url), Server(url)
+    try:
+        sup, one = a.login("u-sup"), a.login("u-store")
+        t0 = int(time.time() * 1000) - 3600000
+
+        def took(n, qty, minute, what="out", pid="p-belt", **more):
+            """What a phone sends of one stock line: the line, and the part with the count it shows itself."""
+            at = t0 + minute * 60000
+            line = dict({"partId": pid, "type": what, "qty": n, "jobId": None, "by": "x", "at": at}, **more)
+            return [dict(rec("ledger", "l-%s-%d" % (pid, minute), line, at), lines=1),
+                    dict(rec("parts", pid, {"name": "Belt", "qty": qty}, at), lines=1)]
+
+        def book(pid="p-belt"):
+            with psycopg.connect(url) as c:
+                part = json.loads(c.execute("SELECT data FROM records WHERE store='parts' AND id=%s", (pid,)).fetchone()[0])
+                moves = sorted([json.loads(r[0]) for r in c.execute("SELECT data FROM records WHERE store='stockmoves'").fetchall()],
+                               key=lambda m: -m["was"])
+                log = c.execute("SELECT byid FROM changelog WHERE store='parts' AND recid=%s AND action='edit'", (pid,)).fetchall()
+            return part["qty"], [(m["was"], m["now"], m["justified"]) for m in moves if m["partId"] == pid], sorted(x[0] for x in log)
+        assert a.push(sup, [rec("parts", "p-belt", {"name": "Belt", "qty": 10}, t0)])[0] == 200
+        out = {}
+        going = [threading.Thread(target=lambda k=k, srv=srv, tok=tok, m=m: out.update({k: srv.push(tok, took(2, 8, m))}))
+                 for k, srv, tok, m in (("A", a, one, 1), ("B", b, sup, 2))]
+        for th in going:
+            th.start()
+        for th in going:
+            th.join()
+        check("two phones each take 2 of 10 and both send 8, at the same moment: 6 are left, and both moves are explained and logged",
+              all(v[0] == 200 and not v[1]["refused"] for v in out.values())
+              and book() == (6, [(10, 8, True), (8, 6, True)], ["u-store", "u-sup"]), "%s %s" % (out, book()))
+        again = b.push(one, took(2, 8, 1))
+        check("the first request again, through the other container: taken, and nothing moves", again[0] == 200 and again[1]["applied"] == 2
+              and book() == (6, [(10, 8, True), (8, 6, True)], ["u-store", "u-sup"]), "%s %s" % (again, book()))
+        counted = b.push(sup, took(1, 9, 0, counted=9))
+        check("a shelf count of 9 from before both, arriving last: 5", counted[0] == 200 and not counted[1]["refused"]
+              and book()[0] == 5 and book()[1][-1] == (6, 5, True), "%s %s" % (counted, book()))
+        alone = a.push(one, took(3, 0, 5)[:1])
+        check("a stock line without its part moves it all the same", alone[0] == 200 and book()[0] == 2, "%s %s" % (alone, book()))
+
+        def hose():
+            with psycopg.connect(url) as c:
+                part = json.loads(c.execute("SELECT data FROM records WHERE store='parts' AND id='p-hose'").fetchone()[0])
+            return part["qty"], part["unitCost"]
+        assert a.push(sup, [rec("parts", "p-hose", {"name": "Hose", "qty": 10, "unitCost": 100}, t0)])[0] == 200
+        out = {}
+        going = [threading.Thread(target=lambda k=k, srv=srv, tok=tok, r=r: out.update({k: srv.push(tok, r)}))
+                 for k, srv, tok, r in (("A", a, one, took(10, 20, 11, "in", "p-hose", rate=200)), ("B", b, sup, took(20, 30, 12, "in", "p-hose", rate=250)))]
+        for th in going:
+            th.start()
+        for th in going:
+            th.join()
+        check("two phones each book a delivery of one part, at the same moment: both are on the shelf, and both prices in what one costs",
+              all(v[0] == 200 and not v[1]["refused"] for v in out.values()) and hose() == (40, 200), "%s %s" % (out, hose()))
+        at = int(time.time() * 1000)
+        old = b.push(sup, [rec("audits", "au-1", {"at": at, "by": "x", "lines": [{"partId": "p-hose", "system": 40, "counted": 37, "variance": -3}]}, at),
+                           rec("parts", "p-hose", {"name": "Hose", "qty": 37, "unitCost": 200}, at + 1),
+                           rec("ledger", "l-old", {"partId": "p-hose", "type": "out", "qty": 3, "jobId": None, "by": "x", "at": at + 2}, at + 2)])
+        late = a.push(one, took(2, 38, 15, pid="p-hose")[:1])
+        check("a phone from before the lines counts 37, and two taken before that arrive after it: 37", old[0] == late[0] == 200
+              and not old[1]["refused"] and not late[1]["refused"] and hose() == (37, 200), "%s %s %s" % (old, late, hose()))
+
+        print("\nThe last stop of a route taken off and another added, through two containers at once (test_route_stops.py has the table)")
+        boss = b.login("u-owner")
+        first, new = {"id": "st-a", "name": "Gate"}, {"id": "st-b", "name": "Yard"}
+        base = {"busId": "b-1", "name": "R"}
+        assert a.push(sup, [rec("routes", "rt-1", dict(base, stops=[first]), t0)])[0] == 200
+        out, sent = {}, {"off": (a, sup, dict(base, stops=[], _deleted=True, stopsRemoved=[{"id": "st-a", "removedAt": t0 + 1000, "removedBy": "x"}]), t0 + 1000),
+                         "on": (b, boss, dict(base, stops=[first, new]), t0 + 2000)}
+        going = [threading.Thread(target=lambda k=k, v=v: out.update({k: v[0].push(v[1], [rec("routes", "rt-1", v[2], v[3])])})) for k, v in sent.items()]
+        for th in going:
+            th.start()
+        for th in going:
+            th.join()
+        with psycopg.connect(url) as c:
+            r = json.loads(c.execute("SELECT data FROM records WHERE store='routes' AND id='rt-1'").fetchone()[0])
+        check("the route goes on with the new stop alone, and the server knows who took the other off",
+              all(v[0] == 200 and not v[1]["refused"] for v in out.values()) and not r.get("_deleted")
+              and [s["id"] for s in r["stops"]] == ["st-b"] and [(m["id"], m["removedBy"]) for m in r["stopsRemoved"]] == [("st-a", "u-sup")],
+              "%s %s" % (out, r))
+    finally:
+        a.stop()
+        b.stop()
 
     print("\nA container that goes silent in the middle of a write is ended by Postgres, and the others go on")
     name, url = scratch_db("silent")

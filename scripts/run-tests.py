@@ -149,6 +149,8 @@ PORT_VARS = {
     # The same devices on a bad line: the server keeps a change, its answer never arrives and the phone sends it again;
     # and bus positions posted beside five people at work.
     "test_seam_data_line.js": "SEAMLINE_PORT",
+    # The stops of a bus's route, taken off and added on two phones at once.
+    "test_next_route.js": "NEXTROUTE_PORT",
     # A device the build before left with changes still to send, opened on this build, and the other way round when this
     # build is taken back: both builds' own pages and servers, on one database.
     "test_seam_data_upgrade.js": "SEAMUP_PORT",
@@ -203,6 +205,8 @@ PORT_VARS = {
     "test_level_and_close.js": "LEVELCLOSE_PORT",
     # A supplier's bill photographed, read, checked and saved, and a part's level set, in a real browser.
     "test_next_arrivals_browser.js": "NEXTARRIVE_PORT",
+    # The small rules walked through on phones and at the desk (25 Dec 2026).
+    "test_next_small_rules_browser.js": "NEXTSMALL_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

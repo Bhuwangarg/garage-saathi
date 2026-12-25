@@ -16,7 +16,7 @@
  *   3. Item 10, as the supervisor and then the owner: a check the supervisor ran and sent offers him no decision;
  *      the owner holds it with a reason from Attention's row; the server holds the decision (who, when, why); the old
  *      app shows the bus held, with the reason.
- *   4. Item 9, as the store: "Mark paid" asks first, naming the supplier and the amount; Cancel writes nothing; Mark
+ *   4. Item 9, as the supervisor (the storekeeper marks no bill since the small rules, R1): "Mark paid" asks first, naming the supplier and the amount; Cancel writes nothing; Mark
  *      paid writes it; the old app's bills list shows it paid.
  *   5. Item 8, as the supervisor: at the fuel form and at Jobs -> New job card, a reading 2,00,000 km above the last
  *      is asked about with both readings and the day of the last; "Change it" writes nothing; "Save it" writes it; a
@@ -404,7 +404,7 @@ check('3. item 10: a check the supervisor ran and sent offers him no decision; t
  * ===================================================================================================== */
 check('4. item 9: "Mark paid" asks first, naming the supplier and the amount; Cancel writes nothing; Mark paid writes it; the old app shows it paid', async () => {
   const id = R.bill;
-  const st = await dev('st');
+  const st = await dev('sup');
   await go(st, 'store');
   await st.pressFor('[data-tab="bills"]', present('[data-act="stOpenBill"][data-bill="' + id + '"]'), 'Bills, with the bill');
   await st.press('[data-act="stOpenBill"][data-bill="' + id + '"]', 'the bill');
@@ -780,6 +780,9 @@ check('10. item 7: two PINs that differ are refused under the second box and not
   assert(await t.eval(present('dialog.ov-sheet[open] #me-pin2')), 'there is no second box, Confirm PIN');
   const a = randomPin([K.pinOf(uid)]), b = randomPin([K.pinOf(uid), a]);
   const h0 = pinHash(uid);
+  // The first box asks for the PIN they use now (saathi-next-small-rules-ui.md 3): a phone left lying open is no way to a new one.
+  await t.pressEl('document.querySelector("dialog.ov-sheet[open] #me-pin-now")', 'The PIN you use now');
+  await t.type(K.pinOf(uid), 60);
   await t.pressEl('document.querySelector("dialog.ov-sheet[open] #me-pin")', 'New PIN');
   await t.type(a, 60);
   await t.pressEl('document.querySelector("dialog.ov-sheet[open] #me-pin2")', 'Confirm PIN');

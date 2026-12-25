@@ -784,7 +784,7 @@ var NextClaims = (function (root) {
       rows.push('<label class="k-row in-file"><span class="k-tile-ic k-t-grey">' + icon('camera', 17) + '</span><span class="k-row-main"><span class="k-row-title">' +
         esc(W.t('pcAttAdd')) + '</span></span><input class="k-vh" id="cl-photo" type="file" data-k-saved accept="image/*"></label>');
     }
-    var out = '<div id="cl-att" tabindex="-1">' + groupHtml(W.t('pcAttach'), rows) + '</div>';
+    var out = '<div id="cl-att" tabindex="-1">' + groupHtml(W.t('pcAttach'), rows) + (c.picBad ? K.picBad('cl-photo-bad', true) : '') + '</div>';
     if (big) out += '<p class="in-warn in-warn-bad">' + icon('warning', 14) + '<span>' + esc(W.t('pcTooBig', { mb: big.limitMb, names: itemsWords(big.items, false) })) + '</span></p>';
     return out;
   }
@@ -1199,7 +1199,9 @@ var NextClaims = (function (root) {
           if (!mayWrite('logIncident')) return;
           Promise.resolve(J.shrink(file, 900)).then(function (data) {
             try { input.value = ''; } catch (e) { /* the next choice still fires */ }
-            if (!data || c.closed) return;
+            if (c.closed) return;
+            if (!data || c.picBad) { c.picBad = !data; paint(['att']); }
+            if (!data) return;
             var list = (C.resolve(c.inc, c.claim, c.draft).photos || []).slice();
             if (C.incidentPhotos(c.inc).length + list.length >= C.MAX.damage) return;
             list.push(data);

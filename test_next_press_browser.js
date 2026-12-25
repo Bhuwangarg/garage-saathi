@@ -18,6 +18,8 @@
  *   P6  Kit.afterPress itself, on a page of its own
  *   P7  each other place that draws by itself: held down on one of its buttons, its draw is made to land. The button
  *       stands until its click, and the draw comes then.
+ *   R6c (small rules) the Inbox is being scrolled, a report arrives and the finger comes down 200 ms later: the row under
+ *       the finger opens. A page nobody touches draws what arrived at once, and one scrolled without a stop within 3 s.
  *
  * The people work side by side, each on a device of their own, so the run is as long as the longest of them.
  *
@@ -25,7 +27,7 @@
  * Env: NEXTPRESS_PORT  port for the server (default 8793; scripts/run-tests.py hands each browser suite one of its own)
  *      NEXTPRESS_ROOT  the tree under test, by default this one. On one from before afterPress every P is red: what stays
  *                      green there is what was right before (a note typed and the sheet left, a save that failed)
- *      NEXTPRESS_ONLY  a pattern: only the people whose name it finds (notes, phone, desk, kit, places)
+ *      NEXTPRESS_ONLY  a pattern: only the people whose name it finds (notes, phone, desk, kit, places, inbox)
  *
  * No PIN and no token is written or printed (next_seam_kit.js). No Chrome: NOT MEASURED, and the suite exits 0. */
 'use strict';
@@ -83,7 +85,7 @@ S.done = done`;
    chosen is not opened, until __land() lets them all go, in the order they came; with an `answer` that is what they get. So
    a save, a photo or an answer comes when the check says so, however fast the machine is. __full: the next save fails.
    __watch(sel): the button about to be pressed; its click is counted and goes no further, and what is drawn in its sheet
-   (or on the page) is counted. __open: the sheets opened, on the phone and in the desk's pane. */
+   (or on the page) from the press on is counted: what a sync of a page just opened drew before it took nothing from anybody. __open: the sheets opened, on the phone and in the desk's pane. */
 const TOOLS = `(() => {
   let kept = [], pictures = false;
   window.__hold = (o, name, answer) => { const real = o[name]; window.__asked = 0; kept.push(() => { o[name] = real; });
@@ -101,7 +103,9 @@ const TOOLS = `(() => {
     const e = document.querySelector(sel), w = window.__seen = { clicks: 0, drawn: 0, before: null };
     e.addEventListener('click', (ev) => { w.clicks++; w.before = w.drawn; ev.stopPropagation(); ev.preventDefault(); });
     w.here = () => e.isConnected;
-    new MutationObserver((l) => { w.drawn += l.filter((m) => m.type === 'childList').length; }).observe(e.closest('[data-sheet]') || document.getElementById('screen'), { childList: true, subtree: true });
+    const seen = new MutationObserver((l) => { w.drawn += l.filter((m) => m.type === 'childList').length; });
+    seen.observe(e.closest('[data-sheet]') || document.getElementById('screen'), { childList: true, subtree: true });
+    document.addEventListener('pointerdown', () => { seen.takeRecords(); w.drawn = 0; w.at = performance.now(); }, { capture: true, once: true });
     return true; };
   return true; })()`;
 
@@ -322,6 +326,7 @@ async function kit(say, { browser }) {
     draw();
     const again = () => { did.push('drawn'); draw(); };
     document.getElementById('t').addEventListener('change', () => { did.push('change'); Kit.afterPress(again); });
+    document.addEventListener('pointerdown', () => { at.down = performance.now(); }, true);
     document.addEventListener('pointerup', () => { at.up = performance.now(); if (onUp) onUp(); onUp = null; }, true);
     document.addEventListener('pointercancel', () => { did.push('cancel'); }, true);
     return true;
@@ -341,14 +346,20 @@ async function kit(say, { browser }) {
   say('P6 no press on: what asks runs before afterPress returns; the mouse\'s other button and a second finger are none', none === 'a back b back', none);
 
   for (const how of ['mouse', 'finger']) {
-    await p.type('#t', 'x');
-    await did();
-    await HAND[how].down(p, button);
-    await p.evaluate(() => { Kit.afterPress(a); Kit.afterPress(b); Kit.afterPress(a); return true; });
-    await sleep(150);
-    const held = await did();
-    await HAND[how].up(p);
-    const then = await did(how === 'mouse' ? 4 : 5);
+    let held, then;
+    /* made again when the machine stood still in the middle, and the press lasted longer than anything waits (2 s, below) */
+    for (let turn = 0, long = true; long && turn < 4; turn++) {
+      await p.type('#t', 'x');
+      await did();
+      await HAND[how].down(p, button);
+      await p.evaluate(() => { Kit.afterPress(a); Kit.afterPress(b); Kit.afterPress(a); return true; });
+      await sleep(150);
+      held = await did();
+      await HAND[how].up(p);
+      long = await p.evaluate(() => at.up - at.down > 1900);
+      then = await did(long ? 0 : how === 'mouse' ? 4 : 5);
+      if (long) { await sleep(500); await did(); }
+    }
     say('P6 ' + how + ': what asks during a press runs once it has had its click, once each and in order, and the field that was left is drawn then too',
       how === 'mouse' ? held === 'change' && then === 'click drawn a b' : held === '' && then === 'change click a b drawn', { held, then });
   }
@@ -510,22 +521,89 @@ async function places(where, say, o) {
   for (const [name, open, draws, more] of PLACES(pics)[where]) {
     const hand = HAND[(more && more.how) || 'mouse'];
     let got = null, held = null;
-    try {
+    /* Nothing waits longer than 2 s for a press (P6). One that a machine standing still made that long shows nothing of
+       what is asked here, and is made again. */
+    for (let turn = 0; turn < 4 && (!turn || held && held.long); turn++) { try {
       const sel = await open(p), q = await spot(p, sel, more && more.edge);
       await p.evaluate((x) => window.__watch(x), sel);
       await hand.down(p, q);
       if (draws) await draws(p);
       await sleep(220);
-      held = await p.evaluate(() => ({ drawn: window.__seen.drawn, here: window.__seen.here() }));
+      held = await p.evaluate(() => ({ drawn: window.__seen.drawn, here: window.__seen.here(), long: performance.now() - window.__seen.at > 1900 }));
       await hand.up(p);
       await until(() => p.evaluate(() => window.__seen.clicks && window.__seen.drawn), 2500);
       got = await p.evaluate(() => ({ clicks: window.__seen.clicks, before: window.__seen.before, drawn: window.__seen.drawn }));
     } catch (e) { got = { error: e.message }; await hand.up(p).catch(() => {}); }
-    say('P7 ' + name + ': the press is taken, and then it is drawn', !!held && held.here && held.drawn === 0 && got.clicks === 1 && got.before === 0 && got.drawn > 0, { held, got });
     await p.setOffline(false);
     await land(p);
     await shut(p);
+    }
+    say('P7 ' + name + ': the press is taken, and then it is drawn', !!held && held.here && held.drawn === 0 && got.clicks === 1 && got.before === 0 && got.drawn > 0, { held, got });
   }
+  return p;
+}
+
+/* Sixteen cards that wait to be signed off, so that the Inbox scrolls; and report(id), a driver's report, which stands
+   above them all when it comes. Put in when the others are done: they count the cards of the yard. */
+const INBOX = `
+c = S.db(); rev = S._base_rev(c); now = S.now_ms(); DAY = 86400000
+for n in range(1, 17):
+    rev = S._upsert_record(c, "jobcards", "iq-%02d" % n, {"id": "iq-%02d" % n, "busId": "yard", "problem": "Waiting %d" % n, "priority": "medium", "type": "general", "status": "done",
+        "assignees": [], "beforePhotos": [], "afterPhotos": [], "partsUsed": [], "partRequests": [], "coreReturns": [], "createdAt": now - 30 * DAY, "closedAt": now - (n + 1) * DAY, "closedBy": "u-owner"}, now, rev)
+c.commit(); c.close()
+def report(id):
+    c = S.db(); S._upsert_record(c, "driverreports", id, {"id": id, "busId": "yard", "status": "open", "category": "Brakes", "problem": "Brakes " + id, "at": S.now_ms()}, S.now_ms(), S._base_rev(c)); c.commit(); c.close()
+S.report = report`;
+
+async function inbox(say, { person, s }) {
+  await s.py(INBOX);
+  const p = await person('u-sup', K.PHONE);
+  await press(p, 'finger', '[data-act="tab"][data-args="inbox"]');
+  await until(() => p.evaluate(() => document.querySelectorAll('[data-act="n4Item"]').length >= 16), 10000);
+  await p.evaluate(() => { window.__hit = []; document.addEventListener('click', (e) => { const r = e.target.closest('[data-act="n4Item"]'); if (r) window.__hit.push(r.getAttribute('data-args')); }, true); document.querySelector('.fr-screen').scrollTop = 200; return true; });
+  await sleep(900);
+  /* a hand that goes on scrolling, a pixel to and fro; and when a report that was sent for is here, and when it is drawn */
+  const scrolling = async () => { await p.evaluate(() => { let d = 1; window.__roll = setInterval(() => { document.querySelector('.fr-screen').scrollTop += d; d = -d; }, 80); return true; }); await sleep(300); };
+  const stopped = () => p.evaluate(() => { clearInterval(window.__roll); return true; });
+  const fetch = async (id) => {
+    await s.py('S.report("' + id + '")');
+    await p.evaluate((x) => {
+      const w = window.__t = { came: 0, drawn: 0 }, row = '[data-act="n4Item"][data-args="unsafe:' + x + '"]';
+      const look = setInterval(() => {
+        if (!w.came && (S.cache.driverreports || []).some((r) => r.id === x)) w.came = performance.now();
+        if (w.came && !w.drawn && document.querySelector(row)) { w.drawn = performance.now(); clearInterval(look); }
+      }, 10);
+      Sync.tick();
+      return true;
+    }, id);
+  };
+  const came = () => until(() => p.evaluate(() => !!window.__t.came), 8000);
+  const took = async () => { await until(() => p.evaluate(() => !!window.__t.drawn), 8000); return p.evaluate(() => (window.__t.drawn ? Math.round(window.__t.drawn - window.__t.came) : -1)); };
+
+  const aim = await p.evaluate(() => { const r = document.elementFromPoint(120, 380).closest('[data-act="n4Item"]'), b = r.getBoundingClientRect(); return { x: 120, y: b.top + b.height / 2, id: r.getAttribute('data-args'), scrolled: document.querySelector('.fr-screen').scrollTop }; });
+  await scrolling();
+  await fetch('r-moving');
+  const there = await came();
+  await stopped();
+  await sleep(200);
+  await HAND.finger.down(p, aim);
+  await sleep(60);
+  await HAND.finger.up(p);
+  const open = await until(() => p.$('.k-sheet[data-sheet="inboxItem"]'), 3000);
+  const hit = await p.evaluate(() => window.__hit), drawn = await took();
+  say('R6c a report arrives while the Inbox is scrolled and the finger comes down 200 ms later: the row under it opens', there && aim.scrolled > 0 && !!open && hit.join() === aim.id && drawn >= 0, { aim, hit, drawn, open: !!open });
+  await shut(p);
+
+  await sleep(900);
+  await fetch('r-still');
+  const still = await took();
+  say('R6c on a page nobody touches, what arrives is drawn at once', still >= 0 && still < 500, { ms: still });
+
+  await scrolling();
+  await fetch('r-long');
+  const long = await took();
+  await stopped();
+  say('R6c on a page scrolled without a stop, what arrives is drawn within 3 seconds all the same', long >= 2000 && long < 4000, { ms: long });
   return p;
 }
 
@@ -560,5 +638,13 @@ K.run(launch, async ({ browser, dir, check, server }) => {
     say(name + ': nothing went wrong on the page', !wrong.length, wrong);
     return said;
   }));
+  if (ONLY.test('inbox')) {                                  // alone, after the others: it puts cards of its own in the yard
+    const said = [], say = (n, ok, why) => { said.push([n, !!ok, why]); };
+    let p = null;
+    try { p = await inbox(say, all); } catch (e) { say('inbox: the run', false, (e && e.stack) || String(e)); }
+    const wrong = p ? K.threw(p) : [];
+    say('inbox: nothing went wrong on the page', !wrong.length, wrong);
+    found.push(said);
+  }
   found.forEach((said) => said.forEach((x) => check(x[0], x[1], x[2])));
 });

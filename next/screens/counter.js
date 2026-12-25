@@ -27,12 +27,12 @@
  *     record and queued for upload (Sync.queuePhoto), as v2 does. The bill's amount is its total, typed or read, never
  *     the sum of its lines: before tax the two differ by the tax, and a supplier is owed the bill (parity UX, 0.3).
  *     next/sheets/billread.js reads the bill from its photo and fills the form; it writes nothing.
- *   - Count: countWrites() and saveCount(). The audit row FIRST, then the corrected parts, then one ledger row per
- *     correction (shortfall 'out', surplus 'in'). A line nobody typed is not a line.
+ *   - Count: countWrites() and saveCount(). The audit row, one ledger row per correction (shortfall 'out', surplus
+ *     'in') and the corrected parts, all or none. A line nobody typed is not a line.
  *   - Bills: the list's sort and search (supplier, items, bill number, and the names of the parts on its lines), and
  *     markPaid(): paymentStatus, paidAt, paidBy, after asking.
  * Records go through ctx.write (DB.put and the local copy re-read), so what the person did is on screen before the
- * server has heard of it. A bill is the one save of many records: they go in one transaction (commit below). */
+ * server has heard of it. A bill and a count are saves of many records: each goes in one transaction (commit below). */
 var NextCounter = (function (root) {
   'use strict';
 
@@ -113,6 +113,7 @@ var NextCounter = (function (root) {
     ctShelfName: { en: '{0} · {1}', hi: '{0} · {1}' },
 
     ctBillPhoto: { en: 'Bill photo', hi: 'बिल की फ़ोटो' },
+    ctPhotoBad: { en: 'This picture could not be opened. Take it again.', hi: 'यह फ़ोटो खुल नहीं सकी। फिर से लीजिए।' },
     ctTakeAgain: { en: 'Take it again', hi: 'फिर से लीजिए' },
     ctSupplier: { en: 'Supplier', hi: 'सप्लायर' },
     ctNewSupplier: { en: 'Or a new supplier', hi: 'या नया सप्लायर' },
@@ -165,6 +166,7 @@ var NextCounter = (function (root) {
 
     ctFindBill: { en: 'Search supplier, item or bill number', hi: 'सप्लायर, सामान या बिल नंबर खोजें' },
     ctUnpaid: { en: 'Unpaid', hi: 'बाकी' },
+    ctPay: { en: 'Payment', hi: 'भुगतान' },
     ctPaid: { en: 'Paid', hi: 'चुकाया' },
     ctBillLine: { en: 'Bill {0} · {1}', hi: 'बिल {0} · {1}' },
     ctBillNoNumber: { en: 'No bill number · {0}', hi: 'बिल नंबर नहीं · {0}' },
@@ -459,7 +461,7 @@ var NextCounter = (function (root) {
       cur.qty = have + qty;
       cur.updatedAt = now;
       moves.push({ id: uidOf('l-', now) + '-' + i, partId: p.id, type: 'in', qty: qty, jobId: null,
-                   reason: 'Purchase from ' + supplier, by: by, at: now });
+                   reason: 'Purchase from ' + supplier, rate: rate, by: by, at: now });      // rate: the server works the average out from it
     }
     arr(draft.lines).forEach(function (l) { unmatched++; said.push(String(l.text) + (Number(l.qty) > 0 ? ' ×' + Number(l.qty) : '')); });
     var updates = [];
@@ -497,7 +499,8 @@ var NextCounter = (function (root) {
       moves.push({
         id: 'l-' + now.toString(36) + '-' + i.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
         partId: p.id, type: variance < 0 ? 'out' : 'in', qty: Math.abs(variance), jobId: null,
-        reason: variance < 0 ? 'Audit shortfall (shrinkage)' : 'Audit surplus', by: by, at: now
+        reason: variance < 0 ? 'Audit shortfall (shrinkage)' : 'Audit surplus', by: by, at: now,
+        counted: counted        // what was on the shelf: the server sets the book by it, whenever the line arrives
       });
     }
     void k;
@@ -1182,12 +1185,10 @@ var NextCounter = (function (root) {
     var K = root.Kit, cache = cacheOf(ctx), entries = countRows(st, cache).map(function (p) { return { id: p.id, typed: Object.prototype.hasOwnProperty.call(st.typed, p.id) ? st.typed[p.id] : '' }; });
     var w = countWrites(entries, cache.parts, ctx.user, ctx.now(), 'full');
     if (!w.audit.lines.length) return Promise.resolve({ ok: false });
-    /* The audit first: an interruption must leave a record of the count rather than silently corrected stock. */
-    var chain = ctx.write('audits', w.audit), i;
-    w.parts.forEach(function (p) { chain = chain.then(function () { return ctx.write('parts', p); }); });
-    w.ledger.forEach(function (l) { chain = chain.then(function () { return ctx.write('ledger', l); }); });
-    void i;
-    return chain.then(function () {
+    /* One transaction (commit below). The server sets a count by its ledger line and reads no number off the part, so a
+       save that broke off before the line was a count nobody else ever saw. */
+    var as = function (store) { return function (o) { return { store: store, obj: o }; }; };
+    return commit(ctx, [{ store: 'audits', obj: w.audit }].concat(w.ledger.map(as('ledger')), w.parts.map(as('parts')))).then(function () {
       K.toast(!w.mismatches ? W.t('ctCountSavedAll') : (w.mismatches === 1 ? W.t('ctCountSavedOne') : W.t('ctCountSaved', [w.mismatches])));
       return { ok: true };
     }, function () { K.toast(W.t('ctCountFailed')); return { ok: false }; });
@@ -1343,7 +1344,8 @@ var NextCounter = (function (root) {
     if (st.gstin) supplier.push(K.row({ title: W.t('brGstin'), right: { text: st.gstin } }));
     /* each group in its own box, for the fade of what a reading filled in */
     var part = function (name, html) { return '<div class="ct-gap"></div><div data-ct-part="' + name + '">' + html + '</div>'; };
-    return '<div class="ct-slot-wrap">' + slot + '</div>' + (st.photo ? '<div class="k-group ct-again">' + again + '</div>' : '') +
+    return '<div class="ct-slot-wrap">' + slot + '</div>' + (st.photoBad ? '<p class="sh-err" role="alert">' + esc(W.t('ctPhotoBad')) + '</p>' : '') +
+      (st.photo ? '<div class="k-group ct-again">' + again + '</div>' : '') +
       '<div id="br-read">' + (o.failed ? '' : B.blockHtml(st, Date.now(), o.coming)) + '</div>' +
       (o.failed ? '<p class="sh-err">' + esc(W.t('shCouldNot', [W.t('ctWhatStock')])) + '</p><div class="ct-more">' + K.button({ label: W.t('kitTapRetry'), kind: 'secondary', act: 'ctStockRetry' }) + '</div>' : '') +
       part('supplier', K.group({ head: W.t('ctSupplier'), rows: supplier }) + '<div id="ct-new-sup">' + newSupplierNote(st, cache, o) + '</div>') +
@@ -1381,7 +1383,10 @@ var NextCounter = (function (root) {
      And the records are listed to be sent together. The server calls a changed count accounted for only by the stock lines
      that reach it in the same sending; with one put after another, a bill of forty lines is saved over some seconds and a
      sending in between took parts without theirs: an honest delivery stood among the stock nobody can explain. From the
-     list on, v2/sync.js push() keeps a part and its lines in one sending, however full it is. */
+     list on, v2/sync.js push() keeps a part and its lines in one sending, however full it is.
+     THE STOCK LINES ARE LISTED BEFORE THE PARTS, and each record takes its stamp in that order: a part made on a bill has
+     its first stock on it, and what is stamped later than the part is stock that came after (sync_server.py
+     _in_first_count). */
   function commit(ctx, entries) {
     var D = root.DB, stores = [], chain = Promise.resolve();
     if (D && typeof D.putMany === 'function') {
@@ -1402,9 +1407,8 @@ var NextCounter = (function (root) {
         items: st.items.map(function (it) { var p = it.newKey ? newPartOf(st, it.newKey) : byId(ctx.rows('parts'), it.partId); return { partId: it.partId, newKey: it.newKey, name: p ? p.name : it.name, qty: it.qty, rate: it.rate }; }),
         newParts: st.newParts, lines: st.lines, read: st.read }, r[0], r[1], ctx.user, ctx.now());
       w.purchase.billPhoto = st.photo || '';
-      var made = function (p) { return w.made.indexOf(p.id) >= 0; }, as = function (store) { return function (o) { return { store: store, obj: o }; }; };
-      return commit(ctx, w.parts.filter(made).map(as('parts')).concat(w.vendor ? [{ store: 'vendors', obj: w.vendor }] : [], [{ store: 'purchases', obj: w.purchase }],
-        w.parts.filter(function (p) { return !made(p); }).map(as('parts')), w.ledger.map(as('ledger'))));
+      var as = function (store) { return function (o) { return { store: store, obj: o }; }; };
+      return commit(ctx, w.ledger.map(as('ledger')).concat(w.vendor ? [{ store: 'vendors', obj: w.vendor }] : [], [{ store: 'purchases', obj: w.purchase }], w.parts.map(as('parts'))));
     }).then(function () {
       if (/^data:/i.test(st.photo) && root.Sync && typeof root.Sync.queuePhoto === 'function') root.Sync.queuePhoto('purchases', w.purchase.id, 'billPhoto', st.photo);
       var n = w.parts.length;
@@ -1673,13 +1677,19 @@ var NextCounter = (function (root) {
           el.querySelector('.k-sheet-body').scrollTop = top;
         }
         el.addEventListener('change', function (ev) {
-          var file, mine;
-          if (!ev.target || ev.target.id !== 'ct-bill-photo') return;
-          file = ev.target.files && ev.target.files[0];
+          var file, mine, input = ev.target;
+          if (!input || input.id !== 'ct-bill-photo') return;
+          file = input.files && input.files[0];
           if (!file) return;
           mine = ++shots;
           shrink(file, 900).then(function (data) {
-            if (!data || gone || mine !== shots) return;
+            if (gone || mine !== shots) return;
+            st.photoBad = !data;
+            if (!data) {               // said, and the box emptied so that the same file can be chosen again
+              input.value = '';
+              K.afterPress(redraw);
+              return;
+            }
             st.photo = data;
             asked++;                   // an answer on its way is about the photo before this one
             if (st.rd.state !== 'limit') st.rd = { state: 'idle', since: 0 };
@@ -1794,10 +1804,10 @@ var NextCounter = (function (root) {
     rows.push(r(W.t('ctBillNo'), word(b.billNo) || '–'));
     rows.push(r(W.t('ctDate'), dateName(b.at) || '–'));
     rows.push(r(W.t('ctTotal'), billSum(b)));
-    rows.push(K.row({ title: paid ? W.t('ctPaid') : W.t('ctUnpaid'), right: { html: K.badge(W.t(paid ? 'ctPaid' : 'ctUnpaid'), paid ? 'green' : 'orange') } }));
+    rows.push(K.row({ title: W.t('ctPay'), right: { html: K.badge(W.t(paid ? 'ctPaid' : 'ctUnpaid'), paid ? 'green' : 'orange') } }));
     return (b.billPhoto ? '<div class="ct-bill-photo"><img class="ct-bill-img" alt="" src="' + pic(b.billPhoto) + '"></div>' : '') +
       K.group({ rows: rows }) +
-      (!paid && ctx.can('bills') ? '<div class="ct-more">' + K.button({ label: W.t('ctMarkPaid'), kind: 'secondary', act: 'ctMarkPaid' }) + '</div>' : '');
+      (!paid && ctx.can('markPaid') ? '<div class="ct-more">' + K.button({ label: W.t('ctMarkPaid'), kind: 'secondary', act: 'ctMarkPaid', control: 'bill-markpaid' }) + '</div>' : '');
   }
 
   /* v2 markPaid(): one question first, naming the supplier and the amount; the only three fields a non-manager may
@@ -1824,7 +1834,11 @@ var NextCounter = (function (root) {
       name: 'ctBill', title: word(b.supplier) || W.t('ctNoSupplier'), detent: 'large', body: billBody(b, cache, ctx),
       onOpen: function (h) {
         K.on(h.el, 'ctMarkPaid', function () {
-          markPaid(b, ctx).then(function (r) { if (r.ok) h.close(); });
+          markPaid(b, ctx).then(function (r) {
+            if (!r.ok) return;
+            if (!r.was && away()) K.toast(W.t('shSavedPhone'));
+            h.close();
+          });
         });
         /* the supplier the bill was entered against, else the name written on it (parity UI 12.3): both are handed on, for
            a supplier who has been taken off the list since */
@@ -1859,7 +1873,7 @@ var NextCounter = (function (root) {
     App.defineSheet('stockIn', stockSpec, { receiveStock: { id: 'stockin-save', where: 'sheet:stockIn' }, addPurchase: { id: 'stockin-save', where: 'sheet:stockIn' } });
     App.defineSheet('countShelf', countSpec);
     App.defineSheet('bills', billsSpec, { bills: { id: 'bills-list', where: 'sheet:bills' }, addPurchase: { id: 'bills-list', where: 'sheet:bills' } });
-    App.defineSheet('ctBill', billSpec);
+    App.defineSheet('ctBill', billSpec, { markPaid: { id: 'bill-markpaid', where: 'sheet:ctBill' } });
     App.defineSheet('ctItem', itemSpec);
     App.defineSheet('ctLow', lowSpec);
   }
@@ -1867,7 +1881,7 @@ var NextCounter = (function (root) {
   var api = {
     waiting: waiting, shelf: shelf, low: low, partHits: partHits, billRows: billRows, age: age,
     issueView: issueView, hand: hand, issueWrites: issueWrites, receiveWrites: receiveWrites, receiveReady: receiveReady,
-    newDraft: newDraft, sumOf: sumOf, totalOf: totalOf, dupBill: dupBill, warnings: warnings, stockBody: stockBody, saveReceive: saveReceive, saveLevel: saveLevel, partFinder: partFinder,
+    newDraft: newDraft, sumOf: sumOf, totalOf: totalOf, dupBill: dupBill, warnings: warnings, stockBody: stockBody, saveReceive: saveReceive, saveCount: saveCount, saveLevel: saveLevel, partFinder: partFinder,
     countWrites: countWrites, billBody: billBody, markPaid: markPaid, vendorOf: vendorOf, html: html, _reset: _reset, _handed: _handed
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

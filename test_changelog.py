@@ -179,6 +179,26 @@ c = S.db()
 there = c.execute("SELECT COUNT(*) FROM records WHERE store='fuel' AND id='f-9'").fetchone()[0]
 c.execute("ALTER TABLE changelog_away RENAME TO changelog"); c.commit(); c.close()
 check("and the save is there", there == 1)
+# Not only the record that was pushed has a line: a part whose count its stock line moved, and the first of two suppliers
+# who are one, have one each.
+about = S._cl_about
+def broken(*a): raise ValueError("told to")
+S._cl_about = broken
+try:
+    got = [push(OWNER, "fuel", fill(id="f-10"))["applied"],
+           push(OWNER, "parts", {"id": "p-odd", "name": "Odd part", "qty": 4})["applied"],
+           S.push([{"store": "ledger", "id": "l-odd", "updatedAt": S.now_ms() + 1, "lines": 1,
+                    "data": {"id": "l-odd", "partId": "p-odd", "type": "out", "qty": 1, "at": S.now_ms() + 1}}], OWNER)["applied"],
+           push(OWNER, "vendors", {"id": "v-odd-1", "name": "Odd Works"})["applied"],
+           push(OWNER, "vendors", {"id": "v-odd-2", "name": "odd works", "phone": "000"})["applied"]]
+except Exception as e:
+    got = repr(e)
+S._cl_about = about
+c = S.db()
+held = {i: json.loads((c.execute("SELECT data FROM records WHERE id=?", (i,)).fetchone() or ["{}"])[0]) for i in ("p-odd", "v-odd-1")}
+c.close()
+check("nor does a line that cannot be made: the record, a part's count, a supplier's phone (%s)" % got,
+      got == [1] * 5 and held["p-odd"].get("qty") == 3 and held["v-odd-1"].get("phone") == "000")
 
 print("What an odd record cannot do to it")
 # What moved in a list was looked for entry against entry, under the lock every save of the fleet waits for: a list of

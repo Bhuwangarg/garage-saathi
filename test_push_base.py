@@ -43,9 +43,9 @@ What must hold:
   - two devices editing different fields from one base both land; the same field from both: the later
     push wins, whatever its stamp; a gate check's items are one field;
   - a breakdown, a supplier and a bill the same (22 Dec): the job card linked on one phone stays under the hours
-    typed at the desk on a copy from before it; a storekeeper's "paid" on a copy from before the office corrected
-    the bill lands beside the correction, where it was refused as a change of the bill, and naming the amount
-    still is;
+    typed at the desk on a copy from before it; a supervisor's "paid" on a copy from before the owner corrected
+    the bill lands beside the correction; a storekeeper changes nothing on a bill that is entered, and "paid"
+    has a sentence of its own (owner, 22 Dec), on an old copy as on the latest;
   - a write on the latest copy, its own stamp older than the stored row: applied, stamped just above it;
     a field it changed and did not name is the stored row's;
   - a record with no base, with base but no valid touched, a delete, a write onto a deleted record, and a
@@ -485,13 +485,14 @@ WORK = {
                 "the supplier's phone corrected on one, its GSTIN on another"),
     "purchases": ({"supplier": "Sharma Auto Spares", "billNo": "SA-7", "amount": 4800, "billPhoto": "/uploads/a.jpg",
                    "paymentStatus": "pending", "paidAt": None, "paidBy": None},
-                  (OWNER, {"amount": 4700}), (STORE, {"paymentStatus": "paid", "paidAt": 1, "paidBy": STORE["id"]}),
-                  "the amount corrected by the office, the bill marked paid by the storekeeper on the copy from before"),
+                  (OWNER, {"amount": 4700}), (SUP, {"paymentStatus": "paid", "paidAt": 1, "paidBy": SUP["id"]}),
+                  "the amount corrected by the owner, the bill marked paid by a supervisor on the copy from before"),
 }
 for store, (first, one, two, what) in WORK.items():
     for newer in (True, False):
         rid = "%s-%s" % (store, "new" if newer else "old")
-        assert landed(push(OWNER, store, dict(first, id=rid), stamp())), store
+        # A name of its own: two new suppliers of one name are one (test_small_rules.py, R6b).
+        assert landed(push(OWNER, store, dict(first, id=rid, **({"name": rid} if store == "vendors" else {})), stamp())), store
         copy, base = row(store, rid)
         made = None if newer else stamp()
         r1 = push(one[0], store, dict(copy, **one[1]), stamp(), base=base, touched=sorted(one[1]))
@@ -503,11 +504,20 @@ for store, (first, one, two, what) in WORK.items():
 copy, base = row("purchases", "purchases-new")
 r = push(STORE, "purchases", dict(copy, amount=1), stamp(), base=base, touched=["amount"])
 check("the storekeeper naming the amount is refused, on the latest copy as before",
-      reasons(r) == ["a bill cannot be changed after it is entered, only marked paid"]
+      reasons(r) == ["a bill cannot be changed after it is entered"]
       and row("purchases", "purchases-new")[0]["amount"] == 4700, str(r))
 r = push(STORE, "purchases", dict(copy, amount=1), stamp(), base=base - 1, touched=["amount", "paymentStatus"])
-check("  ...and on an old one", reasons(r) == ["a bill cannot be changed after it is entered, only marked paid"]
+check("  ...and on an old one", reasons(r) == ["a bill cannot be changed after it is entered"]
       and row("purchases", "purchases-new")[0]["amount"] == 4700, str(r))
+rid, first = "purchases-st", WORK["purchases"][0]
+assert landed(push(STORE, "purchases", dict(first, id=rid), stamp()))
+copy, base = row("purchases", rid)
+assert landed(push(OWNER, "purchases", dict(copy, amount=4700), stamp(), base=base, touched=["amount"]))
+r = push(STORE, "purchases", dict(copy, paymentStatus="paid", paidAt=1, paidBy=STORE["id"]), stamp(), base=base,
+         touched=["paymentStatus", "paidAt", "paidBy"])
+check("  ...and their \"paid\" from an old copy is refused for what it is, not as a change of the amount",
+      reasons(r) == ["only the owner or a supervisor marks a bill as paid"]
+      and row("purchases", rid)[0]["paymentStatus"] == "pending", str(r))
 
 print("\nEvery field of every store is put back unless named")
 S.push([{"store": "drivers", "id": "d-1", "updatedAt": stamp(),
@@ -953,11 +963,13 @@ for who in (OWNER, SUP):
     got, r = corrected(who, "jobcards", rid, {"labourHours": 4})
     check("the %s puts labour hours 10 down to 4 on the latest copy: stored 4" % who["role"],
           landed(r) and got.get("labourHours") == 4, "%s %s" % (r, got.get("labourHours")))
-for who, odo in ((OWNER, 125000), (SUP, 120000)):
-    got, r = corrected(who, "buses", "b-w", {"odometer": odo, "lastServiceOdo": odo - 1000})
-    check("the %s puts the odometer down to %d and the last service to %d: both stored"
-          % (who["role"], odo, odo - 1000),
-          landed(r) and got.get("odometer") == odo and got.get("lastServiceOdo") == odo - 1000, str(got))
+got, r = corrected(OWNER, "buses", "b-w", {"odometer": 125000, "lastServiceOdo": 124000})
+check("the owner puts the odometer down to 125000 and the last service to 124000: both stored",
+      landed(r) and got.get("odometer") == 125000 and got.get("lastServiceOdo") == 124000, str(got))
+# A bus's own reading is the owner's alone to put down (owner, 22 Dec; test_small_rules.py has the rest of it).
+got, r = corrected(SUP, "buses", "b-w", {"odometer": 120000, "lastServiceOdo": 119000, "company": "Volvo"})
+check("a supervisor puts them down: they stay, and the rest of the save lands",
+      landed(r) and (got.get("odometer"), got.get("lastServiceOdo"), got.get("company")) == (125000, 124000, "Volvo"), str(got))
 opened("jc-w-m", labourHours=10)
 for who in (MECH, STORE):
     got, r = corrected(who, "jobcards", "jc-w-m", {"labourHours": 4})

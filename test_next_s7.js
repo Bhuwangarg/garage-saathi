@@ -6,7 +6,8 @@
  *   - a stop is saved by re-reading the route from IndexedDB (not the cache), editing only that stop by id, so a stop added
  *     on another phone is not erased; a stop that has gone writes nothing
  *   - invalid input (no name, radius under 10, a go-time that is not HH:MM) writes nothing
- *   - moving a stop swaps two stops in the stored route; removing the last stop soft-deletes the route
+ *   - moving a stop swaps two stops in the stored route; removing one names it in stopsRemoved, and removing the last deletes
+ *     the route in the same save (what the server makes of it: test_route_stops.py, and with real phones test_next_route.js)
  *   - the "Route" row and both sheets are drawn only to a role that holds manageRoutes
  *   - on-time % uses v1's threshold, 30 days, and is absent (never "0%") without rows
  *   - every rt word has English and Hindi; the files carry no emoji, hex colour or inset
@@ -292,7 +293,7 @@ test('move up / move down swap two stops in the stored route at once, and the en
   assert(!r.ok && r.gone);
 });
 
-test('removing a stop keeps the others in order; removing the last soft-deletes the route', async () => {
+test('removing a stop keeps the others in order and names the one that went; removing the last deletes the route', async () => {
   const e = env('owner', { buses: [bus()], routes: [route([stop('a'), stop('b')])] });
   const r1 = await RT.doRemoveStop(e.ctx, { busId: 'b1', stopId: 'a' });
   assert(r1.ok && !r1.routeRemoved);
@@ -300,8 +301,11 @@ test('removing a stop keeps the others in order; removing the last soft-deletes 
   assert.deepStrictEqual(e.log.map((l) => l[0]), ['put']);
   const r2 = await RT.doRemoveStop(e.ctx, { busId: 'b1', stopId: 'b' });
   assert(r2.ok && r2.routeRemoved);
-  assert.deepStrictEqual(e.log[1], ['softDel', 'routes', 'rt-1']);
-  assert(e.store('routes').get('rt-1')._deleted, 'route not deleted');
+  assert.deepStrictEqual(e.log[1], ['put', 'routes', 'rt-1']);         // was softDel, which does not say which stop went
+  const gone = e.store('routes').get('rt-1');
+  assert(gone._deleted, 'route not deleted');
+  assert.deepStrictEqual(gone.stops, []);
+  assert.deepStrictEqual(gone.stopsRemoved, ['a', 'b'].map((id) => ({ id, removedAt: NOW, removedBy: 'u-owner' })), 'which stops went, the earlier one kept');
   assert.strictEqual(global.S.cache.routes.length, 0, 'cache still has the route');
   const r3 = await RT.doRemoveStop(e.ctx, { busId: 'b1', stopId: 'b' });
   assert(!r3.ok && r3.gone, 'removing from a deleted route');

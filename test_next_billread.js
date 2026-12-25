@@ -295,10 +295,14 @@ test('the save: the counts of this moment, one transaction in order, and the toa
     toasts.length = 0;
     const r = await C.saveReceive(st, ctxFor('store'));
     assert.ok(r.ok); assert.strictEqual(puts.length, 1, 'one transaction');
-    same(puts[0].map((e) => e.store), ['parts', 'vendors', 'purchases', 'parts', 'parts', 'ledger', 'ledger', 'ledger']);
-    same(puts[0].filter((e) => e.store === 'parts').map((e) => [e.obj.name, e.obj.qty]), [['Relay 24V', 4], ['Clutch Plate', 7], ['Coolant 5 L', 3]]);
-    same([puts[0][2].obj.billPhoto, puts[0][2].obj.by], [st.photo, 'u-store']);
-    same(queued, [['purchases', puts[0][2].obj.id, 'billPhoto']]);
+    /* CHANGED ON PURPOSE (small rules R4): the lines first and the parts last, so that a part is never stamped before the
+       lines its number is made of */
+    const ORDER = ['ledger', 'ledger', 'ledger', 'vendors', 'purchases', 'parts', 'parts', 'parts'];
+    same(puts[0].map((e) => e.store), ORDER);
+    same(puts[0].filter((e) => e.store === 'parts').map((e) => [e.obj.name, e.obj.qty]), [['Clutch Plate', 7], ['Coolant 5 L', 3], ['Relay 24V', 4]]);
+    const bill = puts[0][4].obj;
+    same([bill.billPhoto, bill.by], [st.photo, 'u-store']);
+    same(queued, [['purchases', bill.id, 'billPhoto']]);
     same(toasts, ['Bill saved. 3 parts added to the book.']);
 
     global.DB.putMany = () => Promise.reject(new Error('full'));
@@ -317,7 +321,7 @@ test('the save: the counts of this moment, one transaction in order, and the toa
     delete global.DB;
     const one = [];
     await C.saveReceive(st, ctxFor('store', { write: (s) => { one.push(s); return Promise.resolve(); } }));
-    same(one, ['parts', 'vendors', 'purchases', 'parts', 'parts', 'ledger', 'ledger', 'ledger']);
+    same(one, ORDER);
   } finally { global.DB = old.DB; global.Sync = old.Sync; if (!global.DB) delete global.DB; }
 });
 

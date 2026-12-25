@@ -560,7 +560,7 @@ check('A2 a session the server refuses while the app is open: the PIN pad within
   await d.waitFor(STORE_ROWS, 8000, 'the Store list');
   // The PIN is changed from another device: every session issued under the old one is refused from now on.
   const pin2 = freshPin(PINS['u-sup']);
-  const r = await api('POST', '/auth/setpin', { userId: 'u-sup', pin: pin2 }, await tokenFor('u-sup'));
+  const r = await api('POST', '/auth/setpin', { userId: 'u-sup', pin: pin2, old: PINS['u-sup'] }, await tokenFor('u-sup'));   // their own: with the one in use (small rules, R2)
   assert(r.status === 200, 'the test could not change the PIN: ' + r.status + ' ' + r.text.slice(0, 200));
   PINS['u-sup'] = pin2;
   await d.waitFor(PIN_PAD + ' && ' + REASON, 10000, 'the PIN pad with the reason it is there');
@@ -691,7 +691,7 @@ check('A2 a PIN kept on this phone and changed on the server meanwhile: the PIN 
   await d.eval('DB.put("vendors", ' + JSON.stringify(made) + ').then(function(){ return true; })');
   // The PIN is changed from another device while this one is cut off: the copy this phone keeps is now the old one.
   const pin2 = freshPin(PINS['u-store']);
-  const r = await api('POST', '/auth/setpin', { userId: 'u-store', pin: pin2 }, await tokenFor('u-store'));
+  const r = await api('POST', '/auth/setpin', { userId: 'u-store', pin: pin2, old: PINS['u-store'] }, await tokenFor('u-store'));   // their own: with the one in use
   assert(r.status === 200, 'the test could not change the PIN: ' + r.status + ' ' + r.text.slice(0, 200));
   PINS['u-store'] = pin2;
   await serverDown(d, false);

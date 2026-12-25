@@ -439,23 +439,31 @@ var NextMoney = (function (root) {
     };
   }
 
-  /* The store's bills list, read-only for the owner: unpaid bills newest first, the supplier shown only to a login
-     that holds `bills` (a login without it never reaches this sheet; the check is here as well). */
-  function billsSpec(args, ctx) {
+  /* The unpaid bills, oldest first, the supplier shown only to a login that holds `bills` (a login without it never
+     reaches this sheet; the check is here as well). A row opens the bill itself (counter.js), where the owner and the
+     supervisor mark it paid; the list is then drawn again without it. */
+  function billsBody(ctx) {
     var K = Kt(), u = T(), cache = u.cacheNow(), now = ctx.now();
     var bills = (list(cache.purchases) || []).filter(function (p) { return live(p) && p.paymentStatus !== 'paid'; })
       .sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
     var rows = bills.slice(0, ENTRY_CAP).map(function (p) {
       var age = isNum(p.at) ? Math.max(0, Math.floor((now - p.at) / DAY)) : null, amount = u.billAmount(p);      // a bill dated tomorrow is no days old
       return K.row({
+        act: 'n4Bill', args: String(p.id), chevron: true,
         title: ctx.can('bills') && p.supplier && typeof p.supplier !== 'object' ? String(p.supplier) : W.t('n4IBillNoName'),
         sub: age === null ? '' : (age > 30 ? W.t('n4IDays', [age]) : W.t(age === 1 ? 'n4IDay' : 'n4IDays', [age])),
         right: amount !== null ? { text: u.rupees(amount), tone: age !== null && age > 30 ? 'red' : undefined } : { text: '—' }
       });
     });
+    return rows.length ? K.group({ rows: rows }) : K.empty({ icon: 'check-circle', title: W.t('n4MNoBills') });
+  }
+
+  function billsSpec(args, ctx) {
+    var K = Kt();
     return {
-      name: 'n4Bills', title: W.t('n4MBillsTitle'), detent: 'large',
-      body: rows.length ? K.group({ rows: rows }) : K.empty({ icon: 'check-circle', title: W.t('n4MNoBills') })
+      name: 'n4Bills', title: W.t('n4MBillsTitle'), detent: 'large', body: billsBody(ctx),
+      fresh: function (h) { h.renew(billsBody(ctx)); },
+      onOpen: function (h) { K.on(h.el, 'n4Bill', function (b) { ctx.open('ctBill', { id: String(b.args) }, b); }); }
     };
   }
 

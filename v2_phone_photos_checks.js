@@ -1,7 +1,7 @@
 /* Garage Saathi v2 -- the phone-photos checks, in two parts (round 7's branch, the audit's point 10 of 29 Nov): one file
  * of thirteen ran at 217 to 247 s of the suite's 300 s a file, so on a busier Mac it ran out and refused a push for a
  * reason that was not the app's. Not a check itself (no `test_` prefix): test_v2_phone_photos_browser.js runs checks 1
- * to 7 and test_v2_phone_photos_2_browser.js checks 8 to 13, each with its own server and Chrome, every check as it was
+ * to 7 and test_v2_phone_photos_2_browser.js checks 8 to 14, each with its own server and Chrome, every check as it was
  * with its own limits. What the checks are, and how to see them red, is in the first file's header, which was this
  * file's. */
 'use strict';
@@ -63,7 +63,7 @@ async function sup() {
   if (!D.sup) { const t = await device('sup'); await signIn(t, 'supervisor', 'u-sup'); D.sup = t; }
   return D.sup;
 }
-/* Which part this file runs (round 7's branch, the audit's point 10 of 29 Nov): checks 1 to 7 or 8 to 13, in their order.
+/* Which part this file runs (round 7's branch, the audit's point 10 of 29 Nov): checks 1 to 7 or 8 to 14, in their order.
  * Check 7 reads the refused photo check 4 leaves on its card, so they stay in one part. */
 let seq = 0;
 const pcheck = (name, fn) => { seq++; if (opts.part === 1 ? seq <= 7 : seq >= 8) check(name, fn); };
@@ -382,6 +382,46 @@ const fourOnServer = (id) => () => {
   return c && c.status === 'done' && hosted({ beforePhotos: c.beforePhotos }).length === 2 && hosted({ afterPhotos: c.afterPhotos }).length === 2
     && (c.beforePhotos || []).length === 2 && (c.afterPhotos || []).length === 2 ? c : null;
 };
+
+/* 25 Dec 2026. The photo before is on its way up and the card is drawn again when it has gone: between a press and its
+ * lift that took the button from under the finger, and no camera opened (check 1 red once in twenty runs on a busy
+ * machine; its press said "pointerdown Take photo, drawn, pointerup", and no click). Red on 163f60c, every time. */
+pcheck('Take photo held down while the card is to be drawn again: the drawing waits for the press, the camera opens, and the card stays as high when the photo has gone up', async () => {
+  const t = await sup();
+  await openCard(t, 'j-p-lost1');
+  const button = 'document.querySelector(\'.jc-photos input[name="before"]\').closest("label")';
+  await t.at(button, 'Take photo');
+  const a = await t.aimed(button);
+  assert(a && !a.over, 'Take photo is not there to be pressed: ' + JSON.stringify(a));
+  t.chooser = null;
+  await t.eval('(function(){ window.__held = ' + button + '; return true; })()');
+  const mouse = (type, buttons) => t.send('Input.dispatchMouseEvent', { type, x: a.x, y: a.y, button: 'left', buttons, clickCount: 1 });
+  await mouse('mousePressed', 1);
+  await t.eval('(function(){ Boot.redraw(); return true; })()');
+  await sleep(400);                                            // a slow finger; the drawing is due after 120 ms
+  const under = await t.eval('window.__held.isConnected');
+  await mouse('mouseReleased', 0);
+  const end = Date.now() + 5000;
+  while (!t.chooser && Date.now() < end) await sleep(50);
+  assert(under, 'the card was drawn again under the finger');
+  assert(t.chooser, 'the press opened no camera');
+  /* What waited is drawn, with the photo from that camera. And the card does not move when the photo has gone up: the word
+   * "Sending" had a line of its own over the picture, and with it went 22 px of the card, from under a finger that was
+   * about to press what stands below (the same check, red in 2 runs of 54 with the press on the heading "After"). */
+  const n0 = await tiles(t, 0), grid = 'document.querySelectorAll(".jc-photos .photos")[0]', high = grid + '.getBoundingClientRect().height';
+  let going;
+  await t.dropUploads(true);                                   // on its way for as long as it takes to look
+  try {
+    await t.send('DOM.setFileInputFiles', { files: [K.pic()], backendNodeId: t.chooser.backendNodeId });
+    t.chooser = null;
+    await t.waitFor('!window.__held.isConnected && ' + grid + '.querySelectorAll("button.photo").length === ' + (n0 + 1)
+      + ' && /Sending/.test(' + grid + '.innerText)', 10000, 'the card drawn again with the photo on its way');
+    going = await t.eval(high);
+  } finally { await t.dropUploads(false); }
+  await t.waitFor('!/Sending/.test(' + grid + '.innerText)', 30000, 'the photo gone up');
+  const gone = await t.eval(high);
+  assert(going === gone, 'the photos are ' + going + ' px high with one on its way and ' + gone + ' once it has gone');
+});
 
 pcheck('a card closed on a weak signal while its photos wait: nobody is told the server refused it, a part asked for meanwhile reaches the server, and once the photos have gone the card is closed there by itself, each photo once', async () => {
   const t = await sup();

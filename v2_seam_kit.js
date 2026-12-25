@@ -362,7 +362,7 @@ module.exports = function seamKit(o) {
       if (at.app === 'next') nextPage(at.root).forEach((s) => s.runInContext(c));
       else V2_PAGE.forEach((f) => script(path.join(at.root, 'v2', f)).runInContext(c));
       const get = (n) => vm.runInContext('typeof ' + n + ' === "undefined" ? undefined : ' + n, c);
-      ['DB', 'Sync', 'Cache', 'PullApply', 'S', 'App', 'Session', 'Kit', 'NextJob', 'NextMyWork', 'NextCounter', 'NextBusAdmin', 'NextFleet', 'NextCrew', 'NextTonight', 'NextPasses', 'Profile', 'Fuel']
+      ['DB', 'Sync', 'Cache', 'PullApply', 'S', 'App', 'Session', 'Kit', 'NextJob', 'NextMyWork', 'NextCounter', 'NextBusAdmin', 'NextFleet', 'NextCrew', 'NextTonight', 'NextPasses', 'Profile', 'Fuel', 'NextRoutes']
         .forEach((n) => { d[n] = get(n); });
       if (d.Kit) { d.Kit.toast = (x) => { d.toasts.push(typeof x === 'string' ? x : clone(x)); }; }
       /* What the app is told when the server turns a change down, written down before the app's own handler has it. */
@@ -499,10 +499,11 @@ module.exports = function seamKit(o) {
 
   /* ---------- the comparison ---------- */
   /* The server's own marks on a record: whose write it is, who was on a job card before (kept for the pull that takes it
-   * out of their My work) and when a part was last sent whole; no device reads the two. Putting one on is no correction,
-   * so a device that wrote last holds its copy as it sent it, the marks of the copy before included, until somebody
-   * writes the record again. */
-  const STAMPS = ['_by', '_byRole', '_org', '_createdBy', '_createdRole', 'prevAssignees', 'wholeAt'];
+   * out of their My work), when a part was last sent whole, counted and made, and which parts of a shelf count were not
+   * taken from it (_SERVER_ONLY in sync_server.py); no device reads these. Putting one on is no correction, so a device
+   * that wrote last holds its copy as it sent it, the marks of the copy before included, until somebody writes the record
+   * again. */
+  const STAMPS = ['_by', '_byRole', '_org', '_createdBy', '_createdRole', 'prevAssignees', 'wholeAt', 'countedAt', 'madeAt', 'untaken'];
   /* The server's copy of a record as this person is sent it: their own pull, their session. */
   async function sentTo(d, store, id) {
     const r = await row(store, id);

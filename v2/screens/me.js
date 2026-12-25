@@ -180,13 +180,13 @@
 
     // ---- block 2, check in / check out ---------------------------------
     meCheckIn: { en: 'Check in', hi: 'हाज़िरी लगाएं' },           // FROM i18n-hi.js line 15 (checkin)
-    meCheckOut: { en: 'Check out', hi: 'छुट्टी' },                // FROM i18n-hi.js line 15 (checkout)
+    meCheckOut: { en: 'Check out', hi: 'ड्यूटी खत्म' },                // FROM i18n-hi.js line 15 (checkout)
     meCheckingIn: { en: 'Checking in...', hi: 'हाज़िरी लग रही है…' },  // NEW, on his checkin (line 15)
-    meCheckingOut: { en: 'Checking out...', hi: 'छुट्टी लग रही है…' },  // NEW, on his checkout (line 15)
+    meCheckingOut: { en: 'Checking out...', hi: 'ड्यूटी खत्म हो रही है…' },  // NEW, on his checkout (line 15)
     // {0} is the time. A whole form, not a prefix glued on by the caller:
     // Hindi word order is not English word order.
     meCheckedAt: { en: 'Checked in at {0}', hi: '{0} पर हाज़िरी लगी' },  // NEW
-    meCheckedOutAt: { en: 'Checked out at {0}', hi: '{0} पर छुट्टी लगी' },  // NEW
+    meCheckedOutAt: { en: 'Checked out at {0}', hi: '{0} पर ड्यूटी खत्म हुई' },  // NEW
     meFace: { en: 'Take your photo', hi: 'फोटो' },               // FROM i18n-hi.js line 164 (drvPhotoBtn)
     meCheckFailed: { en: 'Not recorded. Try again.', hi: 'दर्ज नहीं हुआ। दोबारा कोशिश कीजिए।' },  // NEW, on his cbNotRecorded (line 268)
     /* Round 9, item 6 (round9-change-and-refuse-ui.md section 6): no photo, no record; no position, asked first (the
@@ -199,7 +199,7 @@
     // ---- block 3, the person's own attendance --------------------------
     meAttendance: { en: 'Your attendance', hi: 'हाज़िरी' },        // FROM i18n-hi.js line 17 (attendance)
     meIn: { en: 'In', hi: 'हाज़िरी' },  // FROM i18n-hi.js line 17 (attendance): the row says what was marked
-    meOut: { en: 'Out', hi: 'छुट्टी' },  // FROM i18n-hi.js line 15 (checkout)
+    meOut: { en: 'Out', hi: 'ड्यूटी खत्म' },  // FROM i18n-hi.js line 15 (checkout)
     meLate: { en: 'Late', hi: 'देर' },  // FROM i18n-hi.js line 140 (mpLate)
     meNoLocation: { en: 'Location not recorded', hi: 'लोकेशन नहीं' },  // FROM i18n-hi.js line 319 (gcNoLocation)
     // {0} is the distance in metres, grouped.
@@ -338,6 +338,12 @@
     // Said in the body BEFORE it is pressed, never after (§4.4 offline).
     mePinOffline: { en: 'Needs a connection. Try when there is signal.', hi: 'इसके लिए कनेक्शन चाहिए। सिग्नल आने पर कोशिश कीजिए।' },  // NEW
     mePinNew: { en: 'New PIN', hi: 'नया पिन' },  // FROM i18n-hi.js line 44 (renamePinNote)
+    mePinNow: { en: 'The PIN you use now', hi: 'अभी का PIN' },     // small rules, R2
+    // What became of a change the server did not make. "Not saved, try again" after a wrong PIN locks the sign-in too.
+    mePinWrong: { en: 'The PIN you use now is not right.', hi: 'अभी का PIN सही नहीं है।' },
+    mePinLocked: { en: 'Too many wrong PINs. Try again in {0} min.', hi: 'कई बार गलत PIN डाला गया। {0} मिनट बाद फिर कोशिश कीजिए।' },
+    mePinNo: { en: 'This PIN cannot be used. Choose another.', hi: 'यह PIN नहीं रखा जा सकता। दूसरा चुनिए।' },
+    mePinUnsure: { en: 'No answer came. The PIN may have changed. When asked to sign in, try the new PIN first, then the old one.', hi: 'जवाब नहीं आया। PIN शायद बदल चुका है। लॉगिन माँगा जाए तो पहले नया PIN डालिए, फिर पुराना।' },
     // Round 9, item 7 (round9-change-and-refuse-ui.md section 7): the old app's second box; its "PINs do not match" had no Hindi.
     mePinConfirm: { en: 'Confirm PIN', hi: 'पिन फिर से डालें' },  // NEW (draft)
     mePinMismatch: { en: 'The two PINs are not the same.', hi: 'दोनों पिन एक जैसे नहीं हैं।' },  // NEW (draft)
@@ -1631,7 +1637,7 @@
     const c = cacheMod();
     if (loading || !c || typeof c.load !== 'function') return null;
     loading = true;
-    return c.load(STORES).then(function () { loading = false; reread(); },
+    return c.load(STORES).then(function () { loading = false; if (c.landed) c.landed(reread); else reread(); },
                                function () { loading = false; });
   }
 
@@ -2194,7 +2200,8 @@
   }
 
   /* The PIN sheet. Two rules, and the first is this file's only handling of a
-   * secret: the digits are read from the field, handed to `Sync.setPin` and
+   * secret: the digits are read from the field, handed to `Sync.changePin`
+   * (and, where this device keeps a PIN, put in place of the kept one) and
    * never logged, never put in a toast and never written to a record. The
    * second is §4.2's: the sheet says it needs a connection BEFORE the person
    * fills it in, which is why the sentence is the first thing in the body.
@@ -2207,11 +2214,15 @@
     if (m.offline) { toast(say('mePinOffline'), 'warn'); return; }
     sheet(say('mePin'),
       '<p class="photos-hint">' + esc(say('mePinOffline')) + '</p>'
+      /* The one they use now: the server asks for it, so that whoever holds an unlocked phone cannot take the login. */
+      + '<label class="num"><span class="num-l">' + esc(say('mePinNow')) + '</span>'
+      + '<input class="field num-in" id="me-pin-now" type="text" inputmode="numeric" pattern="[0-9]*"'
+      + ' autocomplete="off" enterkeyhint="done" maxlength="4" data-kind="whole"></label>'
       + '<label class="num"><span class="num-l">' + esc(say('mePinNew')) + '</span>'
       + '<input class="field num-in" id="me-pin" type="text" inputmode="numeric" pattern="[0-9]*"'
       + ' autocomplete="off" enterkeyhint="done" maxlength="4" data-kind="whole">'
       + '<span class="num-h">' + esc(say('mePinFourDigits')) + '</span></label>'
-      // Round 9, item 7: typed twice, as the old app asks it. Neither app nor the server asks for the current PIN.
+      // Round 9, item 7: typed twice, as the old app asks it.
       + '<label class="num"><span class="num-l">' + esc(say('mePinConfirm')) + '</span>'
       + '<input class="field num-in" id="me-pin2" type="text" inputmode="numeric" pattern="[0-9]*"'
       + ' autocomplete="off" enterkeyhint="done" maxlength="4" data-kind="whole" aria-invalid="false"></label>'
@@ -2232,25 +2243,48 @@
     }
   }
 
+  /* The PIN this device keeps for signing in without a signal (v2/login.js `creds`, which Saathi Next reads too): where
+     it keeps one for this person, the new one takes its place. */
+  function keepNewPin(id, pin) {
+    try {
+      const kept = JSON.parse(root.localStorage.getItem('creds') || '{}');
+      if (!kept || !Object.prototype.hasOwnProperty.call(kept, id)) return;
+      kept[id] = pin;
+      root.localStorage.setItem('creds', JSON.stringify(kept));
+    } catch (e) { /* the next sign-in with a signal keeps it */ }
+  }
+
+  function pinFailed(e) {
+    if (e && e.unsure) return say('mePinUnsure');
+    if (e && e.status === 403) return say('mePinWrong');
+    if (e && e.status === 429) return fill('mePinLocked', Math.max(1, Math.ceil((e.retryAfterSec || 60) / 60)));
+    if (e && e.status === 400) return say('mePinNo');
+    return say('meSaveFailed');
+  }
+
   function savePin(el) {
     const s = sync();
     const m = model();
     const u = user(m) || {};
+    const now = field('me-pin-now');
     const pin = field('me-pin');
-    if (!/^\d{4}$/.test(pin)) { toast(say('mePinFourDigits'), 'warn'); return; }
+    if (!/^\d{4}$/.test(now) || !/^\d{4}$/.test(pin)) { toast(say('mePinFourDigits'), 'warn'); return; }
     if (field('me-pin2') !== pin) { pinMismatch(true); return; }   // nothing sent
     pinMismatch(false);
-    if (!s || typeof s.setPin !== 'function' || !u.id || writing) return;
+    if (!s || typeof s.changePin !== 'function' || !u.id || writing) return;
     working(el, say('meSending'));
     writing = true;
-    Promise.resolve(s.setPin(u.id, pin)).then(function () {
+    Promise.resolve(s.changePin(now, pin)).then(function (r) {
       writing = false;
+      if (r && r.here) keepNewPin(u.id, pin);
       const V = overlay();
       if (V && typeof V.closeSheet === 'function') V.closeSheet();
       toast(say('mePinSaved'), 'ok');
-    }, function () {
+    }, function (e) {
       writing = false;
-      toast(say('meSaveFailed'), 'bad');
+      // The sheet is still up: the button is a button again.
+      if (el && el.removeAttribute) { el.removeAttribute('aria-disabled'); el.textContent = say('mePin'); }
+      toast(pinFailed(e), 'bad');
     });
   }
 

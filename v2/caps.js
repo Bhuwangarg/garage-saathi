@@ -190,6 +190,10 @@
     insurance: ['owner', 'supervisor', 'office'],
     people: ['owner', 'supervisor'],           // People tab (owner-weighted)
     bills: ['owner', 'supervisor', 'store'],   // Bills tab (store manages supplier bills)
+    // Marking a supplier's bill as paid is money leaving the business, so the
+    // storekeeper, who enters the bill, only sees what is owed (owner, 22 Dec).
+    // The server's MARK_PAID_ROLES is the boundary.
+    markPaid: ['owner', 'supervisor'],
     // Sheet-only actions in v1. These had no route of their own, so v1's
     // ROUTE_PERM never saw them — they had to be checked inside their own
     // functions. In v2 they are rows on a screen, so they are declared below.
@@ -210,6 +214,10 @@
     // server's BUS_TIMING_ROLES is the boundary; this gates the Saathi Next
     // entry row, desk place, trip sheet and both corrections.
     busTiming: ['owner', 'supervisor'],
+    // Putting right a bus's own reading that was typed too high (owner, 22 Dec).
+    // Everybody else can only raise it. The server's ODOMETER_ROLES is the
+    // boundary.
+    correctOdometer: ['owner'],
     /* 'mechanic' belongs in all three, and its absence made that login useless:
      * their nav carried a Store tab, their home screen listed their jobs and
      * their score — and every one of those taps bounced them back to the same
@@ -379,7 +387,7 @@
       // `bills` is the operational half of the split — managing the bill is
       // here, the spend total is Money's. `viewWarranty` survives as a flag on
       // a piece rather than the list nobody acted on (§5.2).
-      gates: ['issuePart', 'receiveStock', 'addPurchase', 'bills',
+      gates: ['issuePart', 'receiveStock', 'addPurchase', 'bills', 'markPaid',
               'manageComponents', 'viewWarranty', 'requestPart'],
     },
     money: {
@@ -522,6 +530,9 @@
     // drawn in Saathi Next only (docs/v2/plan/bus-timing-ui.md: "nothing in
     // v2/ draws this feature"), so no v2 screen uses the capability.
     busTiming: ['owner', 'supervisor'],
+    // The sheet that puts an odometer right is in Saathi Next only
+    // (docs/v2/plan/saathi-next-small-rules-ui.md, R4).
+    correctOdometer: ['owner'],
   };
 
   /* ---------------------------------------------------------------------- *

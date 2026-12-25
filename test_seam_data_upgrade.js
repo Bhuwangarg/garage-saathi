@@ -378,7 +378,7 @@ K.run([
       ['jobcards', 'j-note-up', 'mechanic', (d, id) => d.edit(id, (c) => { c.notes = 'release bearing too'; })],
       ['breakdowns', 'bd-su-early', 'supervisor', async (d, id) => d.ctx().write('breakdowns', Object.assign(await d.DB.get('breakdowns', id), { downtimeHours: 4 }))],
       ['vendors', 'v-su-early', 'storekeeper', async (d, id) => d.ctx().write('vendors', Object.assign(await d.DB.get('vendors', id), { phone: '9000000088' }))],
-      ['purchases', 'pu-su-early', 'storekeeper', async (d, id) => d.ctx().write('purchases', Object.assign(await d.DB.get('purchases', id), { paymentStatus: 'paid', paidAt: Date.now(), paidBy: d.uid }))],
+      ['purchases', 'pu-su-early', 'supervisor', async (d, id) => d.ctx().write('purchases', Object.assign(await d.DB.get('purchases', id), { paymentStatus: 'paid', paidAt: Date.now(), paidBy: d.uid }))],
     ];
     for (const [st, id, p, make] of say) {
       const d = set.B[p], a = await d.row(st, id);

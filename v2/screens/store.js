@@ -151,7 +151,8 @@
     stCountOffline: { en: 'This count saves on this phone and sends when there is signal.', hi: '' },
     stCountConfirm: { en: 'Save this count? {v} parts will be corrected.', hi: '' },
     stCountSaved: { en: 'Count saved. {v} parts corrected.', hi: '' },
-    stCountFailed: { en: 'Not sent. The count is saved on this phone. It will send when there is signal.', hi: '' },
+    // It said the count was saved on this phone, and nothing was: a count or a delivery is there whole or not at all (putAll).
+    stNotSaved: { en: 'Not saved. Try again.', hi: 'सेव नहीं हुआ। दोबारा कोशिश कीजिए।' },
     stModeBlind: { en: 'Count without the book showing (blind)', hi: '' },
     stModeFull: { en: 'Count with the book showing', hi: '' },
     stCountMode: { en: 'How will you count?', hi: '' },
@@ -1673,7 +1674,7 @@
         + '<button type="button" class="btn" data-act="stHandBill">' + esc(say('stHandBill')) + '</button>';
     } else {
       read = '<span data-receive-read>' + readHtml(m) + '</span>'
-        + draftHtml(r.draft, rowsOf(m, 'parts'), rowsOf(m, 'vendors'), rowsOf(m, 'purchases'));
+        + draftHtml(r.draft, rowsOf(m, 'parts'), rowsOf(m, 'vendors'), rowsOf(m, 'purchases'), can(m.role, 'markPaid'));
     }
     return '<div class="st-sheet" data-sheet="receive">' + head + '<div data-receive-photo>' + grid + '</div>' + read
       + '<button type="button" class="btn btn-primary st-wide" data-act="stReceiveSave"'
@@ -1867,7 +1868,8 @@
     return matched + (unmatched ? '<p class="st-step-h">' + esc(say('stUnmatched')) + '</p>' + unmatched : '');
   }
 
-  function draftHtml(d, parts, vendors, purchases) {
+  /* `mayPay`: Unpaid or Paid is the owner's and the supervisor's to say; a storekeeper's bill starts unpaid. */
+  function draftHtml(d, parts, vendors, purchases, mayPay) {
     var list = '<datalist id="st-vendors">', i;
     for (i = 0; i < arr(vendors).length; i++) {
       if (vendors[i] && !vendors[i]._deleted && vendors[i].name) list += '<option value="' + esc(vendors[i].name) + '">';
@@ -1885,10 +1887,10 @@
       + '<label class="num"><span class="num-l">' + esc(say('stAmount')) + '</span>'
       + '<input class="field num-in" type="text" inputmode="decimal" autocomplete="off"'
       + ' data-kind="money" data-field="stBillAmount" value="' + esc(String(d.total == null ? '' : d.total)) + '"></label>'
-      + '<label class="num"><span class="num-l">' + esc(say('stPayment')) + '</span>'
+      + (mayPay ? '<label class="num"><span class="num-l">' + esc(say('stPayment')) + '</span>'
       + '<select class="select" data-field="stBillPaid">'
       + '<option value="pending"' + (d.paid === 'paid' ? '' : ' selected') + '>' + esc(say('stUnpaid')) + '</option>'
-      + '<option value="paid"' + (d.paid === 'paid' ? ' selected' : '') + '>' + esc(say('stPaid')) + '</option></select></label>'
+      + '<option value="paid"' + (d.paid === 'paid' ? ' selected' : '') + '>' + esc(say('stPaid')) + '</option></select></label>' : '')
       + '<p class="st-step-h">' + esc(say('stLinesHead')) + '</p>'
       + '<div class="st-lines" data-receive-lines>' + linesHtml(d, parts) + '</div>'
       + '<button type="button" class="btn" data-act="stLineAdd">' + draw('add', 20) + ' ' + esc(say('stLineAdd')) + '</button>'
@@ -1908,11 +1910,11 @@
     var photos = typeof root.photoGrid === 'function'
       ? root.photoGrid(b.billPhoto ? [{ url: b.billPhoto }] : [], { capture: false }) : '';
     var paid = b.paymentStatus === 'paid';
-    var mark = (!paid && can(m.role, 'bills'))
+    var mark = (!paid && can(m.role, 'markPaid'))
       ? '<button type="button" class="btn st-wide" data-act="stMarkPaid" data-bill="' + esc(b.id) + '">'
         + esc(say('stMarkPaid')) + '</button>' : '';
-    // For the store role every field but the three payment ones is locked after
-    // entry (02 §4.4), and the reason is in words rather than a dead control.
+    // A saved bill's fields are locked: the owner and the supervisors may mark it
+    // paid and nothing else here, and the reason is in words, not a dead control.
     var locked = '<p class="st-sub">' + esc(say('stBillLocked')) + '</p>';
     return '<div class="st-sheet st-bill">' + photos
       + drow('stSupplier', String(b.supplier || ''))
@@ -2342,7 +2344,7 @@
     var c = root.Cache;
     if (loading || !c || typeof c.load !== 'function') return null;
     loading = true;
-    return c.load(STORES).then(function () { loading = false; reread(); },
+    return c.load(STORES).then(function () { loading = false; if (c.landed) c.landed(reread); else reread(); },
                                function () { loading = false; });
   }
 
@@ -2539,11 +2541,22 @@
     redraw();
   }
 
-  /* Saving a count writes audits FIRST, then the corrected parts, then one
-   * append-only ledger row per correction. The audit row first, because an
-   * interruption must leave a record of the count rather than silently
-   * corrected stock with nothing to explain it — the same ordering argument as
-   * the part issue, applied here. */
+  /* ONE SAVE, ONE TRANSACTION: all of it is on this device or none of it, and it is listed to be sent together. In the
+   * order given: where the device's store has no such write (an older copy of v2/db.js), one after another in that order.
+   * THE STOCK LINES COME BEFORE THE PARTS, and each record takes its stamp in that order: a part made on a bill has its
+   * first stock on it, and what is stamped later than the part is stock that came after (sync_server.py
+   * _in_first_count). */
+  async function putAll(entries) {
+    var d = root.DB;
+    if (typeof d.putMany === 'function') { await d.putMany(entries); return; }
+    for (var i = 0; i < entries.length; i++) await d.put(entries[i].store, entries[i].obj);
+  }
+  function entriesOf(store, rows) { return arr(rows).map(function (o) { return { store: store, obj: o }; }); }
+
+  /* Saving a count writes the audit, one append-only ledger row per correction
+   * and the corrected parts, all or none (putAll). The server sets a count by
+   * its ledger row and reads no number off the part, so a save that broke off
+   * before the row was a count nobody else ever saw. */
   function countWrites(s, parts, who, now) {
     var lines = [], updates = [], moves = [], i;
     var rows = sessionRows(s, parts, {});
@@ -2570,7 +2583,8 @@
         id: 'l-' + now.toString(36) + '-' + i.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
         partId: p.id, type: variance < 0 ? 'out' : 'in', qty: Math.abs(variance), jobId: null,
         reason: recordValue(variance < 0 ? 'stRecShortfall' : 'stRecSurplus'),
-        by: who && who.id ? who.id : null, at: now
+        by: who && who.id ? who.id : null, at: now,
+        counted: counted        // what was on the shelf: the server sets the book by it, whenever the line arrives
       });
     }
     /* Short and found are two numbers, never one net figure: a shelf that is
@@ -2608,14 +2622,12 @@
     session.saving = true;
     redraw();
     try {
-      await root.DB.put('audits', w.audit);
-      for (var i = 0; i < w.parts.length; i++) await root.DB.put('parts', w.parts[i]);
-      for (var j = 0; j < w.ledger.length; j++) await root.DB.put('ledger', w.ledger[j]);
+      await putAll(entriesOf('audits', [w.audit]).concat(entriesOf('ledger', w.ledger), entriesOf('parts', w.parts)));
     } catch (e) {
       // A typed count is never thrown away by a failure: the fields keep their
       // values and the message says what happened.
       session.saving = false;
-      toast(say('stCountFailed'), 'warn');
+      toast(say('stNotSaved'), 'bad');
       return redraw();
     }
     session = null;
@@ -2627,7 +2639,7 @@
   async function markPaid(el) {
     var id = el && el.getAttribute('data-bill');
     var m = state();
-    if (!can(m.role, 'bills') || !id || !root.DB) return;
+    if (!can(m.role, 'markPaid') || !id || !root.DB) return;
     var b = byId(rowsOf(m, 'purchases'), id);
     if (!b) return;
     /* Round 9, item 9: one question first, naming the supplier and the amount; Cancel writes nothing and leaves the
@@ -2641,7 +2653,7 @@
     if (!yes) return;
     var now = Date.now(), next = {}, k;
     for (k in b) if (Object.prototype.hasOwnProperty.call(b, k)) next[k] = b[k];
-    // The only three fields a non-manager may change after entry (02 §4.4).
+    // The only fields marking a bill paid changes (02 §4.4).
     next.paymentStatus = 'paid';
     next.paidAt = now;
     next.paidBy = m.user && m.user.id ? m.user.id : null;
@@ -2866,7 +2878,7 @@
       cur.updatedAt = now;
       moves.push({
         id: uidOf('l-', now) + '-' + i, partId: p.id, type: 'in', qty: qty, jobId: null,
-        reason: recordValue('stRecPurchase', { supplier: supplier }), by: by, at: now
+        reason: recordValue('stRecPurchase', { supplier: supplier }), rate: rate, by: by, at: now     // rate: the server works the average out from it
       });
     }
     var updates = [];
@@ -2913,26 +2925,18 @@
     }
     receive.working = true;
     if (el && 'textContent' in el) { el.textContent = say('stSaving'); el.setAttribute('aria-disabled', 'true'); }
+    if (!can(m.role, 'markPaid')) receive.draft.paid = 'pending';      // the choice is not theirs, whatever the draft holds
     var w = receiveWrites(receive.draft, rowsOf(m, 'parts'), rowsOf(m, 'vendors'), m.user, Date.now());
     var photo = arr(receive.photos)[0] || '';
     if (photo) w.purchase.billPhoto = photo;
     try {
-      if (w.vendor) await root.DB.put('vendors', w.vendor);
-      for (var n = 0; n < w.made.length; n++) {
-        var fresh = null;
-        for (var u = 0; u < w.parts.length; u++) if (w.parts[u].id === w.made[n].id) fresh = w.parts[u];
-        await root.DB.put('parts', fresh || w.made[n]);
-      }
-      await root.DB.put('purchases', w.purchase);
-      for (var i = 0; i < w.parts.length; i++) {
-        var isNew = false;
-        for (var j = 0; j < w.made.length; j++) if (w.made[j].id === w.parts[i].id) isNew = true;
-        if (!isNew) await root.DB.put('parts', w.parts[i]);
-      }
-      for (var k = 0; k < w.ledger.length; k++) await root.DB.put('ledger', w.ledger[k]);
+      // a part made on this bill that got no stock on it is saved as it was made
+      var bare = w.made.filter(function (p) { return !w.parts.some(function (q) { return q.id === p.id; }); });
+      await putAll(entriesOf('ledger', w.ledger).concat(entriesOf('vendors', w.vendor ? [w.vendor] : []), entriesOf('purchases', [w.purchase]),
+                                                   entriesOf('parts', w.parts.concat(bare))));
     } catch (e) {
       receive.working = false;
-      toast(say('stIssueFailed'), 'bad');
+      toast(say('stNotSaved'), 'bad');
       return repaintReceive();
     }
     if (/^data:/i.test(photo) && root.Sync && typeof root.Sync.queuePhoto === 'function') {
