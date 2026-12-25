@@ -76,7 +76,7 @@ class Fake:
 
 
 pushed = []
-S.send_push = lambda title, body, url="/", roles=None: pushed.append((body, roles)) or 1
+S._alert = lambda kind, rec, by=None: pushed.append((kind, rec["id"], by)) or 1
 fake = Fake()
 code, res = S.report_ai_tick(call=fake)
 r = rows("reportai")
@@ -90,8 +90,9 @@ check("a photo-only report sends the photo", any(b["type"] == "image" for p in f
 check("the draft is kept: trade, priority, cause, checks (max 3), parts",
       r["ra-dr-1"]["trade"] == "Brakes" and r["ra-dr-1"]["priority"] == "high" and len(r["ra-dr-1"]["checks"]) == 3
       and r["ra-dr-1"]["parts"][0]["name"] == "Brake pad set" and r["ra-dr-1"]["repeat"])
-check("an unsafe bus alerts the owner and supervisor at once", res["unsafe"] == 1 and pushed and "RJ14PB1218" in pushed[0][0]
-      and pushed[0][1] == ("owner", "supervisor"))
+# CHANGED ON PURPOSE (saathi-next-follow-up-ui.md section 5): of the report itself, and nobody is left out of it. Who that
+# is, and what it says, is test_alerts.py's.
+check("an unsafe bus alerts the owner and supervisor at once", res["unsafe"] == 1 and pushed == [("maybeUnsafe", "dr-1", None)])
 check("nothing is drafted twice", S.report_ai_tick(call=Fake())[1]["drafted"] == 0)
 
 put("driverreports", {"id": "dr-1", "busId": "b1", "driverId": "d1", "category": "Brakes", "status": "open",

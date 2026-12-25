@@ -105,6 +105,18 @@ check("the driver's copy carries no facts", set(mine[0]) == {"week", "hi", "en",
 S.coach_decide({"id": "u-o", "role": "owner"}, {"id": "co-%s-c-gop" % week, "decision": "skip"})
 check("a skipped note never reaches the conductor", S.my_coaching("u-gop")["notes"] == [])
 check("one crew member never sees another's", all(n["week"] == week for n in S.my_coaching("u-ram")["notes"]) and S.my_coaching("u-idle")["notes"] == [])
+# A line that repeats a passenger's phone number, approved as it was (saathi-next-follow-up-ui.md section 3).
+note = rows("coachai")["co-%s-d-ram" % week]
+put("coachai", dict(note, hi=dict(note["hi"], tip="98290 12345 पर फ़ोन करें, 3 दिन में"), en=dict(note["en"], good="Rang 9829012345 from seat 21")))
+mine = S.my_coaching("u-ram")["notes"]
+check("a phone number in an approved note is covered for the driver, in both languages, and a short number is not",
+      mine[0]["hi"]["tip"] == "•••• पर फ़ोन करें, 3 दिन में" and mine[0]["en"]["good"] == "Rang •••• from seat 21"
+      and mine[0]["hi"]["fix"] == "घाट पर गति कम रखें")
+read, store_rows = [], S._store_rows
+S._store_rows = lambda *a, **k: (lambda got: (read.append(sorted(got)), got)[1])(store_rows(*a, **k))
+S.my_coaching("u-ram")
+S._store_rows = store_rows
+check("and nobody else's notes are read for it", len(rows("coachai")) > 1 and read == [["co-%s-d-ram" % week]])
 check("phones are not sent the drafts", S.redact_for({"id": "u-ram", "role": "driver"},
       {"store": "coachai", "id": "co-%s-d-ram" % week, "data": rows("coachai")["co-%s-d-ram" % week]}) is None)
 check("no phone may write them", not S.may_write("crewmanager", "coachai"))

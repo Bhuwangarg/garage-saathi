@@ -65,7 +65,7 @@ class Fake:
 
 
 pushed = []
-S.send_push = lambda title, body, url="/", roles=None: pushed.append((title, body, roles)) or 1
+S._alert = lambda *a, **k: pushed.append(a) or 1
 
 code, res = S.digest_tick(call=Fake(), now=to + 3 * H)
 check("not before Monday 07:00", res["written"] is False and "07:00" in res["why"])
@@ -81,7 +81,8 @@ check("gate checks: the buses with none", f["gate_checks_last_week"]["no_check_c
 d = rows("digest")["dg-" + week]
 check("kept: headline, Hindi headline, sections (empty lines dropped), at most 3 actions",
       d["hi"] == "मरम्मत पर ₹4,000" and d["sections"][0]["lines"] == ["₹4,000 repairs"] and len(d["actions"]) == 3)
-check("owner and supervisor get a push with the headline", pushed and pushed[0][2] == ("owner", "supervisor") and "₹4,000" in pushed[0][1])
+# CHANGED ON PURPOSE (saathi-next-follow-up-ui.md section 5): alerts are for a bus at the gate or not safe to drive.
+check("nobody's phone is alerted of it: it waits in the app", pushed == [] and not hasattr(S, "send_push"))
 check("written once a week", S.digest_tick(call=Fake(), now=to + 9 * H)[1]["why"] == "already written")
 check("the owner's Write now rewrites it", S.digest_tick(force=True, call=Fake(), now=to + 9 * H)[1]["written"])
 

@@ -201,13 +201,14 @@ push(DRV, "gatechecks", dict(g, pastDecisions=[], sentAt=1))
 check("...nor by the driver, nor when it went to the office",
       [stored("gc-4").get(k) for k in ("pastDecisions", "sentAt")] == [g["pastDecisions"], g["sentAt"]])
 
-# The office alert fires once, when a check first goes to the office.
+# The office is alerted once, when a check first goes to the office. CHANGED ON PURPOSE (saathi-next-follow-up-ui.md
+# section 5): of what, and by whom, who is then not told. What it says and to which phones is test_alerts.py's.
 sent = []
-S.send_push = lambda title, body, url="/", roles=None: sent.append((title, body)) or 1
+S._alert = lambda kind, rec, by=None: sent.append((kind, rec["regNo"], by)) or 1
 g3 = dict(base, id="gc-3")
 push(DRV, "gatechecks", g3)
 push(DRV, "gatechecks", dict(stored("gc-3"), items=fail, status="awaiting"))
-check("office is alerted when a bus waits at the gate", len(sent) == 1 and "RJ09PA6141" in sent[0][0] and "ac" in sent[0][1])
+check("office is alerted when a bus waits at the gate", sent == [("waiting", "RJ09PA6141", DRV["id"])])
 push(DRV, "gatechecks", stored("gc-3"))
 check("…and not again on a re-push", len(sent) == 1)
 
