@@ -207,6 +207,8 @@ PORT_VARS = {
     "test_next_arrivals_browser.js": "NEXTARRIVE_PORT",
     # The small rules walked through on phones and at the desk (25 Dec 2026).
     "test_next_small_rules_browser.js": "NEXTSMALL_PORT",
+    # The five follow-up features walked through on two phones: sent back, put away, the crew's own pages, challans, alerts.
+    "test_next_follow_up_browser.js": "NEXTFU_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is
