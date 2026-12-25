@@ -6716,8 +6716,10 @@ def _sent_again(store, data, stored, seen, actor):
     if store == "meta" and str(stored.get("key")).startswith(_AWAY):    # whoever wrote it since: the press has had its say
         return _tap_known(data, stored) and not data.get("_deleted")
     if store == "driverreports" and stored.get("_createdBy") == actor["id"]:
-        return (data.get("status") == "open" and not data.get("jobId")      # as filed; what became of it since is not in it
-                and _same_except(stored, data, ("status", "jobId", "resolvedAt")))
+        # As filed; what became of it since is not in it. A tick that is none was not kept, so the sending still has it.
+        odd = () if data.get("unsafe") is True or stored.get("unsafe") else ("unsafe",)
+        return (data.get("status") == "open" and not data.get("jobId")
+                and _same_except(stored, data, ("status", "jobId", "resolvedAt") + odd))
     if stored.get("_by") != actor["id"]:
         return False
     if store == "gatechecks":
