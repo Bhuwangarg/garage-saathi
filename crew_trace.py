@@ -237,7 +237,14 @@ def resolve(item, ctx):
     return out
 
 
-_LONG_NUMBER = re.compile(r"\d[\d\s-]{5,}\d")
+# A phone number however it is written: 98290 33333, 98290-33333, and with a dot, a stroke, a comma, brackets or a long dash
+# between its parts. With those it takes nine digits, so that a day (25/12/2026) and an amount (1,20,000) stay readable.
+_LONG_NUMBER = re.compile(r"\d(?:[\s-]*\d){6,}|\d(?:[\s\-\u2010-\u2015\u2212./,()_*+\u00b7]{0,3}\d){8,}")
+
+
+def covered(text):
+    """What a passenger said, or a line about it, with every phone number in it covered: a crew member reads neither."""
+    return _LONG_NUMBER.sub("••••", text) if isinstance(text, str) else text
 
 
 def crew_copy(review, trace, ai=None):
@@ -245,11 +252,11 @@ def crew_copy(review, trace, ai=None):
     it. No PNR, seat or boarding time; a long number in the text (a phone) is masked."""
     return {"id": review.get("id"), "stars": review.get("stars"),
             "date": (review.get("boardAt") or "")[:10], "source": review.get("source") or "",
-            "dest": review.get("dest") or "", "comment": _LONG_NUMBER.sub("••••", review.get("comment") or ""),
+            "dest": review.get("dest") or "", "comment": covered(review.get("comment") or ""),
             "tags": list(review.get("tags") or []), "regNo": ((trace.get("bus") or {}).get("regNo")) or "",
             # Claude's reading of whose fault it was (review_ai.py), when there is one.
-            **({"faults": list(ai.get("faults") or []), "topics": list(ai.get("topics") or []), "hi": ai.get("hi") or "",
-                "en": ai.get("en") or ""} if ai else {})}
+            **({"faults": list(ai.get("faults") or []), "topics": list(ai.get("topics") or []),
+                "hi": covered(ai.get("hi") or ""), "en": covered(ai.get("en") or "")} if ai else {})}
 
 
 def index_by_crew(reviews, ctx, since, ai=None):

@@ -107,7 +107,7 @@ check("a skipped note never reaches the conductor", S.my_coaching("u-gop")["note
 check("one crew member never sees another's", all(n["week"] == week for n in S.my_coaching("u-ram")["notes"]) and S.my_coaching("u-idle")["notes"] == [])
 # A line that repeats a passenger's phone number, approved as it was (saathi-next-follow-up-ui.md section 3).
 note = rows("coachai")["co-%s-d-ram" % week]
-put("coachai", dict(note, hi=dict(note["hi"], tip="98290 12345 पर फ़ोन करें, 3 दिन में"), en=dict(note["en"], good="Rang 9829012345 from seat 21")))
+put("coachai", dict(note, hi=dict(note["hi"], tip="98290 12345 पर फ़ोन करें, 3 दिन में"), en=dict(note["en"], good="Rang 98290.12345 from seat 21")))
 mine = S.my_coaching("u-ram")["notes"]
 check("a phone number in an approved note is covered for the driver, in both languages, and a short number is not",
       mine[0]["hi"]["tip"] == "•••• पर फ़ोन करें, 3 दिन में" and mine[0]["en"]["good"] == "Rang •••• from seat 21"
