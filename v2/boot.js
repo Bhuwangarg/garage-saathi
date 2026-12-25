@@ -1272,6 +1272,9 @@
      * and never under a field that has the cursor (audit A4) nor under a press. It takes nothing, so nobody can ask it
      * for a move. */
     redraw: function () { redraw(); },
+    /* A screen's own drawing of what it has just read (Cache.landed): at once, or, under a press or a field that has the
+     * cursor, as a background redraw, which waits. */
+    drawRead: function (draw) { if (pressing() || (S.user && editing())) redraw(); else draw(); },
     // Test seam only (round 2b), the shape of `Shell._reset`: the page's half of a move to a new build, without the
     // rest of the boot; and what a press is. Nothing in the app reads these.
     _watchBuild: watchBuild,

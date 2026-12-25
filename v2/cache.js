@@ -461,6 +461,15 @@
     return unscoped;
   }
 
+  /* Every screen reads its own stores when the frame mounts it (load() in each) and draws itself again when they are in.
+   * Nobody pressed for that drawing, so it is the frame's to allow (v2/boot.js, drawRead). Each screen drew it straight
+   * away: on a slow PC it came up to a second after the person had pressed the search box of a screen just opened, and
+   * the cursor went with the old box (25 Dec 2026: test_v2_find_browser.js, six at once, 24 runs of 24). */
+  function landed(draw) {
+    const b = root && root.Boot;
+    if (b && typeof b.drawRead === 'function') b.drawRead(draw); else draw();
+  }
+
   /* Drop history older than this device keeps.
    *
    * One transaction per store rather than one per row — see `DB.pruneBefore` for
@@ -487,6 +496,7 @@
     KEEP_THROUGH_REBUILD: KEEP_THROUGH_REBUILD,
     OWNER_KEY: OWNER_KEY,
     load: load,
+    landed: landed,
     prune: prune,
     reads: function () { return reads; },
     storeSig: storeSig,
