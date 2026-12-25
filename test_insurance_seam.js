@@ -81,6 +81,7 @@ K.run([
       bus('b8', [paper('IN-8', NOW_ON)]), policy('b8', 'IN-8', NOW_ON), bus('b9', [paper('IN-9', NOW_ON)], { crewPhone: '9000000099' }), policy('b9', 'IN-9', NOW_ON),
       bus('c1', [paper('IN-C1', NOW_ON)]), policy('c1', 'IN-C1', NOW_ON), bus('c2', [paper('IN-C2', NOW_ON)]), policy('c2', 'IN-C2', NOW_ON),
       bus('c3', [paper('IN-C3', NOW_ON)]), policy('c3', 'IN-C3', NOW_ON),
+      ...['d1', 'd2', 'd3', 'd4'].flatMap((id) => [bus(id, [paper('IN-' + id, NOW_ON)]), policy(id, 'IN-' + id, NOW_ON)]),
       { store: 'incidents', id: 'inc-1', at: Date.now() - 3600000, data: { type: 'accident', busId: 'b5', at: Date.now() - 7200000, note: 'hit a gate', photos: [] } }]);
     const office = await K.makeUser('Test Office', 'office');
     for (const [k, uid] of [['owner', 'u-owner'], ['sup', 'u-sup'], ['office', office]]) { D[k] = K.device(k); await D[k].open(); await D[k].signIn(uid); }
@@ -268,5 +269,34 @@ K.run([
     D.owner.online(); await D.owner.sync(); await D.office.sync();
     const t = await term('c2', LATER);
     check('the policy with the new day has it', t && t.premium === 48000 && !t._deleted && (await term('c2'))._deleted === true, t);
+  }],
+  /* The office's save of a policy is two records, the bus and the policy, and with a document the policy goes in a push of its
+   * own. Somebody had moved the same paper first: the bus was refused, and the policy of the other day stayed, on no bus. */
+  ['9c. the office puts a last day right with no signal, or renews, after somebody at the desk has done it with another day', async () => {
+    const OTHER = day(32), NEXT = day(395), again = day(396);
+    const renew = (d, id, number, expiry) => Insure(d).save({ mode: 'renew', busId: id, vals: { insurer: '', newInsurer: '', number, start: LATER, expiry, premium: '61000', idv: '900000', cover: 'comp', doc: null } });
+    D.office.offline();
+    await correct(D.sup, 'd1', { expiry: LATER }); await correct(D.sup, 'd2', { expiry: LATER }); await renew(D.sup, 'd3', 'IN-d3', NEXT);
+    await correct(D.sup, 'd4', { expiry: LATER }); await D.sup.sync();
+    await sleep(20);
+    await correct(D.office, 'd1', { expiry: OTHER });
+    await correct(D.office, 'd2', { expiry: OTHER, number: 'IN-d2 B', doc: inHand(pdf('the policy of d2')) });
+    await renew(D.office, 'd3', 'IN-d3', again);
+    await renew(D.office, 'd4', 'NEW-d4', NEXT);                                    // a renewal under a number of its own is no other day of that paper
+    D.office.online();
+    await ticks(D.office, async () => !D.office.Sync.info().pending); await allSync();
+    const live = async (id) => (await K.rows('policies')).filter((p) => p.busId === id && !p._deleted).map((p) => p.id.slice(-10)).sort();
+    check('put right twice: the first one stands, on the bus and as its one policy', JSON.stringify([await papers('d1'), await live('d1')]) === JSON.stringify([['IN-d1 ' + LATER], [LATER]]), [await papers('d1'), await live('d1')]);
+    check('the same with a new number and a document, which come after the bus', JSON.stringify([await papers('d2'), await live('d2')]) === JSON.stringify([['IN-d2 ' + LATER], [LATER]]), [await papers('d2'), await live('d2')]);
+    check('renewed twice under one number: the first renewal, and the policy before it', JSON.stringify([await papers('d3'), await live('d3')]) === JSON.stringify([['IN-d3 ' + NEXT], [NOW_ON, NEXT].sort()]), [await papers('d3'), await live('d3')]);
+    check('a renewal under its own number is taken', JSON.stringify([(await papers('d4')).sort(), await live('d4')]) === JSON.stringify([['IN-d4 ' + LATER, 'NEW-d4 ' + NEXT].sort(), [LATER, NEXT].sort()]), [await papers('d4'), await live('d4')]);
+    const told = D.office.Sync.refused(), wanted = [['d1', OTHER], ['d2', OTHER], ['d3', again]].flatMap(([id, d]) => ['buses|' + id, 'policies|po-' + id + '-' + d]);
+    check('and the office is told of the three, the bus and its policy, as of any change that somebody else had made first (next/insurewords.js makes one line of the two)',
+      JSON.stringify(told.map((r) => r.key).sort()) === JSON.stringify(wanted.sort()) && told.every((r) => r.reason === 'stale-unresolved'), told);
+    for (const r of told) await D.office.Sync.discard(r.key);
+    await allSync();
+    await allRead('let go of: everybody reads the first', 'd1', { till: LATER });
+    await allRead('and of the renewal', 'd3', { till: NEXT, premium: 61000 });
+    check('nothing of theirs is left on that phone', !(await D.office.DB.all('policies')).some((p) => !p._deleted && [OTHER, again].indexOf(p.id.slice(-10)) >= 0), (await D.office.DB.all('policies')).map((p) => p.id));
   }],
 ]);

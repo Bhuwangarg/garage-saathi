@@ -7785,7 +7785,10 @@ def push(records, actor=None):
             # record as it stands under (kept below) is a request given up on the way, landing behind the next.
             late = bool(actor and not said and not paired and _took(heard, actor["id"], ["", upd]))
             if (actor and store == "policies" and isinstance(data, dict) and not data.get("_deleted")
-                    and _retired_unseen(existing, base, upd, row, said, heard, actor)):
+                    and (_retired_unseen(existing, base, upd, row, said, heard, actor)
+                         # who may write the whole bus has the last word on its papers
+                         or (not may_write(actor["role"], "buses") and (row is None or not existing or existing.get("_deleted"))
+                             and insurance_rules.left_behind(data, _store_row(c, "buses", data.get("busId")))))):
                 rejected += 1
                 refused.append(_stale_refusal(store, rid, row, actor))
                 continue

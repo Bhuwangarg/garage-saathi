@@ -29,6 +29,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import claim_mail  # noqa: E402
 import insurance_rules as R  # noqa: E402
 
 fails = []
@@ -585,6 +586,43 @@ check("an unchanged stored PDF photo is not refused",
 check("a .jpg photo is accepted",
       R.paper_pdf_problem([paper("https://files.example/" + HEX + ".jpg")], [paper(None)]) is None)
 check("no docs at all is no problem", R.paper_pdf_problem(None, None) is None)
+
+# ------------------------------------------------------------------ 7. the policy of a change the bus was refused
+print("\n7. The office corrects or renews a policy, and somebody has moved the same paper meanwhile")
+# local midnight in India, as the app writes a paper's day: 18:30 the evening before in UTC
+IST_DAY = lambda day: claim_mail.day_ms(day) - 5.5 * 3600000
+
+
+def has(*papers):
+    return {"id": "B1", "docs": [{"type": t, "number": n, "expiry": e, **({"removedAt": 1} if off else {})}
+                                 for t, n, e, off in [(p + (False,))[:4] if len(p) < 4 else p for p in papers]]}
+
+
+A, B, C = "2027-03-31", "2027-04-02", "2027-04-01"           # the day it had, the one the office typed, somebody else's
+fixes, renews = policy(expiry=B, correctedFrom="po-B1-" + A), policy(expiry=B, renews="po-B1-" + A)
+moved = has(("Insurance", "AB12/34", IST_DAY(C)))
+check("corrected to another day meanwhile: left behind", R.left_behind(fixes, moved) is True)
+check("renewed under the same number meanwhile: left behind", R.left_behind(renews, moved) is True)
+check("a day kept as text is the same day", R.left_behind(fixes, has(("Insurance", "ab 12/34", C))) is True
+      and R.left_behind(fixes, has(("Insurance", "ab 12/34", B))) is False)
+check("the bus has taken the change: the policy goes with it", R.left_behind(fixes, has(("Insurance", "AB12/34", IST_DAY(B)))) is False
+      and R.left_behind(renews, has(("Insurance", "AB12/34", IST_DAY(B)))) is False)
+check("the bus has not come yet: nothing is known", R.left_behind(fixes, has(("Insurance", "AB12/34", IST_DAY(A)))) is False
+      and R.left_behind(renews, has(("Insurance", "AB12/34", IST_DAY(A)))) is False)
+check("a paper that is marked removed is no paper", R.left_behind(fixes, has(("Insurance", "AB12/34", IST_DAY(B), True),
+                                                                             ("Insurance", "AB12/34", IST_DAY(C)))) is True)
+other = dict(fixes, number="NEW/1")
+check("its number corrected too, and the paper it was has moved: left behind", R.left_behind(other, moved) is True)
+check("...has not moved, or has the new number by now: not",
+      R.left_behind(other, has(("Insurance", "AB12/34", IST_DAY(A)))) is False
+      and R.left_behind(other, has(("Insurance", "AB12/34", IST_DAY(A), True), ("Insurance", "NEW/1", IST_DAY(B)))) is False)
+check("a renewal under a number of its own is a paper more", R.left_behind(dict(renews, number="NEW/1"), moved) is False)
+check("another paper of the bus says nothing of the insurance",
+      R.left_behind(fixes, has(("Fitness", "AB12/34", IST_DAY(C)), ("Insurance", "AB12/34", IST_DAY(B)))) is False)
+check("a policy typed in for the first time comes from nowhere", R.left_behind(policy(expiry=B), moved) is False)
+check("nor does a mark, nor one whose bus is not there, nor one that names another bus's policy",
+      not R.left_behind(mark("off", correctedFrom="po-B1-" + A), moved) and not R.left_behind(fixes, None)
+      and not R.left_behind(fixes, {"_deleted": True}) and not R.left_behind(dict(fixes, correctedFrom="po-B2-" + A), moved))
 
 print("\nRESULT: " + ("ALL PASS" if not fails else "%d FAILED -> %s" % (len(fails), fails)))
 sys.exit(1 if fails else 0)
