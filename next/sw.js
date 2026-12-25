@@ -618,3 +618,33 @@ self.addEventListener('fetch', (event) => {
   if (how === FRESH) { event.respondWith(fresh(req)); return; }
   event.respondWith(file(event, req, url, how).catch(() => fetch(req)));
 });
+
+/* ALERTS (saathi-next-follow-up-ui.md section 5). The server sends {title, body, event, id, url, tag}. The two alerts of
+ * one gate check share a tag, so "held" takes the place of "waiting", and it sounds again. */
+self.addEventListener('push', (event) => {
+  let m = null;
+  try { m = event.data.json(); } catch (e) { /* not ours, or nothing: still one alert, as the browser demands */ }
+  m = m || {};
+  const o = { body: String(m.body || ''), icon: '/icons/icon-192.png', data: { event: m.event, id: m.id, url: m.url } };
+  if (m.tag) { o.tag = String(m.tag); o.renotify = true; }
+  event.waitUntil(self.registration.showNotification(String(m.title || 'Garage Saathi'), o));
+});
+
+/* A tap opens Saathi Next and nothing else. This worker may control the whole site, where the older apps live too: only
+ * a window of this app is brought forward ("/" is one only where the server's own address for the tap says "/"). An open
+ * window is told what was tapped and keeps what is typed in it; with none, the app is opened with it in the address. */
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const d = event.notification.data || {};
+  const atRoot = String(d.url || '').indexOf('/?') === 0;
+  const ours = (p) => p === DIR || p === DIR + 'index.html' || p === '/next' || (atRoot && p === '/');
+  const to = new URL(atRoot ? '/' : DIR, HERE);
+  if (d.event && d.id) { to.searchParams.set('open', d.event); to.searchParams.set('id', d.id); }
+  event.waitUntil((async () => {
+    const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const w = open.find((c) => ours(new URL(c.url).pathname));
+    if (!w) { await self.clients.openWindow(to.href); return; }
+    w.postMessage({ type: 'gs-alert', event: d.event, id: d.id });
+    await w.focus().catch(() => {});        // told already: a browser that will not raise it has still opened the sheet
+  })());
+});
