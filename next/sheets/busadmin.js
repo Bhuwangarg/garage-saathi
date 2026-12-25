@@ -1314,7 +1314,9 @@ var NextBusAdmin = (function (root) {
       }
       var min = firstDay(rowsOf(ctx, 'fuel')), now = ctx.now(), since = NF.loggedAt(rec);
       var changed = isNum(rec.updatedAt) && isNum(since) && rec.updatedAt > since + 600000;
-      return pendingBadge(kind, id) + refusedHtml(refusedFor(kind, id)) +
+      var no = refusedFor(kind, id), more = root.App && root.App.slotGroup ? root.App.slotGroup('fuelEditMore', ctx, { kind: kind, id: id, rec: rec }) : '';
+      /* a change the server refused is not waiting to go: it is said as refused, and not as "Not sent yet" too */
+      return (no ? refusedHtml(no) : pendingBadge(kind, id)) +
         '<div class="k-group">' +
         K.field({ id: 'n4-day', label: W.t('n4FlFillDate'), type: 'date', value: v.day, min: min === null ? '' : ymd(min), max: ymd(now) }) +
         K.row({ act: 'dcPickBus', title: W.t('n4FlBusField'), right: { text: regOf(ctx, v.busId) }, sub: v.busId !== was.busId ? W.t('dcWas', [regOf(ctx, was.busId)]) : '', chevron: true }) +
@@ -1326,7 +1328,7 @@ var NextBusAdmin = (function (root) {
         '<div class="sh-gap"></div>' + fx.html() +
         '<p class="sh-fact">' + esc(NF.loggedText(cacheNow(), rec, now)) + '</p>' +
         (changed ? '<p class="sh-fact">' + esc(W.t('dcChanged', [agoOf(ctx, rec), whoLast(ctx, kind, rec)])) + '</p>' : '') +
-        (root.App && root.App.slotGroup ? root.App.slotGroup('fuelEditMore', ctx, { kind: kind, id: id, rec: rec }) : '') +
+        (more ? '<div class="sh-gap"></div>' + more : '') +
         '<div class="sh-gap"></div>' +
         K.group({ rows: [K.row({ act: 'dcRemove', control: 'fuel-remove', title: { html: '<span class="fl-danger">' + esc(W.t('dcRemove')) + '</span>' } })] });
     }
