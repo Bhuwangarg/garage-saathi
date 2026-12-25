@@ -15,7 +15,8 @@
  *     never inside open (round 8, item 4).
  *   - a closed card's days in the bay is turnaround(): out minus enter when it carries both, else closed minus created;
  *     a card with neither is unknown, and a mechanic with no known card has "—", not 0.
- *   - sent back is the sum of reworkCount (the old app's rejectJob count) over his cards.
+ *   - sent back is the entries of `reworks` that name him, on a card he may since have left; for a card he is on, also
+ *     what `reworkCount` has beyond the entries (the first app's button leaves no entry).
  *   - the window is 90 days. Open and away are standing now, so they are not windowed; sent back and days are counted
  *     over cards closed (else last touched) within the window. A card with no time at all is outside it: unknown is not
  *     zero, and it must not pull an average.
@@ -80,18 +81,25 @@ var NextWorkshop = (function (root) {
     return at === undefined ? null : at;
   }
 
+  /* The times a card was sent back with this mechanic on it. */
+  function backFor(c, userId) {
+    return (c.reworks || []).filter(function (r) { return r && r.crew && r.crew.indexOf(String(userId)) >= 0; });
+  }
+
   /* One mechanic's figures over `cards` (every card, the own-cards rule is the caller's). `days` is null when no card
      in the window has a known turnaround. */
   function figures(cards, userId, now) {
     var j = J(), e = { open: 0, away: 0, back: 0, days: null }, spanMs = 0, spans = 0;
+    function within(at) { return at !== null && now - at <= WINDOW_MS && at <= now + 86400000; }
     cards.forEach(function (c) {
+      backFor(c, userId).forEach(function (r) { if (within(num(r.at))) e.back++; });
       if (!j.onJob(c, userId)) return;
       if (j.inYard(c)) e.open++;
       else if (j.away(c) && !j.closed(c)) e.away++;
       var at = stamp(c);
-      if (at === null || now - at > WINDOW_MS || at > now + 86400000) return;
-      var rw = Number(c.reworkCount);
-      if (isFinite(rw) && rw > 0) e.back += rw;
+      if (!within(at)) return;
+      var beyond = Number(c.reworkCount) - ((c.reworks && c.reworks.length) || 0);
+      if (isFinite(beyond) && beyond > 0) e.back += beyond;
       var span = turnaround(c);
       if (span !== null) { spanMs += span; spans++; }
     });
@@ -111,7 +119,8 @@ var NextWorkshop = (function (root) {
   /* The signed-in mechanic's own three figures, from the cards the own-cards rule lets him see. */
   function myFigures(cache, me, now) {
     var j = J(), c = cache || {};
-    var mine = live(c.jobcards).filter(function (x) { return j.guard(x, me); });
+    /* and a card he has left, for the times it was sent back while he was on it: nothing else of it counts */
+    var mine = live(c.jobcards).filter(function (x) { return j.guard(x, me) || backFor(x, me.id).length > 0; });
     return figures(mine, me.id, now);
   }
 

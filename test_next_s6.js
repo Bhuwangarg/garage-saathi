@@ -132,6 +132,19 @@ test('sorted by open, most first, then name; a mechanic with no card is still li
   assert.deepStrictEqual(Object.keys(b[0]).sort(), ['away', 'back', 'days', 'id', 'name', 'open'], 'no score, rank or total field');
 });
 
+test('sent back: the entries count for who was on the job then, also on a card he has left; what the first app counted beyond them, for who is on it now', () => {
+  const entry = (crew, at) => ({ id: 'rw-' + at, crew, at });
+  const left = Object.assign({}, CACHE, { jobcards: [
+    card('r1', ['u-b'], { reworks: [entry(['u-a'], NOW - DAY), entry(['u-a'], NOW - 100 * DAY)], reworkCount: 2 }),
+    card('r2', ['u-c'], { status: 'done', closedAt: NOW - DAY, reworks: [entry(['u-c'], NOW - 2 * DAY)], reworkCount: 3 })
+  ] });
+  const by = {};
+  WS.board(left, NOW).forEach((m) => { by[m.id] = m; });
+  assert.deepStrictEqual([by['u-a'].back, by['u-b'].back, by['u-c'].back], [1, 0, 3], 'u-a was on r1 (the old entry is outside 90 days); u-b took it over; u-c: one entry and two more from the first app');
+  assert.strictEqual(WS.myFigures(left, { id: 'u-a', role: 'mechanic' }, NOW).back, 1, 'his own score counts the card he has left');
+  assert.strictEqual(WS.myFigures(left, { id: 'u-a', role: 'mechanic' }, NOW).open, 0, 'and nothing else of it');
+});
+
 /* ------------------------------------------------------------------ 2. my score */
 
 test('my score: the mechanic\'s own three figures, and no other mechanic anywhere in it', () => {

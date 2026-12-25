@@ -754,6 +754,125 @@ test('a mechanic\'s cards, and a job card opened from a link, while the first co
   first.bothWays(sheet('job', { id: 'j1' }, NONE), { whole: () => [W.t('flJNotFound')] });
 });
 
+/* ------------------------------------------------------------------ a poor repair goes back (follow-up UI section 1) */
+
+/* the two sentences the job card borrows: inbox.js registers them, and is not loaded here */
+realRegister.call(global.W, {
+  n4NotSaved: { en: 'Not saved. Try again.', hi: 'सेव नहीं हुआ। फिर कोशिश करें।' },
+  n4SavedPhone: { en: 'Saved on this phone. It will send when there is a signal.', hi: 'इस फ़ोन पर सेव हुआ। सिग्नल मिलने पर चला जाएगा।' }
+});
+
+const closedCard = (over) => Object.assign({}, jobcards[0], {
+  status: 'verified', enterAt: NOW - 9 * DAY, createdAt: NOW - 9 * DAY, startAt: NOW - 8 * DAY, completeAt: NOW - 7 * DAY, outAt: NOW - 5 * DAY,
+  closedAt: NOW - 6 * DAY, closedBy: 'u-sup', verifiedBy: 'u-own', verifiedAt: NOW - 6 * DAY + HR, labourHours: 3, _closedHere: 'u-sup',
+  beforePhotos: ['b1', 'b2'], afterPhotos: ['a1', 'a2']
+}, over || {});
+const sentCard = (over) => { const c = closedCard(over); Job.sendBack(c, 'clutch still slips', { id: 'u-sup' }, NOW - DAY); return c; };
+const withCard = (c) => Object.assign({}, CACHE, { jobcards: [c] });
+
+/* the sheet jobRework as a press on its button finds it */
+function reworkOn(card, typed, ctxOver) {
+  DBX.stores = { jobcards: { [card.id]: JSON.parse(JSON.stringify(card)) } };
+  let click = null;
+  const box = { value: typed }, err = { hidden: true }, word = { textContent: '' }, attrs = { 'data-act': 'rwSave' }, r = { closed: 0, box, err };
+  const b = { getAttribute: (k) => (k in attrs ? attrs[k] : null), setAttribute: (k, v) => { attrs[k] = String(v); }, removeAttribute: (k) => { delete attrs[k]; },
+    closest: () => b, parentElement: null, querySelector: () => word };
+  const el = { addEventListener: (type, fn) => { if (type === 'click') click = fn; }, contains: () => true, querySelector: (s) => (s === '#fl-rw' ? box : err) };
+  r.ctx = ctxFor('supervisor', ctxOver, withCard(card), 'u-sup');
+  r.spec = reg.sheets.jobRework({ id: card.id }, r.ctx);
+  r.spec.onOpen({ el, close: () => { r.closed++; } });
+  r.press = async () => { click({ target: b }); await settled(); };
+  return r;
+}
+
+test('sent back: the card is open with its seven fields off and kept in the entry, counted once, and "not started"', () => {
+  const c = sentCard();
+  assert.deepStrictEqual([c.status, c.closedAt, c.closedBy, c.verifiedAt, c.verifiedBy, c.startAt, c.completeAt, c.outAt], ['open', null, null, null, null, null, null, null]);
+  assert.ok(!('_closedHere' in c), 'the close this phone made is over too');
+  assert.strictEqual(c.reworkCount, 1);
+  const e = c.reworks[0];
+  assert.ok(/^rw-/.test(e.id), e.id);
+  assert.deepStrictEqual([e.reason, e.at, e.by, e.from, e.crew, e.after, e.labourHours], ['clutch still slips', NOW - DAY, 'u-sup', 'verified', ['u-m1'], 2, 3]);
+  assert.deepStrictEqual([e.closedAt, e.closedBy, e.verifiedBy, e.startAt, e.completeAt, e.outAt], [NOW - 6 * DAY, 'u-sup', 'u-own', NOW - 8 * DAY, NOW - 7 * DAY, NOW - 5 * DAY]);
+  assert.strictEqual(Job.stage(c).key, 'notStarted');
+  assert.deepStrictEqual([c.beforePhotos, c.afterPhotos, c.labourHours], [['b1', 'b2'], ['a1', 'a2'], 3], 'the first repair keeps its photos and hours');
+  assert.strictEqual(Job.sendBack(closedCard(), 'x'.repeat(199) + '\ud83d\ude00zz', { id: 'u' }, NOW).reworks[0].reason, 'x'.repeat(199) + '\ud83d\ude00', 'at most 200 characters, cut between characters');
+});
+test('closing again needs two after photos more than the card had when it was sent back', () => {
+  const c = sentCard();
+  assert.deepStrictEqual(Job.missingPhotos(c), { before: 0, after: 2 });
+  assert.strictEqual(Job.gateReady(c), false, 'the old after photos close nothing');
+  c.afterPhotos.push('a3');
+  assert.strictEqual(Job.gateReady(c), false);
+  assert.strictEqual(Job.footer(c, { id: 'u-sup' }, (cap) => Caps.can('supervisor', cap)).missing.after, 1);
+  c.afterPhotos.push('a4');
+  assert.strictEqual(Job.gateReady(c), true);
+  /* a bus repaired outside closes on the bill it has */
+  assert.strictEqual(Job.gateReady(sentCard({ outside: true, billPhotos: ['bill'], partsUsed: [] })), global.Outside.gateMet(sentCard({ outside: true, billPhotos: ['bill'], partsUsed: [] }), []));
+});
+test('a card sent back is no older in the queue than the day it was sent back, and says "Sent back" in the Yard and in My work, with who and why', () => {
+  const c = sentCard(), cache = withCard(c);
+  assert.strictEqual(Job.cardAt(c), NOW - DAY);
+  assert.strictEqual(Yard.rows(cache, 'yard', NOW)[0].pill, '24 h');
+  const yard = draw('yard', ctxFor('supervisor', null, cache, 'u-sup'), cache);
+  assert.ok(has(yard, '>Sent back<'), 'the Yard\'s card has no badge');
+  My.view.finished = null; My.view.q = '';
+  const my = draw('mywork', ctxFor('mechanic', null, cache, 'u-m1'), cache);
+  assert.ok(has(my, 'Up next') && has(my, 'I have started') && has(my, '>Sent back<') && has(my, 'Vajid: clutch still slips'), my);
+  /* under "Next" the row says it too */
+  const two = Object.assign({}, CACHE, { jobcards: [jobcards[0], Object.assign(sentCard(), { id: 'j9', priority: 'medium' })] });
+  const rows = draw('mywork', ctxFor('mechanic', null, two, 'u-m1'), two);
+  assert.ok(/fl-mrow[\s\S]*Vajid: clutch still slips[\s\S]*Sent back/.test(rows), 'the row under Next');
+  /* closed again, nothing says it on a list */
+  const again = withCard(Object.assign(sentCard(), { status: 'done', closedAt: NOW - HR }));
+  assert.ok(!has(draw('yard', ctxFor('supervisor', null, again, 'u-sup'), again), '>Sent back<'));
+});
+test('the card sheet: the row on a closed card for who may sign off; who sent it back while open, how often once closed; the hours held are said to be from before', () => {
+  const body = (c, role, uid) => reg.sheets.job({ id: c.id }, ctxFor(role || 'supervisor', null, withCard(c), uid || 'u-sup')).body;
+  assert.ok(control(body(closedCard()), 'job-rework') && control(body(closedCard({ status: 'done' }), 'owner', 'u-own'), 'job-rework'));
+  assert.ok(!control(body(closedCard(), 'mechanic', 'u-m1'), 'job-rework'), 'a mechanic sends nothing back');
+  const open = body(sentCard());
+  assert.ok(!control(open, 'job-rework'), 'open already');
+  assert.ok(has(open, 'fl-callout-warn') && has(open, 'Sent back by Vajid on 6 Dec: clutch still slips'), open.slice(0, 400));
+  const closedAgain = Object.assign(sentCard(), { status: 'done', closedAt: NOW });
+  assert.ok(has(body(closedAgain), 'Sent back once') && !has(body(closedAgain), 'fl-callout-warn'));
+  assert.ok(has(body(Object.assign({}, closedAgain, { reworkCount: 3 })), 'Sent back 3 times'));
+  assert.ok(has(reg.sheets.jobHours({ id: 'j1' }, ctxFor('supervisor', null, withCard(sentCard()), 'u-sup')).body, '3 hours are from before. Give the total.'));
+  assert.ok(!has(reg.sheets.jobHours({ id: 'j1' }, ctxFor('supervisor', null, withCard(closedCard({ status: 'open' })), 'u-sup')).body, 'from before'));
+});
+test('Send back: nothing without a reason; then one write with the entry; open again meanwhile, or not saved, writes nothing and says so', async () => {
+  const card = closedCard();
+  /* the card sheet an earlier check opened is read again after a save; it has no page under it here to draw on */
+  const draws = Kit.afterPress;
+  Kit.afterPress = () => {};
+  try {
+  await withToasts(async (said) => {
+    const r = reworkOn(card, '   ');
+    assert.ok(has(r.spec.body, 'It opens again for Suresh and counts as sent back.'));
+    await r.press();
+    assert.deepStrictEqual([r.ctx.writes.length, r.err.hidden, r.closed, said], [0, false, 0, []]);
+    r.box.value = ' clutch still slips ';
+    await r.press();
+    assert.deepStrictEqual(r.ctx.writes.map((w) => [w.store, w.obj.status, w.obj.reworkCount, w.obj.reworks.length, w.obj.reworks[0].reason]), [['jobcards', 'open', 1, 1, 'clutch still slips']]);
+    assert.deepStrictEqual([r.closed, said], [1, [W.t('rwDone')]]);
+  });
+  await withToasts(async (said) => {
+    const r = reworkOn(card, 'still wrong');
+    DBX.stores.jobcards[card.id] = JSON.parse(JSON.stringify(sentCard()));          // another phone was first
+    await r.press();
+    assert.deepStrictEqual([r.ctx.writes.length, r.closed, said], [0, 1, [W.t('rwGone')]]);
+  });
+  await withToasts(async (said) => {
+    const r = reworkOn(card, 'still wrong', { write: () => Promise.reject(new Error('full')) });
+    await r.press();
+    assert.deepStrictEqual([r.closed, r.box.value, said], [0, 'still wrong', [W.t('n4NotSaved')]]);
+  });
+  const nobody = reworkOn(closedCard({ assignees: [], assignedTo: null }), '');
+  assert.ok(has(nobody.spec.body, 'It opens again. Nobody is on it yet.'));
+  await settled();
+  } finally { Kit.afterPress = draws; }
+});
+
 /* ------------------------------------------------------------------ 5. the rest */
 
 test('every screen and sheet declares a control for each cap it draws', () => {
@@ -775,7 +894,7 @@ test('every word these files register has English and Hindi, and an id with this
   assert.ok(ids.length > 250, 'the words were captured (' + ids.length + ')');
   ids.forEach((id) => {
     const w = REGISTERED[id];
-    assert.ok(/^(fl|hAgoShort)/.test(id), id + ' is outside the slice\'s prefix');
+    assert.ok(/^(fl|hAgoShort|rw|n4)/.test(id), id + ' is outside the slice\'s prefix');
     assert.ok(w.en && w.hi, id + ' has no ' + (w.en ? 'Hindi' : 'English'));
   });
 });

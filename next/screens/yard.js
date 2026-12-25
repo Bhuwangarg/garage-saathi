@@ -138,7 +138,7 @@ var NextYard = (function (root) {
     var who = cr.length ? nameOf(users, cr[0].userId) || cr[0].userId : '';
     var row = {
       id: c.id, busId: c.busId, reg: regOf(buses, c.busId), fault: c.problem || '', who: who, whoId: cr.length ? cr[0].userId : null,
-      stage: st.key, part: !st.closed && j.hasRequested(c), high: c.priority === 'high', age: null, tone: 'fresh', pill: ''
+      stage: st.key, part: !st.closed && j.hasRequested(c), back: j.sentBack(c), high: c.priority === 'high', age: null, tone: 'fresh', pill: ''
     };
     if (segment === 'away') {
       /* jobs.js viewRow() for an away card: it answers WHERE, not how long it stood in our yard. */
@@ -212,6 +212,7 @@ var NextYard = (function (root) {
     var K1 = K(), top, badges = '';
     if (segment === 'done') top = K1.badge(r.badge.text, r.badge.tone);
     else top = '<span class="fl-pill fl-pill-' + r.tone + '">' + esc(r.pill) + '</span>';
+    if (r.back) badges += K1.badge(tt('rwBadge'), 'orange');
     if (segment === 'yard') {
       if (r.stage === 'notStarted') badges += K1.badge(tt('flJNotStarted'), 'red');
       if (r.part) badges += K1.badge(tt('flJWaitPart'), 'orange');
