@@ -646,6 +646,20 @@ test('each owner extra is drawn only to a role that holds its cap', () => {
   assert.ok(!has(mech, 'profile-adoption') && !has(mech, 'profile-setup') && !has(mech, 'profile-staff'), 'mechanic');
   [owner, sup, mech].forEach((b) => assert.ok(has(b, 'profile-signout') && has(b, 'profile-checkin'), 'every role can sign out and check in'));
 });
+test('Change your PIN is there for all eight roles, first of its group, and opens the sheet pfPin', () => {
+  const { defs } = loadProfile();
+  assert.ok(defs.pfPin, 'the sheet is not defined');
+  const roles = ['owner', 'supervisor', 'crewmanager', 'store', 'mechanic', 'driver', 'conductor', 'office'];
+  assert.strictEqual(roles.length, new Set(roles).size);
+  roles.forEach((role) => {
+    const b = defs.profile.fn(undefined, ctxFor(role)).body;
+    const row = (b.match(/<button[^>]*data-control="profile-pin"[^>]*>[\s\S]*?<\/button>/) || [''])[0];
+    assert.ok(row && /data-act="pfOpen"/.test(row) && /data-args="pfPin"/.test(row) && row.indexOf('Change your PIN') >= 0, role + ': ' + row);
+    /* the first row of the group it is in: what stands before it in the group is nothing */
+    const group = b.split('<div class="k-group').filter((g) => g.indexOf('data-control="profile-pin"') >= 0)[0];
+    assert.strictEqual((group.match(/data-control="[^"]+"/) || [''])[0], 'data-control="profile-pin"', role);
+  });
+});
 test('attendance: nothing today is Check in; an "in" today shows the time and Check out; an "out" newest is Check in again', () => {
   const { defs, P } = loadProfile();
   const mk = (rows) => defs.profile.fn(undefined, ctxFor('mechanic', { attendance: rows })).body;
@@ -674,10 +688,10 @@ test('"Not sent" is drawn only when something is waiting or refused', () => {
     assert.ok(b.indexOf('1 not accepted by the server') >= 0 && b.indexOf('data-act="pfRefusedOpen"') >= 0);
   } finally { delete global.Sync; }
 });
-/* Insurance spec 2.6, last table row (slice 5b): Profile's "not accepted by the server" reads an insurance refusal through
-   InsureWords.refusals. Broken once each and watched go red (5b report): the title kept as "<store> <id>"; inRefShort
-   dropped; Fix kept for stale-unresolved; Fix dropped for another reason; the policy opened without the insurance cap;
-   Discard letting go of one key of a bus only; the row opening with App.sheet instead of App.swap. */
+/* Insurance spec 2.6, last table row, as the list stands since a refused change has a page of its own (small rules UI
+   6.4): what was refused of a bus's policy is one row, read through InsureWords.refusals, and its step says the whole
+   sentence, opens the policy for whoever holds `insurance`, and lets go of every key of that bus. The same in Chrome:
+   test_next_refused.js K4. */
 global.Insure = require(path.join(ROOT, 'v2', 'insure.js'));
 global.ClaimRules = require(path.join(ROOT, 'v2', 'claimrules.js'));
 global.InsureWords = require(path.join(NEXT, 'insurewords.js'));
@@ -689,96 +703,93 @@ const REF_BUSES = [
 const ref = (key, reason) => ({ key, store: key.split('|')[0], id: key.split('|')[1], reason: reason || 'stale-unresolved', by: 'u-1' });
 const REFUSED = [ref('buses|b1'), ref('policies|po-b1-2027-01-01'), ref('policies|off-b2', 'invalid: reason missing'),
   ref('meta|garage'), ref('jobcards|j1'), ref('jobcards|j2', 'invalid: no bus'), ref('buses|b3')];
-/* each drawn row, in order: its title, its sub, whether it carries Fix, what Discard lets go of, what it opens */
+/* each drawn row, in order: its title, its sub, and the key it is known by */
 function refusedRows(body) {
-  return body.split('<div class="k-row"').slice(1).map((r) => ({
+  return body.split('data-act="pfFix"').slice(1).map((r) => ({
+    id: ((/^ data-args="([^"]*)"/.exec(r) || [])[1] || ''),
     title: ((/k-row-title">([^<]*)</.exec(r) || [])[1] || ''),
-    sub: ((/k-row-sub">([^<]*)</.exec(r) || [])[1] || ''),
-    fix: r.indexOf('data-act="pfFix"') >= 0,
-    drop: ((/data-act="pfDrop" data-args="([^"]*)"/.exec(r) || [])[1] || ''),
-    opens: ((/data-act="pfPolicy" data-args="([^"]*)"/.exec(r) || [])[1] || '')
+    sub: ((/k-row-sub">([^<]*)</.exec(r) || [])[1] || '')
   }));
 }
-/* "No Fix for stale-unresolved" is the insurance rows' own rule now. The stores that say what they changed (jobcards, buses,
-   … contract 4.7) are put on the newest copy again when they are sent again, so their Fix does something and stays; and every
-   other row carries the list's own words, the record in words and the reason in words. */
-test('Profile, refused (insurance 2.6): a policy refusal is "<reg>\'s policy" / "Somebody else changed it first", no Fix for a stale insurance row, Discard and the policy stay; other rows keep their words and their Fix', () => {
+test('Profile, refused (insurance 2.6): a policy refusal is one row for the bus, "<reg>\'s policy" and "Somebody else changed it first"; every other row keeps the record and the reason in words', () => {
   const { defs } = loadProfile();
   global.Sync = { info: () => ({ pending: 0 }), refused: () => REFUSED };
   const STALE = 'Someone else changed this record first, and your change could not be put on top. Open it, look, and save again.';
+  const want = [
+    { id: 'buses|b1', title: 'RJ00 XX 0001&#39;s policy', sub: 'Somebody else changed it first' },
+    { id: 'policies|off-b2', title: 'RJ00 XX 0002&#39;s policy', sub: 'invalid: reason missing' },
+    { id: 'meta|garage', title: 'An insurer choice', sub: 'Somebody else changed it first' },
+    { id: 'jobcards|j1', title: 'Job card', sub: STALE },
+    { id: 'jobcards|j2', title: 'Job card', sub: 'invalid: no bus' },
+    { id: 'buses|b3', title: 'Bus', sub: STALE }
+  ];
   try {
-    const rows = refusedRows(defs.pfRefused.fn(undefined, ctxFor('office', { buses: REF_BUSES })).body);
-    assert.deepStrictEqual(rows, [
-      { title: 'RJ00 XX 0001&#39;s policy', sub: 'Somebody else changed it first', fix: false, drop: 'buses|b1\npolicies|po-b1-2027-01-01', opens: 'b1' },
-      { title: 'RJ00 XX 0002&#39;s policy', sub: 'invalid: reason missing', fix: true, drop: 'policies|off-b2', opens: 'b2' },
-      { title: 'An insurer choice', sub: 'Somebody else changed it first', fix: false, drop: 'meta|garage', opens: '' },
-      { title: 'Job card', sub: STALE, fix: true, drop: 'jobcards|j1', opens: '' },
-      { title: 'Job card', sub: 'invalid: no bus', fix: true, drop: 'jobcards|j2', opens: '' },
-      { title: 'Bus', sub: STALE, fix: true, drop: 'buses|b3', opens: '' }
-    ], 'b3 has no policy and none refused: it keeps Profile\'s own wording');
-    const store = refusedRows(defs.pfRefused.fn(undefined, ctxFor('store', { buses: REF_BUSES })).body);
-    assert.strictEqual(store[0].title, 'RJ00 XX 0001&#39;s policy');
-    assert.deepStrictEqual(store.map((r) => r.opens), ['', '', '', '', '', ''], 'a role without insurance is offered no policy to open');
+    ['office', 'store'].forEach((role) => {
+      const body = defs.pfRefused.fn(undefined, ctxFor(role, { buses: REF_BUSES })).body;
+      assert.deepStrictEqual(refusedRows(body), want, role + ': b3 has no policy and none refused, so it keeps Profile\'s own wording');
+    });
   } finally { delete global.Sync; }
 });
 /* the async Profile checks swap global Kit / App / Sync: they run one after another, never interleaved */
 let profileChain = Promise.resolve();
 const serial = (fn) => () => (profileChain = profileChain.then(fn, fn));
-test('Profile, refused (insurance 2.6): the row opens the policy through App.swap; Discard lets go of every key of that bus', serial(async () => {
-  const { defs } = loadProfile();
-  const acts = {}, calls = [], realKit = global.Kit;
-  global.Sync = { info: () => ({ pending: 0 }), refused: () => REFUSED, discard: (k) => { calls.push('discard:' + k); return Promise.resolve(); }, retry: () => false };
-  global.Kit = Object.assign(Object.create(realKit), { on: (el, act, fn) => { acts[act] = fn; }, dialog: () => Promise.resolve(true), toast() {} });
-  global.App = { swap: (h, name, args) => calls.push('swap:' + name + ':' + JSON.stringify(args)), sheet: (name) => calls.push('sheet:' + name) };
+const tick = async () => { for (let n = 0; n < 4; n++) await new Promise((r) => setTimeout(r, 0)); };
+/* the list open for `role`, and the row `id` pressed: the step's words and buttons, and what is done from it */
+async function refusedStep(role, refused, id, over) {
+  const { defs } = loadProfile(), realKit = global.Kit, acts = {};
+  const x = { calls: [], toasts: [], step: null, list: refused.slice(), body: '', press: async (act, args) => { acts[act]({ args }); await tick(); } };
+  const off = (k) => { x.list = x.list.filter((r) => r.key !== k); };
+  global.Sync = Object.assign({ info: () => ({ pending: 0 }), refused: () => x.list.slice(),
+    retry: (k) => { x.calls.push('retry:' + k); off(k); return true; }, discard: (k) => { x.calls.push('discard:' + k); off(k); return Promise.resolve(true); } }, over || {});
+  global.Kit = Object.assign(Object.create(realKit), { on: (el, act, fn) => { acts[act] = fn; }, dialog: () => Promise.resolve(true), toast: (w) => x.toasts.push(w) });
+  global.App = { sheet: (name, args) => x.calls.push('sheet:' + name + ':' + JSON.stringify(args)) };
+  global.NextStep = { open: (h, s) => { let up = true; x.step = s; return { on: () => up, end() { up = false; x.step = null; s.onBack(); } }; } };
+  x.done = () => { global.Kit = realKit; delete global.Sync; delete global.NextStep; };
+  const spec = defs.pfRefused.fn(undefined, ctxFor(role, { buses: REF_BUSES }));
+  spec.onOpen({ el: {}, update(b) { x.body = b; }, close() { x.calls.push('close'); } });
+  await tick();
+  await x.press('pfFix', id);
+  x.has = (act) => x.step.footer.indexOf('data-act="' + act + '"') >= 0;
+  return x;
+}
+test('Profile, refused (insurance 2.6): the step says the whole sentence, opens the policy only for who holds insurance, offers no Send again when somebody else was first, and drops every key of the bus', serial(async () => {
+  let x = await refusedStep('office', REFUSED, 'buses|b1');
   try {
-    const ctx = ctxFor('office', { buses: REF_BUSES });
-    const spec = defs.pfRefused.fn(undefined, ctx);
-    const h = { el: {}, update() {} };
-    spec.onOpen(h);
-    acts.pfPolicy({ args: 'b1' });
-    assert.deepStrictEqual(calls, ['swap:policy:{"busId":"b1"}']);
-    calls.length = 0;
-    acts.pfDrop({ args: 'buses|b1\npolicies|po-b1-2027-01-01' });
-    await new Promise((r) => setTimeout(r, 0));
-    assert.deepStrictEqual(calls, ['discard:buses|b1', 'discard:policies|po-b1-2027-01-01']);
-    calls.length = 0;
-    const lockedSpec = defs.pfRefused.fn(undefined, ctxFor('store', { buses: REF_BUSES }));
-    lockedSpec.onOpen(h);
-    acts.pfPolicy({ args: 'b1' });
-    assert.deepStrictEqual(calls, [], 'a role without insurance opened the policy');
-  } finally { global.Kit = realKit; delete global.Sync; }
+    assert.ok(x.step.body.indexOf('RJ00 XX 0001&#39;s policy') >= 0 && x.step.body.indexOf('Not saved: somebody else changed RJ00 XX 0001&#39;s policy first.') >= 0, x.step.body);
+    assert.ok(x.step.body.indexOf('It opens with your change in it') < 0, 'the office\'s copy was replaced: nothing of theirs is in it');
+    assert.deepStrictEqual(['pfOpenIt', 'pfAgain', 'pfDropMine'].map(x.has), [true, false, true]);
+    await x.press('pfDropMine');
+    assert.deepStrictEqual(x.calls, ['discard:buses|b1', 'discard:policies|po-b1-2027-01-01']);
+    assert.ok(!x.step && refusedRows(x.body).every((r) => r.id !== 'buses|b1'), 'the list has it still');
+  } finally { x.done(); }
+  x = await refusedStep('owner', REFUSED, 'buses|b1');
+  try {
+    assert.ok(x.step.body.indexOf('This device still shows what you entered.') >= 0, x.step.body);
+    await x.press('pfOpenIt');
+    await new Promise((r) => setTimeout(r, 330));
+    assert.deepStrictEqual(x.calls, ['close', 'sheet:policy:{"busId":"b1"}']);
+  } finally { x.done(); }
+  x = await refusedStep('store', REFUSED, 'policies|off-b2');
+  try { assert.deepStrictEqual(['pfOpenIt', 'pfAgain', 'pfDropMine'].map(x.has), [false, true, true], 'a role without insurance is offered no policy to open'); } finally { x.done(); }
+  x = await refusedStep('owner', REFUSED, 'meta|garage');
+  try { assert.deepStrictEqual(['pfOpenIt', 'pfAgain', 'pfDropMine'].map(x.has), [false, false, true]); } finally { x.done(); }
 }));
-/* Fix round 1 (5b review, Important 1 and Minor 1). Broken once each and watched go red (report): Fix retrying the joined
-   string instead of each key; Discard's failure swallowed (no word). */
-test('Profile, refused (insurance 2.6): Fix on a bus with two refused keys sends each again, and the row goes once both are taken; a Discard that fails says so', serial(async () => {
-  const { defs } = loadProfile();
-  const acts = {}, retried = [], toasts = [], realKit = global.Kit;
-  let list = [ref('buses|b1', 'invalid: premium too long'), ref('policies|po-b1-2027-01-01', 'invalid: premium too long')];
-  global.Sync = { info: () => ({ pending: 0 }), refused: () => list.slice(),
-    retry: (k) => { retried.push(k); const n = list.length; list = list.filter((r) => r.key !== k); return list.length < n; },
-    discard: () => Promise.reject(new Error('the device could not be written')) };
-  global.Kit = Object.assign(Object.create(realKit), { on: (el, act, fn) => { acts[act] = fn; }, dialog: () => Promise.resolve(true), toast: (w) => toasts.push(w) });
-  global.App = { swap() {}, sheet() {} };
+test('Profile, refused (insurance 2.6): Send again on a bus with two refused keys sends each, and the row goes; a drop that fails says so', serial(async () => {
+  const two = [ref('buses|b1', 'invalid: premium too long'), ref('policies|po-b1-2027-01-01', 'invalid: premium too long')];
+  let x = await refusedStep('office', two, 'buses|b1');
   try {
-    if (!global.W.all().shNotSaved) freshApp();          // app.js registers the shared sheet words
-    const ctx = ctxFor('office', { buses: REF_BUSES });
-    const spec = defs.pfRefused.fn(undefined, ctx);
-    const first = refusedRows(spec.body);
-    assert.deepStrictEqual(first, [{ title: 'RJ00 XX 0001&#39;s policy', sub: 'invalid: premium too long', fix: true, drop: 'buses|b1\npolicies|po-b1-2027-01-01', opens: 'b1' }]);
-    let body = spec.body;
-    const h = { el: {}, update(b) { body = b; } };
-    spec.onOpen(h);
-    acts.pfFix({ args: first[0].drop });
-    assert.deepStrictEqual(retried, ['buses|b1', 'policies|po-b1-2027-01-01'], 'each key is sent again');
-    assert.deepStrictEqual(toasts, ['Sent again']);
-    assert.strictEqual(refusedRows(body).length, 0, 'the row is still drawn after both keys were taken');
-    list = [ref('buses|b1', 'invalid: premium too long')];
-    toasts.length = 0;
-    acts.pfDrop({ args: 'buses|b1' });
-    await new Promise((r) => setTimeout(r, 0));
-    await new Promise((r) => setTimeout(r, 0));
-    assert.deepStrictEqual(toasts, ['Not saved. Try again.'], 'a Discard that failed was not said');
-  } finally { global.Kit = realKit; delete global.Sync; }
+    assert.ok(x.step.body.indexOf('It opens with your change in it') >= 0, x.step.body);
+    await x.press('pfAgain');
+    assert.deepStrictEqual(x.calls, ['retry:buses|b1', 'retry:policies|po-b1-2027-01-01'], 'each key is sent again');
+    assert.deepStrictEqual(x.toasts, ['Sent again']);
+    assert.strictEqual(refusedRows(x.body).length, 0, 'the row is still drawn after both keys were taken');
+  } finally { x.done(); }
+  if (!global.W.all().shNotSaved) freshApp();          // app.js registers the shared sheet words
+  x = await refusedStep('office', two.slice(0, 1), 'buses|b1', { discard: () => Promise.reject(new Error('the device could not be written')) });
+  try {
+    await x.press('pfDropMine');
+    assert.deepStrictEqual(x.toasts, ['Not saved. Try again.'], 'a drop that failed was not said');
+  } finally { x.done(); }
 }));
 test('the sign-out question is asked in ui.md 7.2\'s order: work waiting, then records removed, then the plain one', () => {
   const { P } = loadProfile();
@@ -841,6 +852,9 @@ async function refusalPage(o) {
   win.window = win;
   vm.createContext(win);
   ['words.js', 'icons.js', 'kit.js', 'session.js', 'screens/profile.js'].forEach((f) => vm.runInContext(read(path.join(NEXT, f)), win));
+  /* a step stands in the sheet's own element (sheets/step.js, drawn in test_next_refused.js): here only that it is open,
+     and the way back */
+  win.NextStep = { open: (h, step) => { let up = true; return { on: () => up, end() { up = false; step.onBack(); } }; } };
   win.Kit.note = (spec) => {
     const n = { spec, el: { note: notes.length }, up: true, close() { if (n.up) { n.up = false; if (spec.onGone) spec.onGone(); } } };
     notes.forEach((x) => { x.up = false; });       // the kit has one note: the next takes its place, and that is not "gone"
@@ -866,14 +880,14 @@ async function refusalPage(o) {
     /* the Not sent list, open: the element it is on, and what it shows, row by row as [name, reason] */
     openList() {
       const taps = [], el = { addEventListener: (t, fn) => { taps.push(fn); }, contains: () => true, querySelector: () => null };
-      const spec = defs.pfRefused(undefined, {});
+      const spec = defs.pfRefused(undefined, { can: () => true });
       let body = spec.body;
       const h = { el, update: (b) => { body = b; }, close: () => { if (spec.onClose) spec.onClose(); } };
       if (spec.onOpen) spec.onOpen(h);
       const text = (s) => s.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
       return {
         close: h.close, html: () => body,
-        rows: () => body.split('class="k-row"').slice(1).map((r) => [(/k-row-title">([\s\S]*?)<\/span>/.exec(r) || [])[1], (/k-row-sub">([\s\S]*?)<\/span>/.exec(r) || [])[1]].map((x) => text(String(x)))),
+        rows: () => body.split(/class="k-row(?: k-row-tap)?"/).slice(1).map((r) => [(/k-row-title">([\s\S]*?)<\/span>/.exec(r) || [])[1], (/k-row-sub">([\s\S]*?)<\/span>/.exec(r) || [])[1]].map((x) => text(String(x)))),
         tap(act, args) {
           const b = { getAttribute: (n) => ({ 'data-act': act, 'data-args': args }[n] === undefined ? null : { 'data-act': act, 'data-args': args }[n]), closest: () => b, parentElement: null };
           taps.forEach((fn) => fn({ target: b }));
@@ -975,9 +989,23 @@ const STALE = { en: 'Someone else changed this record first, and your change cou
   hi: 'किसी और ने यही रिकॉर्ड पहले बदल दिया और आपका बदलाव उस पर नहीं लग सका। उसे खोलकर देखें और फिर से सेव करें।' };
 const OLD = { en: 'This check changed after you decided. Look at it again, then decide.', hi: 'आपके फ़ैसले के बाद यह जाँच बदल गई है। इसे दोबारा देखें, फिर फ़ैसला करें।' };
 const AGAIN = { en: 'This check was sent again after you opened it. Look at it again, then decide.', hi: 'यह जाँच आपके खोलने के बाद फिर से भेजी गई है। इसे दोबारा देखें, फिर फ़ैसला करें।' };
+/* the small rules' refusals: the server's sentence, then what each language says */
+const SMALL = [
+  ['only the owner or a supervisor marks a bill as paid', 'Only the owner or a supervisor marks a bill as paid.', 'बिल चुकाया गया है, यह सिर्फ़ मालिक या सुपरवाइज़र लिखते हैं।'],
+  ['a bill cannot be changed after it is entered', 'A bill cannot be changed after it is entered.', 'दर्ज होने के बाद बिल नहीं बदला जा सकता।'],
+  ['this report is already being dealt with', 'This report is already being dealt with, so it was not taken back.', 'इस रिपोर्ट पर काम शुरू हो चुका है, इसलिए यह वापस नहीं ली गई।'],
+  ['only the owner corrects the odometer of a bus', 'Only the owner corrects the odometer of a bus.', 'बस के मीटर की रीडिंग सिर्फ़ मालिक ठीक करते हैं।'],
+  ['the reading of this bus changed after it was opened', 'The reading of this bus changed after you opened it. Drop your change, look at the bus, then correct it again.',
+    'आपके खोलने के बाद इस बस की रीडिंग बदल गई। अपना बदलाव हटाइए, बस देखिए, फिर ठीक कीजिए।']
+];
+test('each of those sentences is one the server says, to the letter', () => {
+  const server = read(path.join(__dirname, 'sync_server.py'));
+  SMALL.forEach((w) => assert.ok(server.indexOf('"' + w[0] + '"') >= 0, 'sync_server.py never says "' + w[0] + '"'));
+});
 test('the reasons the app knows are said in the person\'s language, on the note and in the list; one that is a letter off is shown as it came', async () => {
   for (const lang of ['en', 'hi']) {
     const cases = [['stale-unresolved', STALE[lang]], [DECIDED_OLD, OLD[lang]], [SENT_AGAIN, AGAIN[lang]],
+      ...SMALL.map((w) => [w[0], w[lang === 'en' ? 1 : 2]]),
       ['stale-unresolved.', 'stale-unresolved.'], [DECIDED_OLD + '.', DECIDED_OLD + '.'], ['This check was sent again', 'This check was sent again'], ['toString', 'toString']];
     for (const [why, words] of cases) {
       const p = await refusalPage({ lang });
@@ -1055,8 +1083,9 @@ test('a refusal is said once: not the older ones on the list, not again for the 
   const list = p.openList();
   await p.settle();
   assert.strictEqual(p.notes.length, 1);
-  await list.tap('pfFix', 'gatechecks|g1');
-  assert.deepStrictEqual(list.rows().map((r) => r[0]), ['Job card: XX00 RR 0001 · Brakes make a noise'], 'Fix takes it off the list');
+  await list.tap('pfFix', 'gatechecks|g1');     // the row is pressed, and its step offers Send again
+  await list.tap('pfAgain');
+  assert.deepStrictEqual(list.rows().map((r) => r[0]), ['Job card: XX00 RR 0001 · Brakes make a noise'], 'Send again takes it off the list');
   assert.strictEqual(p.up(), null);
   await p.refuse([['gatechecks', 'g1', GATE_WHY]]);
   assert.ok(p.up(), 'sent again and refused again, and nothing was said');

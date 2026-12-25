@@ -723,6 +723,7 @@ var SignIn = (function () {
   var api = {
     mount: mount,
     recent: recent,
+    keepPin: keepPin,        // a person who changes their own PIN signs in without a signal with the new one (profile.js)
     _reset: function () { detach(); rosterAsk = 'idle'; reading = false; },
     _state: function () {
       return { step: st.step, userId: st.userId, digits: st.pin.length, working: st.working, shaking: st.shaking,

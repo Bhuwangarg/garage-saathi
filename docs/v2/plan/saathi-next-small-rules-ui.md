@@ -226,7 +226,8 @@ Words only: no state, field or server rule. An older phone shows the old word un
   `pfRefused`: the record's name, `pfWhyHead` with the reason, `pfWhenHead` with day and time, `pfMineShown`, and three
   buttons. `pfOpenIt` closes this sheet and Profile, then opens the record 300 ms later, as the counter's `swap` does:
   job card `job`; bus `bus`; crew record, incident, crew note `person`; part, stock line `part`; fuel fill `fuelFill`; bill
-  `ctBill`; supplier `supplier`; trip `trip`; breakdown `breakdown`. `pfAgain` is `Sync.retry`. `pfDropMine` asks as
+  `ctBill`; supplier `supplier`; trip `trip`; breakdown `breakdown`; with insurance in the app, a policy `policy` and a claim or
+  a note on one `claim` (what was refused of one bus's policy is one row: insurance UI 2.6). `pfAgain` is `Sync.retry`. `pfDropMine` asks as
   Discard does today, then `Sync.discard`, which fetches the server's copy again.
 - **Who.** Whoever's change it is. No capability; a sheet that is not for them says so itself.
 - **States.** Another kind of record, or one deleted on this phone: no `pfOpenIt` and no `pfMineShown`. A sentence the app does
