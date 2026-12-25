@@ -201,7 +201,8 @@ item 4).
        two readings is right.
      - The date cannot be after today. A fill moved to another day is placed among that day's fills by its reading, as
        a back-dated fill is today (`fleet.js:838-857`). It is checked against its new neighbours.
-     - A new bus (Q4): the reading is checked against that bus's fills on either side of the day.
+     - A new bus (Q4): the reading is checked against that bus's fills on either side of the day. The fill keeps the
+       day and the time it has.
      - The device may have learned that someone else changed this fill since the form opened. If so, Save first says
        who changed it and what it now says, and writes nothing yet. The person then saves over it or goes back.
    - Writes: this one fill, the same record in `fuel`, and only the fields that changed.

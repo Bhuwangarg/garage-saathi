@@ -448,6 +448,26 @@ test('fuelEdit opens a fill that holds a reading with its reading, even under "O
   assert(/id="n4-nokm"[^>]*checked/.test(n) && !/id="n4-odo"/.test(n), 'a fill saved with no reading opens ticked, no km box');
 });
 
+test('a fill given another bus keeps the moment it was made at; one logged on another day finds its place there by its reading', async () => {
+  const H = 3600000, today = NOW - 12 * H, then = today - 5 * DAY;      // two midnights
+  const f = (id, busId, at, odometer, loggedAt) => ({ id, busId, at, loggedAt: loggedAt || at, litres: 100, cost: 9000, odometer, full: true });
+  const e = env('supervisor', { buses: [bus(), bus({ id: 'b2', regNo: 'RJ14 PA 2002', odometer: 50400 })], fuel: [
+    f('first', 'b2', NOW - 40 * DAY, 40000), f('nine', 'b2', then + 9 * H, 47000), f('nine2', 'b2', today + 9 * H, 50400),
+    f('six', 'b1', today + 6 * H, 50100),                                  // filled at six this morning
+    f('typed', 'b1', then + 18 * H, 46700, then + DAY + 18 * H),           // typed the evening after, so put at six in the evening
+    f('real', 'b1', then + 18 * H, 46700)                                  // filled at six in the evening
+  ] });
+  const move = (id, more) => BA.doEditFill(e.ctx, { kind: 'fuel', id, vals: Object.assign({ litres: '100', cost: '9000', odometer: String(e.store('fuel').get(id).odometer), full: true, busId: 'b2' }, more), extra: {} });
+  const a = await move('six');
+  assert(a.ok && a.rec.at === today + 6 * H && a.rec.odoBelowLast === null, 'six in the morning, before the one of nine: ' + JSON.stringify(a));
+  const b = await move('typed');
+  assert(b.ok && b.rec.at === then + 9 * H - 1 && b.rec.odoBelowLast === null && b.rec.loggedAt === then + DAY + 18 * H, 'before the fill whose reading is higher: ' + JSON.stringify(b));
+  const c = await move('real');
+  assert(!c.ok && c.why === 'order' && c.lower === 47000, 'a moment that is its own is not moved: the reading is asked about: ' + JSON.stringify(c));
+  const d = await move('real', { allowLower: true });
+  assert(d.ok && d.rec.at === then + 18 * H && d.rec.odoBelowLast === 47000, JSON.stringify(d));
+});
+
 /* The server puts back every field an edit leaves out (sync_server.py _merge_stale_fields, its last loop: a field the stored
    copy has and the write does not mention is taken from the stored copy). This is that loop for a plain record; the real
    server is held to it in test_next_fuel.js. */

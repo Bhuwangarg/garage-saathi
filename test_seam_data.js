@@ -25,6 +25,9 @@
  *   9  a diesel fill put right in either app's own form, by taking something off it (Filled to full, "Odometer not
  *      working", the pump, Where, the reading): off it stays, on that device, on another, and after the next
  *      correction, of something else, in either app
+ *  10  the diesel calendar, one fill and two people: a day given to it by one and a bus by the other, from an older
+ *      copy, both land; a removal from an older copy takes nobody's correction with it, nor does the Put back; and the
+ *      phone of whoever did it says that they did
  *
  * Env: SEAMDATA_PORT (scripts/run-tests.py gives it one), SEAMDATA_SERVER and SEAMDATA_CLIENT (another tree's server or
  * pages: how a break is shown to go red, and how the build before is compared), SEAMDATA_ONLY (a pattern of case names). */
@@ -55,6 +58,8 @@ const FIXTURE = [
     busId: 'b-sd-1', driverSlot: 'driver1', joinedAt: T, address: 'Test Lane 1' } },
 ].concat(['f-sd-1', 'f-sd-2', 'f-sd-3', 'f-sd-4'].map((id) => fill(id, { full: true, noKm: true, odometer: 0 })),
   ['f-sd-5', 'f-sd-6'].map((id) => fill(id, { full: true, odometer: 118400 })),
+  // for the calendar: the log starts long before, and each fill of its own bus-day
+  [['f-sd-0', 60], ['f-sd-7', 20], ['f-sd-8', 19]].map(([id, days]) => { const f = fill(id, { full: true, odometer: 118000 - days * 100 }); f.data.at = f.data.loggedAt = T - days * 24 * HOUR; return f; }),
   ['1', '2', '2b', '3', '3b', '3c', '3d', '4', '4b', '5', '5b', '5c', '6'].map((n) => card('j-sd-' + n)));
 
 let owner, sup, store, m1, m2, crew, desk, all;
@@ -100,7 +105,8 @@ async function correct(d, id, change) {
     const f = form(d.NextBusAdmin.sheets.fuelEdit({ kind: 'fuel', id }, d.ctx()).body);
     const x = Object.assign({ litres: f['n4-lit'], cost: f['n4-amt'], odometer: f['n4-odo'] || '', noKm: f['n4-nokm'], full: f['n4-full'], pump: f['ba-pump'], place: f['ba-place'] }, change);
     const r = await d.NextBusAdmin.doEditFill(d.ctx(), { kind: 'fuel', id,
-      vals: { litres: x.litres, cost: x.cost, odometer: x.noKm ? '' : x.odometer, noKm: x.noKm, full: x.full }, extra: { pump: x.pump, place: x.place } });
+      vals: { litres: x.litres, cost: x.cost, odometer: x.noKm ? '' : x.odometer, noKm: x.noKm, full: x.full, day: x.day, busId: x.busId, allowLower: true, allowHigher: true },
+      extra: { pump: x.pump, place: x.place } });
     if (!r.ok) throw new Error('Saathi Next would not save the correction: ' + r.reason);
     return;
   }
@@ -386,6 +392,44 @@ K.run([
       await everywhere('...and', [sup, crew], 'fuel', id);
     }
     await inApp(crew, 'next');
+    quietly('both', [sup, crew]);
+  }],
+
+  ['10. the diesel calendar: one fill, two people', async () => {
+    const DAY = 24 * HOUR, ymd = (ms) => { const x = new Date(ms); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+    const shown = (r) => ({ day: ymd(r.at), busId: r.busId, litres: r.litres, removed: r._deleted === true, by: r._by });
+    const phone = (d, id) => d.DB._rawGet('fuel', id);
+    await sync(sup, crew);
+    // the crew manager gives it another day; the supervisor, who has not heard, another bus
+    const was = await server('fuel', 'f-sd-7'), day = ymd(was.at - 4 * DAY);
+    sup.offline();
+    await correct(crew, 'f-sd-7', { day });
+    await sync(crew);
+    await correct(sup, 'f-sd-7', { busId: 'b-sd-2' });
+    check('a fill given another bus keeps the moment it was made at', (await phone(sup, 'f-sd-7')).at === was.at, shown(await phone(sup, 'f-sd-7')));
+    sup.online();
+    await sync(sup, crew, sup);
+    const a = await server('fuel', 'f-sd-7');
+    check('its day from one person and its bus from the other: both are on the server', ymd(a.at) === day && a.busId === 'b-sd-2', shown(a));
+    await everywhere('...and', [sup, crew], 'fuel', 'f-sd-7');
+    // each phone names whoever wrote the fill last: its own person when they did, also once the change has gone
+    check('the phone of whoever corrected it says so', (await phone(sup, 'f-sd-7'))._by === sup.uid && (await phone(crew, 'f-sd-7'))._by === sup.uid, [shown(await phone(sup, 'f-sd-7')), shown(await phone(crew, 'f-sd-7'))]);
+    // the litres put right by the crew manager; the supervisor, who has not heard, removes the fill
+    sup.offline();
+    await correct(crew, 'f-sd-8', { litres: '131' });
+    await sync(crew);
+    const gone = await sup.NextBusAdmin.doRemoveFill(sup.ctx(), { id: 'f-sd-8' });
+    check('removed on a phone with no signal, which says who removed it', gone.ok && gone.rec._by === sup.uid, gone);
+    sup.online();
+    await sync(sup, crew, sup);
+    const b = await server('fuel', 'f-sd-8');
+    check('a removal from an older copy leaves the correction as it was', b._deleted === true && b.litres === 131, shown(b));
+    check('...and the phone of whoever removed it says so', (await phone(sup, 'f-sd-8'))._by === sup.uid, shown(await phone(sup, 'f-sd-8')));
+    await crew.NextDieselCal.putBack(crew.ctx(), await phone(crew, 'f-sd-8'), () => {});
+    await sync(crew, sup, crew);
+    const c = await server('fuel', 'f-sd-8');
+    check('put back: as it was corrected, and the phone of whoever put it back says so', c._deleted === false && c.litres === 131 && (await phone(crew, 'f-sd-8'))._by === crew.uid, [shown(c), shown(await phone(crew, 'f-sd-8'))]);
+    await everywhere('...and', [sup, crew], 'fuel', 'f-sd-8');
     quietly('both', [sup, crew]);
   }],
 

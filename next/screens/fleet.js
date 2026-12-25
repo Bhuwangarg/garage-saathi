@@ -1040,7 +1040,11 @@ var NextFleet = (function (root) {
      and wrong). Readings that day already out of order leave fillAt's moment. A fill for today is now. */
   function placeAt(bus, fills, day, now, km) {
     var at = fillAt(day, now);
-    if (at === null || !bus || !isNum(km) || !(km > 0) || dayStart(at) >= dayStart(now)) return at;
+    return at === null || dayStart(at) >= dayStart(now) ? at : placeIn(bus, fills, at, km);
+  }
+  /* the moment `at`, or the nearest to it that the readings of the bus's other fills that day allow */
+  function placeIn(bus, fills, at, km) {
+    if (!bus || !isNum(km) || !(km > 0)) return at;
     var d0 = dayStart(at), after = null, before = null;
     for (var i = 0; i < fills.length; i++) {
       var f = fills[i];
@@ -1723,10 +1727,12 @@ var NextFleet = (function (root) {
           });
         });
         K.on(el, 'n4Save', function (b) {
-          if (form.busy) return;
+          /* the second of two quick taps on Save is not the answer to what the first one asked */
+          var ms = Date.now() - form.asked;
+          if (form.busy || (ms >= 0 && ms < 600)) return;
           var r = check();
-          if (!r.ok && isNum(r.lower) && !form.allowLower) { form.allowLower = true; K.toast(r.again); check(); return; }
-          if (!r.ok && isNum(r.higher) && !form.allowHigher) { form.allowHigher = true; K.toast(r.again); check(); return; }
+          if (!r.ok && isNum(r.lower) && !form.allowLower) { form.allowLower = true; K.toast(r.again); check(); form.asked = Date.now(); return; }
+          if (!r.ok && isNum(r.higher) && !form.allowHigher) { form.allowHigher = true; K.toast(r.again); check(); form.asked = Date.now(); return; }
           if (!r.ok) { K.shake(b.el || el.querySelector('[data-act="n4Save"]')); return; }
           form.busy = true; check();
           var lbl = el.querySelector('[data-act="n4Save"] span'); if (lbl) lbl.textContent = W.t('n4FlSaving');
@@ -1794,7 +1800,7 @@ var NextFleet = (function (root) {
   var api = {
     segments: segments, busRows: busRows, busListHtml: busListHtml, insuranceStates: insuranceStates, papersOf: papersOf, scores: scores, crewRows: crewRows, viewRows: viewRows, faceOf: faceOf, docsExpiring: docsExpiring,
     dayShort: dayShort, loggedAt: loggedAt, loggedText: loggedText, whoName: whoName, tripWhy: tripWhy, kmplText: kmplText, tripsKmpl: tripsKmpl, monthStart: monthStart, live: live,
-    validateFill: validateFill, noKmBox: noKmBox, fullBox: fullBox, panelHtml: panelHtml, lastInfo: lastInfo, lastKmText: lastKmText, lowerBox: lowerBox, higherBox: higherBox, fillAt: fillAt, placeAt: placeAt, lastReading: lastReading, nextReading: nextReading, nextInfo: nextInfo, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, rvCard: rvCard, reviewDay: reviewDay, reviewIndex: reviewIndex, reviewsOf: reviewsOf, perFrame: perFrame, RV_CAP: RV_CAP, STORES: BUS_STORES, _state: state
+    validateFill: validateFill, noKmBox: noKmBox, fullBox: fullBox, panelHtml: panelHtml, lastInfo: lastInfo, lastKmText: lastKmText, lowerBox: lowerBox, higherBox: higherBox, fillAt: fillAt, placeAt: placeAt, placeIn: placeIn, lastReading: lastReading, nextReading: nextReading, nextInfo: nextInfo, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, rvCard: rvCard, reviewDay: reviewDay, reviewIndex: reviewIndex, reviewsOf: reviewsOf, perFrame: perFrame, RV_CAP: RV_CAP, STORES: BUS_STORES, _state: state
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;

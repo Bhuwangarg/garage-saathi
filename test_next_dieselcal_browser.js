@@ -56,6 +56,10 @@ fill("f-wf", "b-cal-4", 24, 190, 203000)
 fill("f-wg", "b-cal-4", 24, 190, 203000, at=on(24, 13), loggedAt=on(24, 13))
 fill("f-va", "b-cal-5", 5, 100, 500000)
 fill("f-vb", "b-cal-5", 25, 100, 500900)
+# a bus for the two quick taps
+rec("buses", "b-cal-6", {"regNo": "XX00 CC 0406", "model": "Test Coach", "status": "active", "odometer": 100, "company": "Test Company"})
+fill("f-t1", "b-cal-6", 3, 200, 300000)
+fill("f-t2", "b-cal-6", 9, 200, 300600)
 # a bus whose last two readings run backwards: it is listed under Readings to check
 rec("fuel", "f-c1", {"busId": "b-cal-3", "litres": 100, "cost": 9000, "odometer": 50000, "full": True, "at": now - 2 * DAY, "by": "u-sup"}, at=now - 2 * DAY)
 rec("fuel", "f-c2", {"busId": "b-cal-3", "litres": 100, "cost": 9000, "odometer": 49000, "full": True, "at": now - DAY, "by": "u-sup"}, at=now - DAY)
@@ -136,6 +140,20 @@ const top = (p, name) => until(p, (n) => {
   const s = document.querySelectorAll('.k-sheet');
   return s.length > 0 && s[s.length - 1].getAttribute('data-sheet') === n;
 }, name, 'waited for "' + name + '" on top', 8000);
+/* two quick taps on one place: the second lands on whatever is there by then (`same`: on the button again, wherever the
+   first has moved it) */
+async function twice(p, sel, finger, same) {
+  await p.evaluate((s) => { document.querySelector(s).scrollIntoView({ block: 'nearest' }); return true; }, sel);
+  await sleep(200);
+  const q = await p.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; }, sel);
+  if (same) await p.evaluate((s) => { const b = document.querySelector(s); b.click(); setTimeout(() => b.click(), 180); return true; }, sel);
+  else for (let i = 0; i < 2; i++) {
+    if (i) await sleep(180);
+    if (finger) { await p.touch.start(q.x, q.y); await p.touch.end(); } else { await p.mouse.move(q.x, q.y); await p.mouse.down(); await p.mouse.up(); }
+  }
+  await sleep(1000);
+}
+const open = (p) => p.evaluate(() => Array.from(document.querySelectorAll('.k-sheet, .dk-detail .dk-d')).map((e) => e.getAttribute('data-sheet')));
 const CAL = '[data-sheet="dieselCal"]';
 const cell = (d) => CAL + ' [data-act="dcDay"][data-args="' + day(d) + '"]';
 const text = (p, sel) => p.evaluate((s) => Array.from(document.querySelectorAll(s)).map((e) => e.innerText).join(' | ').replace(/\s+/g, ' '), sel);
@@ -268,6 +286,45 @@ check('Add a fill on this day, from the tap to the stored record: its day, the r
   must(json((await focused(p)).slice(0, 2)) === json(['dcFill', rec.id]), 'the cursor is on the new fill: ' + json(await focused(p)));
   await shot(p, 'phone-added');
   must(stored().length === 1, 'stored once');
+});
+
+check('two quick taps on Save, as thumbs do: a correction is saved once and the month is back with nothing opened over it; a reading out of order is asked about, not saved', 'cm', PHONE, async (t) => {
+  const p = t.p, F = '[data-sheet="fuelEntry"]', here = () => p.evaluate((i) => DB.all('fuel').then((l) => l.filter((r) => r.busId === i).map((r) => [r.litres, r.odometer]).sort((a, b) => a[1] - b[1])), 'b-cal-6');
+  await listen(p);
+  await openFromFuel(p);
+  await openBus(p, 'b-cal-6');
+  await lastMonth(p, 9);
+  await openFill(p, 'f-t2');
+  await sleep(300);
+  await put(p, FORM + ' #n4-lit', '207');
+  await twice(p, FORM + ' [data-act="baSave"]', true);
+  must(json(await open(p)) === json(['dieselBus', 'dieselCal']), 'open after two taps on Save: ' + json(await open(p)));
+  must(json(await here()) === json([[200, 300000], [207, 300600]]), 'the fills: ' + json(await here()));
+  must((await toasts(p)).length === 1, 'said: ' + json(await toasts(p)));
+  /* the month listens again at once: a tap of its own opens the fill */
+  await openFill(p, 'f-t2');
+  await put(p, FORM + ' #n4-odo', '1500');
+  await sleep(200);
+  await twice(p, FORM + ' [data-act="baSave"]', true);
+  must(json(await here()) === json([[200, 300000], [207, 300600]]) && /tap Save again to record it/.test(await text(p, FORM + ' .k-sheet-act')), 'a reading of 1,500 km under 3,00,000: ' + json([await here(), await text(p, FORM + ' .k-sheet-act')]));
+  await p.click(FORM + ' [data-act="baSave"]');
+  await until(p, (f) => !document.querySelector(f), FORM, 'a tap after that does not save it');
+  must(json(await here()) === json([[207, 1500], [200, 300000]]), 'the fills: ' + json(await here()));
+  await sleep(600);
+  /* a fill added on a later day, the same */
+  await p.click(cell(12));
+  await p.click(CAL + ' [data-act="dcAdd"]');
+  await top(p, 'fuelEntry');
+  await put(p, F + ' #n4-lit', '100');
+  await put(p, F + ' #n4-amt', '9000');
+  await put(p, F + ' #n4-odo', '1400');
+  await sleep(200);
+  await twice(p, F + ' [data-act="n4Save"]', true, true);
+  must((await here()).length === 2 && /tap Save again to record it/.test((await toasts(p)).pop()) && (await open(p)).pop() === 'fuelEntry', 'an added fill of 1,400 km under 1,500: ' + json([await here(), await toasts(p), await open(p)]));
+  await put(p, F + ' #n4-odo', '1800');
+  await sleep(200);
+  await twice(p, F + ' [data-act="n4Save"]', true);
+  must(json(await open(p)) === json(['dieselBus', 'dieselCal']) && (await here()).length === 3, 'open after two taps on the added fill\'s Save: ' + json([await open(p), await here()]));
 });
 
 check('a removed fill is listed on its day, and Put back brings it to the server and the day', 'cm', PHONE, async (t) => {

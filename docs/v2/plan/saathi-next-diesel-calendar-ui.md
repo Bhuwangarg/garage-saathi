@@ -856,6 +856,9 @@ moves what they are reading. "Updated {ago}" says how old the picture is, and th
   - "Before" and "after" are by `at`.
 - **The place** is the typed date, put among that day's fills by the typed reading (`placeAt`). With no reading typed,
   it is the end of that day.
+- **A fill that only changes its bus keeps its moment** (25 Dec 2026). A day somebody else gave it meanwhile stands, and
+  a fill of six in the morning does not go behind one of nine. Only where it was logged on another day than its own is
+  the moment not the pump's: there its reading finds its place among the other bus's fills of that day (`placeIn`).
 - **Not the extremes.** The neighbours are not the highest reading before nor the lowest after (`lastInfo` and
   `nextInfo`). In a clean-up, a typo far back would otherwise be the reading every later fill is told it is below.
 
@@ -889,7 +892,8 @@ It is worked out on every `input`: `trips()` over the bus's fills as stored, and
   - The hint and a toast say "Reading is lower than the 2 Dec fill's (4,53,634 km) — tap Save again to record it", or
     "Reading is higher than the 9 Dec fill's (4,55,210 km) — tap Save again to record it".
   - The field's reason reads `dcOdoLowerOn` or `n4FlOdoHigherOn`, to match.
-- **Second tap.** The second tap saves.
+- **Second tap.** The second tap saves. One within 0.6 seconds of the first is the second half of a double tap, not an
+  answer to what the first one asked, and does nothing (25 Dec 2026; the pump's own fill form too).
 - **Disarming.** Any change to the reading, the date or the bus takes the armed second tap away. This is the fill
   form's rule (fleet.js:1271-1286).
 
@@ -909,7 +913,8 @@ It is worked out on every `input`: `trips()` over the bus's fills as stored, and
    fill at the pump. A reading that is now out of order arms the second tap, as above, without writing.
 6. **The write** starts from the fresh record and sets on it only the fields this person changed: litres, cost,
    odometer, noKm, full, pump, place, the day and the bus.
-   - When the day or the bus changed, `at` is placed again (`placeAt` on the target bus).
+   - When the day changed, `at` is placed again (`placeAt` on the target bus). When only the bus changed, `at` stays, or
+     finds its place within its own day (§7.3).
    - When the day changed and the record has no `loggedAt`, `loggedAt` becomes the old `at`, once.
    - When the reading, the day or the bus changed, `odoBelowLast` and `odoAboveNext` are set to the neighbour's
      reading if this save went past that warning, and to `null` if it did not (D19).

@@ -1067,9 +1067,13 @@ var NextBusAdmin = (function (root) {
     var km = e.noKm ? null : typedNum(e.odometer);
     km = isNum(km) && km > 0 ? km : null;
     var moved = t.day || t.busId;
-    /* placed again only when its day or bus changed; a day with no reading is looked at from its end */
-    var at = moved ? NF.placeAt({ id: busId }, others, e.day, ctx.now(), km) : rec.at;
-    var from = moved && km === null && localMidnight(e.day) !== null ? localMidnight(e.day) + DAY - 1 : at;
+    /* Placed again when its day changed. One that only changes its bus keeps the moment it was made at: another day given
+       to it meanwhile by somebody else stands, and a fill of six in the morning does not go behind one of nine. Where that
+       moment was itself put there (it was logged on another day), its reading finds its place among the other bus's fills
+       of that day. A moment put there is looked at from the end of its day while there is no reading. */
+    var dated = t.day || !isNum(rec.at), put = dated || (t.busId && isNum(rec.loggedAt) && ymd(rec.loggedAt) !== ymd(rec.at));
+    var at = dated ? NF.placeAt({ id: busId }, others, e.day, ctx.now(), km) : put ? NF.placeIn({ id: busId }, others, rec.at, km) : rec.at;
+    var from = put && km === null && localMidnight(e.day) !== null ? localMidnight(e.day) + DAY - 1 : at;
     var first = kind === 'fuel' ? firstDay(fills) : null;
     var nb = kind === 'fuel' ? neighbours(others, busId, from) : null;
     var c = { now: ctx.now(), anyPast: true, minDay: first, broken: broken };
@@ -1137,6 +1141,7 @@ var NextBusAdmin = (function (root) {
         rec.odoBelowLast = isNum(r.belowLast) ? r.belowLast : null;
         if (kind === 'fuel') rec.odoAboveNext = isNum(r.aboveNext) ? r.aboveNext : null;
       }
+      rec._by = ctx.user && ctx.user.id;
       return ctx.write(kind, rec, o.early ? { early: o.early } : undefined).then(function () { return { ok: true, rec: rec }; });
     });
   }
@@ -1151,7 +1156,7 @@ var NextBusAdmin = (function (root) {
     var D = root.DB;
     return Promise.resolve(ctx.load(['fuel'])).then(function () { return D.get('fuel', o.id); }).then(function (rec) {
       if (!live(rec)) return removedRec('fuel', o.id).then(function (tomb) { return { ok: false, why: 'gone', rec: tomb }; });
-      return Promise.resolve(D.softDel('fuel', o.id)).then(function (tomb) { return { ok: true, rec: tomb }; });
+      return Promise.resolve(D.softDel('fuel', o.id, ctx.user && ctx.user.id)).then(function (tomb) { return { ok: true, rec: tomb }; });
     });
   }
 
@@ -1178,7 +1183,8 @@ var NextBusAdmin = (function (root) {
   }
   function billLine(ctx, list) { return billLines(ctx, list).map(function (s) { return '<p class="k-foot">' + esc(s) + '</p>'; }).join(''); }
 
-  /* who last wrote a record: this person while the change still waits on this device, else the server's `_by` */
+  /* Who last wrote a record: this person while the change still waits on this device, else `_by`. The server writes that,
+     but a device is not sent its own write back, so a correction, a removal and a Put back write it here as well. */
   function whoLast(ctx, store, rec) {
     var S = root.Sync, ids = [], id;
     try { ids = (S && S.pendingIds && S.pendingIds(store)) || []; } catch (e) { ids = []; }
@@ -1433,8 +1439,10 @@ var NextBusAdmin = (function (root) {
           idle();
           check();
         }
+        /* the second of two quick taps on Save is not the answer to what the first one asked */
+        function quick() { var ms = Date.now() - form.asked; return ms >= 0 && ms < 600; }
         function save(b) {
-          if (form.busy || form.gone) return;
+          if (form.busy || form.gone || quick()) return;
           var res = check();
           if (!res) return;
           if (!res.ok && res.again) {
@@ -1443,6 +1451,7 @@ var NextBusAdmin = (function (root) {
             form.warned = res.again;
             K.toast(res.again);
             check();
+            form.asked = Date.now();
             return;
           }
           if (!res.ok) { K.shake(b.el || primaryOf(el)); return; }
@@ -1452,6 +1461,7 @@ var NextBusAdmin = (function (root) {
             if (out.ok) return;
             if (out.why === 'gone') { gone(out.rec); return; }
             idle();
+            form.asked = Date.now();
             if (out.why === 'stale') { form.seen = out.rec.updatedAt; form.stale = staleText(ctx, kind, out.rec, was); label(); check(); return; }
             if (out.why === 'order') {
               if (isNum(out.lower)) form.allow.lower = out.lower; else form.allow.higher = out.higher;

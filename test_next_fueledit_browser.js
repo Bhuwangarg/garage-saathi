@@ -112,6 +112,11 @@ async function tapSave(p) {
   await p.click(FORM + ' [data-act="baSave"]');
   await p.waitForTimeout(250);
 }
+/* a tap after a question: one within 600 ms of it is the second of two quick taps, and is not taken for the answer */
+async function tapAgain(p) {
+  await p.waitForTimeout(500);
+  await tapSave(p);
+}
 async function formGone(p, why) {
   await waitFor(p, (s) => !document.querySelector(s), FORM, async () => (why || 'the form did not close') + ': ' + json(await say(p)));
 }
@@ -263,10 +268,10 @@ check('a reading out of order: the first Save asks and writes nothing, another r
   must(s && /tap Save again to record it/.test(s.hint), 'the first Save did not ask: ' + json(s && s.hint));
   must((await unsent(p)).length === 0 && diff(before, srv(id)).length === 0, 'the first Save wrote');
   await put(p, '#n4-odo', '98000');
-  await tapSave(p);
+  await tapAgain(p);
   s = await say(p);
   must(!!s && /tap Save again/.test(s.hint) && diff(before, srv(id)).length === 0 && (await unsent(p)).length === 0, 'another reading was saved on one tap');
-  await tapSave(p);
+  await tapAgain(p);
   await formGone(p);
   let after = await onServer(id, 'the lower reading', (x) => x.odometer === 98000);
   must(after.odoBelowLast === 100000 && after.odoAboveNext === null, 'the marks: ' + json(after));
@@ -277,7 +282,7 @@ check('a reading out of order: the first Save asks and writes nothing, another r
   await tapSave(p);
   s = await say(p);
   must(s && /higher than the .* fill's \(1,01,200 km\)/.test(s.hint), 'higher: ' + json(s && s.hint));
-  await tapSave(p);
+  await tapAgain(p);
   await formGone(p);
   after = await onServer(id, 'the higher reading', (x) => x.odometer === 102000);
   must(after.odoAboveNext === 101200 && after.odoBelowLast === null, 'the marks: ' + json(after));
@@ -294,7 +299,7 @@ check('a reading out of order: the first Save asks and writes nothing, another r
   await tapSave(p);
   s = await say(p);
   must(s && /tap Save again/.test(s.hint) && srv('d-fe-2', 'def').odometer === 100700, 'AdBlue did not ask: ' + json(s && s.hint));
-  await tapSave(p);
+  await tapAgain(p);
   await formGone(p);
   await onServer('d-fe-2', 'the AdBlue reading', (x) => x.odometer === 99000, 'def');
 });
@@ -318,7 +323,7 @@ check('two people, different fields: a change the device has seen is said before
     must(s && /changed this fill/.test(s.hint) && /It now says 200 L/.test(s.hint) && s.label === 'Save over it', 'not said: ' + json(s && [s.hint, s.label]));
     must(srv(id).litres === 200, 'saved over without being told');
     await shot(p, 'form-en-stale');
-    await tapSave(p);
+    await tapAgain(p);
     await formGone(p);
     let after = await onServer(id, 'the litres', (x) => x.litres === 207);
     must(after.pump === 'Test Pump Other', 'the other person\'s pump was written over: ' + json(after));
