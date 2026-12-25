@@ -373,6 +373,22 @@ r = edit(SUP, "purchases", "g-2", paid(SUP), held=old)
 r2 = push(SUP, rec("purchases", dict(row("purchases", "g-1")[0], vendorId="v-s", **paid(SUP))))
 check("marked paid on a copy with the old id, by a phone that names its change and by one that sends it whole: paid, and still the first one's",
       landed(r) and landed(r2) and [(of(x), row("purchases", x)[0]["paymentStatus"]) for x in ("g-1", "g-2")] == [("v-r", "paid")] * 2, [r, r2, row("purchases", "g-2")])
+push(STORE, rec("vendors", shop("v-w", "Test Wipers", gstin="08AAAAA0000A1Z5")))
+push(STORE2, rec("vendors", shop("v-x", "Test Wipers")), rec("purchases", bill("g-8", supplier="Test Wipers", vendorId="v-x", amount=50000)))
+r = push(STORE2, rec("vendors", shop("v-x", "Test Wipers", gstin="27BBBBB0000B1Z5")), rec("purchases", bill("g-9", supplier="Test Wipers", vendorId="v-x")))
+v = row("vendors", "v-w")[0]
+check("a folded one is given another tax number on a phone that has not heard: it stays with the one that has its bills, the number in the notes",
+      landed(r) and live("test wipers") == ["v-w"] and (of("g-8"), of("g-9")) == ("v-w", "v-w")
+      and (v["gstin"], v["notes"]) == ("08AAAAA0000A1Z5", "27BBBBB0000B1Z5"), [r, v, row("vendors", "v-x")])
+edit(OWNER, "vendors", "v-w", {"name": "Test Wipers and Blades"})
+r = push(STORE2, rec("vendors", shop("v-x", "Test Wipers", phone="9000000077")))
+v = row("vendors", "v-w")[0]
+check("  ...the first one's name put right in between: it stays there too, and its phone number is not lost",
+      landed(r) and live("test wipers") == [] and row("vendors", "v-x")[0].get("sameAs") == "v-w" and v["phone"] == "9000000077", [r, v])
+r = push(STORE2, rec("vendors", dict(shop("v-x", "Test Wipers"), _deleted=True)))
+r2 = push(STORE2, rec("purchases", bill("g-10", supplier="Test Wipers", vendorId="v-x", amount=9000)))
+check("  ...taken away on that phone: a bill that waited for its picture is still the first one's", landed(r) and landed(r2) and of("g-10") == "v-w"
+      and live("test wipers and blades") == ["v-w"], [r, r2, of("g-10"), row("vendors", "v-x")])
 edit(OWNER, "vendors", "v-r", {"name": "Test Glass and Mirrors"})
 r = push(STORE2, sent(shop("v-t", "Test Glass and mirrors"), 1, "pagei"), rec("purchases", bill("g-3", supplier="Test Glass", vendorId="v-s")))
 check("the first one's name put right: a later bill of the folded one is still its own", landed(r) and of("g-3") == "v-r", [r, of("g-3")])

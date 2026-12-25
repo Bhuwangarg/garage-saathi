@@ -167,8 +167,9 @@ Words only: no state, field or server rule. An older phone shows the old word un
      nothing, nor does one without a time or a number above 0. A part that is not in the push is stored at once, with a
      new stamp.
   3. A row with `counted` sets the count: that number, and on it every row of the part in the book, this push's too, whose
-     `at` is later. Its time stays on the part as `countedAt`, the server's own field like `wholeAt` (`_SERVER_ONLY`), kept
-     over every write. A row, or a count, whose `at` is not later than `countedAt` moves nothing.
+     time is later. Its time stays on the part as `countedAt`, the server's own field like `wholeAt` (`_SERVER_ONLY`), kept
+     over every write. A row, or a count, whose time is not later than `countedAt` moves nothing. A row's time is its stamp,
+     and the phone stamps it after the copy of the part it was made on (`putMany` in `v2/db.js`), whatever its clock says.
   4. Of a part the server holds, the `qty` sent is not read. The count just worked out goes in before the replay check, and
      the part is judged by the stamp it had before this push. Where the phone sent another number the part is stored above
      both stamps, replay or not, so that phone takes it with its next pull. Nor is the `unitCost` sent: the average is worked
@@ -194,12 +195,15 @@ Words only: no state, field or server rule. An older phone shows the old word un
 | Two tabs of one phone: the part goes with one line, the other line goes alone | both counted |
 | An older phone sends its whole part | judged whole by its stamp, as today |
 | An older phone counts 9; 2 taken before that arrive later | 9: when it counted is in its audit |
+| The same, that count refused because a colleague had taken 1 since; 10 were there | 7: the count was not taken, so all 3 are |
+| Counted at 9; then 3 taken on a PC that started an hour slow, with no signal | 6 |
 | Two deliveries of one part, 10 at 100, from two phones without signal | both prices in the average, whichever comes first |
 
 - **Older phone.** No mark, so nothing changes for it; until it has updated it can still overwrite a count. A shelf count
   saved before the update and sent after it has no `counted`: its line moves the count by the difference it found.
-- **Limits.** `at` is the phone's own clock: one that is minutes out can put a line on the wrong side of a shelf count, and
-  the next count puts it right. A count that finds no difference writes no line, as today. The average goes by what is on
+- **Limits.** Of a count this phone had not heard of, only the clocks say whether a line came before it: a clock that was put
+  wrong since the last pull can put the line on the wrong side, and the next count puts it right. A count that finds no
+  difference writes no line, as today. The average goes by what is on
   the shelf when a delivery comes, so parts taken before it on a phone without signal count in it as still there.
 - **Contract.** 4.4, row `parts`: "last write wins and somebody's decrement is lost" makes way for these rules; 4.7: `lines`.
 - **Tests.** `test_stock_lines.py`: the table (red: a row here already moves again; `qty` read from the part; `countedAt` not
@@ -213,7 +217,8 @@ Words only: no state, field or server rule. An older phone shows the old word un
   folded. When a live supplier has the same name (trimmed, inner spaces as one, lower case: `sameName` in `counter.js`)
   and not another tax number, this id is stored as `{ id, name, _deleted: true, sameAs }`, above the stamp it came with, so
   its phone takes it. `phone`, `gstin`, `city`, `email`, `category` and `notes` that the first lacks are filled in; what it
-  has stays, and what the second says otherwise goes to the end of its `notes`. Answer: `applied`. No role is refused.
+  has stays, and what the second says otherwise goes to the end of its `notes`. Answer: `applied`. No role is refused. One
+  that was folded stays with the first, which has its bills, though its phone gives it another tax number before it hears.
 - **Its bills** go to the first: those that are here are stored again under it, and one that comes later, its picture having
   taken its time, is put under it as it comes. So a name put right on the first loses no bill.
 - **States.** The phone shows two suppliers until its next pull, then one. No word. Until then `finder()` in `suppliers.js`

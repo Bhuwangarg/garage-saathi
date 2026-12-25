@@ -261,6 +261,21 @@ clean(a.send(), b.send())
 shows(p, 7, a, b)
 check("both moves are explained, the count's too", moves(p) == [(10, 8, True, "u-ann"), (8, 7, True, "u-ben")], moves(p))
 
+case("...on a phone four minutes slow, a minute after it, and on one four minutes fast, a minute before it")
+for off, minute, left in ((-4, 6, 7), (4, 4, 9)):       # a line's own `at` is the phone's clock as it stands; its stamp is not
+    p = new_part()
+    a, b = two(p)
+    a.count(p, 9, 5)
+    b.line(p, -2, minute, at=T + (minute + off) * MIN)
+    clean(a.send(), b.send())
+    shows(p, left, a, b)
+    p = new_part()
+    a, old, b = Phone(ANN).pull(p), Phone(BEN, lines=False).pull(p), Phone(SUP).pull(p)
+    old.count(p, 9, 5)
+    b.line(p, -2, minute, at=T + (minute + off) * MIN)
+    clean(old.send(), b.send())
+    shows(p, left, a, b)
+
 case("...with it, in either order of the push")
 for turned in (False, True):
     p = new_part()
@@ -499,6 +514,34 @@ a.count(p, 4, 1)
 old.count(p, 9, 5)
 clean(old.send(), a.send())
 shows(p, 9, a, old)
+
+case("...one that is not taken, a colleague having changed the part since: what was taken before it is still to be counted")
+for how in ("in one push", "its part first", "its answer lost, and sent again"):
+    p = new_part()
+    a, old, sup = Phone(ANN).pull(p), Phone(BEN, lines=False).pull(p), Phone(SUP).pull(p)
+    a.line(p, -2, 1)
+    old.count(p, 8, 5)
+    sup.line(p, -1, 10)
+    clean(sup.send())
+    if how == "its answer lost, and sent again":
+        old.send(lost=True)
+    r = old.send(turned=how == "its part first")
+    check(how + ": its part is refused, its record of the count is kept", [(x["store"], x["reason"]) for x in r["refused"]] == [("parts", "stale")]
+          and r["applied"] == 2, r)
+    clean(a.send())
+    shows(p, 7, a, old, sup)
+    check("...and the change log has the count as it was sent", all("untaken" not in x["fields"] for x in S.read_changelog(store="audits", limit=500)["rows"]))
+
+case("...one saved with an issue before the update, both sent after it: the push goes by its lines, so nobody has taken that count")
+p = new_part()
+a, b = two(p)
+a.lines = False
+a.line(p, -2, 1)
+a.count(p, 7, 5)
+a.lines = True
+b.line(p, -1, 10)
+clean(b.send(), a.send())
+shows(p, 6, a, b)
 
 case("...one that found the shelf as the book has it says nothing, as ever")
 p = new_part()

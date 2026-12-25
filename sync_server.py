@@ -2195,8 +2195,10 @@ _META = ("updatedAt", "_by", "_byRole", "_org", "_createdBy", "_createdRole")
 # these out when it asks whether the guards changed a payload, and a retry is judged without them, as the
 # device that sent it never had them.
 # And a part's last whole write, where the record is stamped above it (_whole_at); when it was last counted, and the
-# stamp it was made with (_count_by_lines). And the readings of a bus the owner has said were wrong (_wrong_again).
-_SERVER_ONLY = {"jobcards": ("prevAssignees",), "parts": ("wholeAt", "countedAt", "madeAt"), "buses": ("odoWrong",)}
+# stamp it was made with (_count_by_lines). And the readings of a bus the owner has said were wrong (_wrong_again), and the
+# parts of a shelf count that were not taken from it (_note_untaken).
+_SERVER_ONLY = {"jobcards": ("prevAssignees",), "parts": ("wholeAt", "countedAt", "madeAt"), "buses": ("odoWrong",),
+                "audits": ("untaken",)}
 
 
 # Fields the server stamps from the token or its own clock on the FIRST write, so
@@ -5608,13 +5610,14 @@ def _number(v):
 def _line_says(line, stamp):
     """What a stock line says of its part: (part, when, what it adds, the shelf count it stands for or None), or None.
 
-    When is its own `at`. A line is written once, so its record's stamp is the same moment by the clock the last pull put
-    right; where the two are further apart than a phone's clock is let be, that one is taken. A PC with a flat battery
-    says 2010, and nothing handed out on it would ever be later than a shelf count."""
+    When is its record's stamp: a line is written once, and the stamp is that moment by the server's clock, as the phone
+    last heard it, and later than the copy of the part it was made on (v2/db.js putMany). Its own `at` is the phone's clock
+    as it stands. By that one, what was handed out on a phone four minutes slow a minute after a shelf count was from
+    before it, and moved nothing (25 Dec); it is read only where a record has no stamp."""
     pid, at, n, counted = line.get("partId"), _number(line.get("at")), _number(line.get("qty")), _number(line.get("counted"))
     if not isinstance(pid, str) or at is None or at <= 0 or line.get("_deleted"):
         return None
-    if abs(at - stamp) > MAX_FUTURE_SKEW_MS:
+    if stamp:
         at = stamp
     if counted is not None and counted >= 0:
         return pid, at, 0, counted
@@ -5637,10 +5640,10 @@ def _shelf_counts(c, since, pids):
     """{part: when it was last counted}, by the audits of phones from before the lines.
 
     Such a phone sends the count itself on its part and says when only in the audit it saves beside it. One that found no
-    difference says nothing, as on every phone."""
+    difference says nothing, as on every phone. Nor does one whose count was not taken (_note_untaken)."""
     out = {}
     for text, stamp in c.execute("SELECT data,updatedAt FROM records WHERE store='audits' AND updatedAt>?",
-                                 (int(since) - MAX_FUTURE_SKEW_MS - 1,)).fetchall():
+                                 (int(since),)).fetchall():
         try:
             audit = json.loads(text)
         except Exception:
@@ -5650,9 +5653,27 @@ def _shelf_counts(c, since, pids):
         for l in _as_list(audit.get("lines")):
             said = _number(l.get("variance")) and _line_says({"partId": l.get("partId"), "at": audit.get("at"),
                                                               "counted": l.get("counted")}, stamp or 0) if isinstance(l, dict) else None
-            if said and said[3] is not None and said[0] in pids:
+            if said and said[3] is not None and said[0] in pids and said[0] not in _as_list(audit.get("untaken")):
                 out[said[0]] = max(out.get(said[0], 0), said[1])
     return out
+
+
+def _note_untaken(c, audits, untaken):
+    """Keep on a shelf count's record, for the server alone, the parts whose count did not become the book's.
+
+    A phone from before the lines sends the count on the part, and the part may be refused as older than a colleague's
+    change; the audit that says when it was made is stored all the same. An issue from before that time, coming later from
+    a phone that had no signal, then moved nothing, though no count had it: two belts gone from the shelf and never from
+    the book, and nobody told. So with a count saved before the update and sent after it: such a push goes by its lines,
+    what stands on its parts is not read, and its line says only the difference.
+
+    `audits`: {id: record} of those this push has stored; `untaken` says of a part whether its count was not taken. Noted
+    where they lie: no phone needs to hear of it."""
+    for rid, audit in audits.items():
+        gone = sorted({l["partId"] for l in _as_list(audit.get("lines")) if isinstance(l, dict) and _number(l.get("variance"))
+                       and isinstance(l.get("partId"), str) and untaken(l["partId"])})
+        if gone:
+            c.execute("UPDATE records SET data=? WHERE store='audits' AND id=?", (_json_text(dict(audit, untaken=gone)), rid))
 
 
 def _price_by_lines(part, said, moves_it):
@@ -5715,9 +5736,8 @@ def _count_by_lines(c, fresh, actor):
     counts = {pid: at for pid, at in newest.items() if at and pid in parts}
     book = {}
     if counts:
-        # A line is stamped within MAX_FUTURE_SKEW_MS of its time (_line_says), so none that is later is left out.
-        for text, stamp in c.execute("SELECT data,updatedAt FROM records WHERE store='ledger' AND updatedAt>?",
-                                     (int(min(counts.values())) - MAX_FUTURE_SKEW_MS - 1,)).fetchall():
+        for text, stamp in c.execute("SELECT data,updatedAt FROM records WHERE store='ledger' AND updatedAt>=?",
+                                     (int(min(counts.values())),)).fetchall():
             try:
                 said = _line_says(json.loads(text), stamp or 0)
             except Exception:
@@ -6554,17 +6574,23 @@ def _tax_no(d):
 
 def _same_supplier(c, rid, data, existing):
     """(id, record, stamp) of the live supplier this new one is, or None. New: not here, or here as folded. Suppliers
-    that are both here already stay as they are, and so does one from the supplier list, which has an id of its own."""
+    that are both here already stay as they are, and so does one from the supplier list, which has an id of its own.
+
+    One that was folded stays with the one that has its bills for as long as its phone calls it what it did, whatever
+    number that phone gives it before it has heard: come back as a shop of its own, it had none of them."""
     name, no = _supplier_name(data), _tax_no(data)
     if (not name or data.get("_deleted") or data.get("extId")
             or existing is not None and not (existing.get("_deleted") and existing.get("sameAs"))):
         return None
+    has_bills = _shop_of(c, rid) if existing is not None and _supplier_name(existing) == name else None
     found = []
     for vid, text, at in c.execute("SELECT id,data,updatedAt FROM records WHERE store='vendors'").fetchall():
         try:
             v = json.loads(text)
         except Exception:
             continue
+        if vid == has_bills and vid != rid and isinstance(v, dict) and not v.get("_deleted"):
+            return vid, v, at
         if vid != rid and isinstance(v, dict) and not v.get("_deleted") and _supplier_name(v) == name:
             theirs, made = _tax_no(v), v.get("createdAt")
             if not (no and theirs) or no == theirs:
@@ -7270,6 +7296,7 @@ def push(records, actor=None):
         # the counts they come to, then its parts.
         fresh, counted = [], []         # the lines this push stored; the counts they moved, for `stockmoves`
         owed, first = {}, {}            # parts still to be stored for their count; counts of parts that are not here yet
+        audits = {}                     # shelf counts this push stored
         by_lines = [r for r in records if _goes_by_lines(r)] if actor else []
         own_lines = {str(r["data"].get("partId")) for r in by_lines if r["store"] == "ledger" and isinstance(r.get("data"), dict)}
         if by_lines:
@@ -7277,6 +7304,8 @@ def push(records, actor=None):
             records = [r for r in records if not (_goes_by_lines(r) and r["store"] == "parts")] + [_COUNTS] + last
         for r in records:
             if r is _COUNTS:
+                said = {l["partId"] for l, _ in fresh if isinstance(l.get("partId"), str) and _number(l.get("counted")) is not None}
+                _note_untaken(c, audits, lambda pid: pid not in said)
                 owed, first = _count_by_lines(c, fresh, actor) if fresh else ({}, {})
                 continue
             # One record the server cannot read is refused on its own, by name. It used to raise here
@@ -7466,10 +7495,11 @@ def push(records, actor=None):
                     data["odoFix"] = existing["odoFix"]
                 else:
                     data.pop("odoFix", None)
-            if store == "buses" and actor is not None and isinstance(data, dict):
-                data.pop("odoWrong", None)          # the server's word
-                if isinstance(existing, dict) and existing.get("odoWrong"):
-                    data["odoWrong"] = existing["odoWrong"]
+            f = {"buses": "odoWrong", "audits": "untaken"}.get(store)
+            if f and actor is not None and isinstance(data, dict):
+                data.pop(f, None)                   # the server's word
+                if isinstance(existing, dict) and existing.get(f):
+                    data[f] = existing[f]
             # The close a card was signed off on, arriving again: the answer to it never reached the phone, and the card
             # was signed off before the phone tried again. As "the later arrival" it put the card back to closed, the
             # sign-off undone, its hours and parts open to change again, and nobody told (test_seam_data_line.js, 10h;
@@ -7551,15 +7581,17 @@ def push(records, actor=None):
             # and stored only for a phone whose stamp is above the fold, which would never take it otherwise.
             if store == "vendors" and actor is not None:
                 data.pop("sameAs", None)            # the server's word
-                first = _same_supplier(c, rid, data, existing) if row is None or isinstance(existing, dict) else None
-                if first:
+                if data.get("_deleted") and isinstance(existing, dict) and existing.get("_deleted") and existing.get("sameAs"):
+                    data["sameAs"] = existing["sameAs"]         # taken away by a phone that has not heard: its bills still come
+                twin = _same_supplier(c, rid, data, existing) if row is None or isinstance(existing, dict) else None
+                if twin:
                     if not (said and _took(heard, actor["id"], said["id"])):
-                        rev = _fill_supplier(c, first, data, actor, rev, lines)
-                    rev = _bills_follow(c, rid, first[0], rev)
+                        rev = _fill_supplier(c, twin, data, actor, rev, lines)
+                    rev = _bills_follow(c, rid, twin[0], rev)
                     if row is None or upd > (row[0] or 0):
                         upd = max(upd + 1, now_ms())
                         fold = dict({k: data[k] for k in _META if k in data}, id=rid, name=data["name"], _deleted=True,
-                                    sameAs=first[0], updatedAt=upd)
+                                    sameAs=twin[0], updatedAt=upd)
                         rev = _upsert_record(c, store, rid, fold, upd, rev,
                                              _hear(heard, actor["id"], said, upd, False) if said else None)
                     elif said and not _took(heard, actor["id"], said["id"]):
@@ -7764,6 +7796,8 @@ def push(records, actor=None):
                     applied_ledger.append(data)
                     if _goes_by_lines(r):
                         fresh.append((data, upd))
+                if store == "audits" and actor and row is None and not data.get("_deleted"):
+                    audits[rid] = data
                 if store == "drivers" and isinstance(data, dict):
                     _sync_disabled_login(c, data)
                 if (store == "gatechecks" and isinstance(data, dict) and data.get("status") == "awaiting"
@@ -7815,6 +7849,9 @@ def push(records, actor=None):
                     owed.pop(rid, None)     # it takes the newer one as it is; one of the same stamp it would not
         for pid in sorted(owed):
             rev = _put_count(c, pid, owed[pid], actor, rev, lines, counted)
+        if audits and not by_lines:
+            gone = {r["id"] for r in refused if r["store"] == "parts" and isinstance(r["id"], str)}
+            _note_untaken(c, audits, lambda pid: pid in gone)
         if moves or counted:
             rev = _log_stock_moves(c, moves, applied_ledger, actor, rev, counted)
         _write_log(c, lines)
