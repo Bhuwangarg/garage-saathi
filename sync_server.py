@@ -3133,6 +3133,11 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
                 if v2_outside.is_outside(view):
                     return v2_outside.R_NEEDS_BILL
                 return "job needs before and after photos (or a vendor bill) to close"
+            # The photos of the repair that was not right are on the card still, and would close it a second time.
+            last = _rounds(old)[-1:]
+            if (last and status == "done" and not v2_outside.is_outside(view)
+                    and _after_photos(old, data) <= (_number(last[0].get("after")) or 0)):
+                return "a job sent back needs new after photos to close"
 
         # A verified job is the record a bill was paid against. Re-opening it is
         # how you edit a settled one: drop it back to open, add parts or hours,
@@ -3204,6 +3209,8 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
             else:
                 data.pop("verifiedBy", None)
                 data.pop("verifiedAt", None)
+        if len(_rounds(data)) > len(_rounds(old)):
+            data.update(dict.fromkeys(_CLOSING))        # sent back by this write (_sent_back): its entry has them now
         # Who was on the card and is not now, so their pull still matches it (v2_perms.former_crew_ids;
         # server-bugs report, W3). Server truth, as closedBy is: the body's list is never read. Judged on
         # the card as it will STAND, since the merge keeps a crew the body leaves out.
@@ -6174,6 +6181,8 @@ def _merge_stale_fields(store, data, old):
     for k, v in old.items():
         if k not in never and k not in data:
             data[k] = v
+    if store == "jobcards":
+        _old_round(data)
 
 
 # The stores whose records may carry `base` and `touched` (contract 4.7): the ones v2's sync engine sends them
@@ -6414,6 +6423,94 @@ def _gate_marks_back(data, stored, paired, actor):
     if not paired:
         data.setdefault("userId", actor["id"])
     return data != was
+
+
+# A POOR REPAIR GOES BACK (contract 4.4, `jobcards`; docs/v2/plan/saathi-next-follow-up-ui.md section 1). The job is open
+# again as if nobody had started it, and what it was stands in an entry of `reworks`: who sent it back, when, why, who had
+# worked on it, and the seven fields below as they were. The list and its count are the server's. A phone says that it
+# sends the job back and with which words, and no more, so an older copy, which comes in whole, cannot take an entry off
+# the card or bring the closing or the times of the round before back.
+_CLOSING = ("closedAt", "closedBy", "verifiedAt", "verifiedBy")
+_WORKED = ("startAt", "completeAt", "outAt")
+REWORK_REASON_MAX = 200
+
+
+def _rounds(card):
+    """The times a job card was sent back, the latest last."""
+    return [e for e in _as_list(card.get("reworks")) if isinstance(e, dict)]
+
+
+def _put_back(data, stored, fields):
+    for f in fields:
+        if f in stored:
+            data[f] = stored[f]
+        else:
+            data.pop(f, None)
+
+
+def _old_round(data):
+    """Empties a start, a finish or an out that the card was sent back with: an older copy still has it, and the merge puts
+    a stored one back onto the very write that empties it."""
+    rounds = _rounds(data)
+    for f in _WORKED:
+        if data.get(f) is not None and any(e.get(f) == data[f] for e in rounds):
+            data[f] = None
+
+
+def _after_photos(stored, data):
+    """How many after photos the card has with this write: a photo is one, however often it is named."""
+    return len({_elem_key(p, None) for p in _as_list(stored.get("afterPhotos")) + _as_list(data.get("afterPhotos"))})
+
+
+def _sent_back(data, stored, actor, named):
+    """A job card as pushed, made to hold to the times it was sent back, and sent back where this write does that:
+    (whether that changed what was sent, why it is refused or None).
+
+    `named` is `touched`, of a write with a pair, else None. Called before the guards, and of a write without a pair before
+    push() asks what they changed: an older copy put right here is no correction that would bring the rest of it in."""
+    was, said, count = dict(data), _rounds(data), _number(data.get("reworkCount")) or 0
+    _put_back(data, stored, [f for f in ("reworks", "reworkCount") if f in stored or data.get(f)])
+    rounds, status, prev = _rounds(stored), data.get("status"), stored.get("status")
+    closed, stands = v2_outside.CLOSED, False
+    if data.get("_deleted") or stored.get("_deleted") or not isinstance(status, str):
+        pass
+    elif prev in closed and status not in closed and actor["role"] not in MANAGER_ROLES:
+        # A copy from when the job was open. Without a pair, on a card never sent back, it opens it as it always has.
+        stands = prev == "done" and (named is not None or bool(rounds))
+    elif prev in closed and status not in closed:
+        last = said[-1] if said and (named is None or "reworks" in named) else {}
+        # The entry is here already, or it is about a closing that was sent back already, or the copy still has a start or a
+        # finish of a round before: the job was closed again since, and this says nothing of that closing.
+        known = any(last and (e.get("id") == last.get("id") or last.get("closedAt") and e.get("closedAt") == last["closedAt"])
+                    or any(data.get(f) and e.get(f) == data[f] for f in _WORKED) for e in rounds)
+        new, had = bool(last) and not known, int(_number(stored.get("reworkCount")) or 0)
+        if new or count > had:                      # or: the first app writes no entry, and gives no reason
+            rid, why = last.get("id"), last.get("reason")
+            rid = rid[:80] if new and isinstance(rid, str) and not _UNSAFE_ID.search(rid) else ""
+            why = why.strip()[:REWORK_REASON_MAX] if new and isinstance(why, str) else ""
+            if new and not why:
+                return data != was, "sending a job back needs a reason"
+            data["reworks"] = _as_list(stored.get("reworks")) + [dict(
+                {"id": rid or "rw-" + uuid.uuid4().hex[:12], "reason": why, "at": now_ms(), "by": actor["id"],
+                 "from": prev, "crew": _job_crew(stored), "after": _after_photos(stored, data),
+                 "labourHours": stored.get("labourHours")}, **{f: stored.get(f) for f in _CLOSING + _WORKED})]
+            data["reworkCount"] = had + 1
+            data.update(dict.fromkeys(_CLOSING))
+        else:
+            stands = known
+    elif prev not in closed and status in closed:
+        # The closing or the sign-off the job was sent back from, late or in an older copy: nobody closes anything now.
+        f = "closedAt" if status == "done" else "verifiedAt"
+        stands = bool(data.get(f)) and any(e.get(f) == data[f] for e in rounds)
+    if stands:
+        # When the bus went out is the office's too, and the guard would refuse anybody else the whole copy for it.
+        _put_back(data, stored, ("status",) + _CLOSING + (() if actor["role"] in MANAGER_ROLES else ("outAt",)))
+    if _rounds(data):
+        for f in _CLOSING + _WORKED:
+            if stored.get(f) is None:
+                data.setdefault(f, None)            # or the guard and the merge add it: a correction, and no news
+        _old_round(data)
+    return data != was, None
 
 
 def _sent_again(store, data, stored, seen, actor):
@@ -6875,6 +6972,15 @@ def _cl_open(fields, store, k, a, b):
                 fields[k + "/" + name + "/" + str(f)] = [_cl_clip(x.get(f)), _cl_clip(y.get(f))]
 
 
+def _cl_reworks(card):
+    """A job card as the log reads it: of the times it was sent back, the reasons. When, by whom and what was closed until
+    then are on the same line already."""
+    if "reworks" not in card:
+        return card
+    why = [e["reason"] for e in _rounds(card) if e.get("reason")]
+    return dict({k: v for k, v in card.items() if k != "reworks"}, **({"reworks": why} if why else {}))
+
+
 def changelog_entry(existing, data, store=None):
     """(action, fields) for one accepted write, or None when nothing a person would call a change moved.
 
@@ -6884,6 +6990,8 @@ def changelog_entry(existing, data, store=None):
     if not isinstance(data, dict):
         return None
     old = existing if isinstance(existing, dict) else None
+    if store == "jobcards":
+        old, data = old and _cl_reworks(old), _cl_reworks(data)
     if data.get("_deleted") and (old is None or old.get("_deleted")):
         return None                     # gone before anybody else saw it, or gone already
     named = lambda d: set(k for k in d if k not in _CL_SKIP_KEYS and not str(k).startswith("_"))
@@ -7520,6 +7628,12 @@ def push(records, actor=None):
                                 data[f] = stored[f]
                             else:
                                 data.pop(f, None)
+                reworked = False
+                if store == "jobcards":
+                    reworked, reason = _sent_back(data, existing if isinstance(existing, dict) else {}, actor,
+                                                  touched if paired else None)
+                    if not paired:
+                        before_guard = _as_compared(store, data)
                 if behind and _sent_again(store, data, existing, seen, actor):
                     if said:
                         _note_heard(c, store, rid, _hear(heard, actor["id"], said, row[0], False))
@@ -7575,7 +7689,8 @@ def push(records, actor=None):
                 # A part write is always such a correction: what is stored is never the copy that was sent. And whether
                 # it is stale is part_write's to say, above: the row's own stamp moves for an odometer too.
                 if (part or old_copy or unheard or restopped or _as_compared(store, data) != before_guard and not stale_undo
-                        or (relinked or recast or marked or relevelled or m and m["off"]) and (row is None or upd > (row[0] or 0))):
+                        or (relinked or recast or marked or relevelled or reworked or m and m["off"])
+                        and (row is None or upd > (row[0] or 0))):
                     # The stored row's stamp is in here too, and it has to be.
                     #
                     # This line used to read `max(upd + 1, now_ms())`, which lifts
