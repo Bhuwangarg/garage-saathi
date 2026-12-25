@@ -99,7 +99,8 @@ Auth key: **S** = session bearer. **—** = none. **GPS** = `GPS_INGEST_TOKEN`.
 
 A body that is no JSON object, or a field in it of the wrong kind, is answered `400 {ok: false, error}` with the name of
 the field, at every address (25 Dec 2026). In a list of records or rows only the one that cannot be read is left out or
-refused. Text is stored without a NUL and without half an emoji.
+refused. Text is stored without a NUL and without half an emoji; the id or key of a login and the address of a phone's
+alerts are not mended so, they are refused.
 
 | # | Method | Path | Auth | Roles | Request | Success | Errors | Idempotent |
 |---|---|---|---|---|---|---|---|---|

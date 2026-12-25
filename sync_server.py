@@ -4574,8 +4574,8 @@ def _store_rows(c, store, where="", args=(), photos=True):
 
 def _store_row(c, store, rid):
     """One record of `store` by id, kept to the rule _store_rows keeps: None when it is not there,
-    is deleted, or is not a JSON object."""
-    row = c.execute("SELECT data FROM records WHERE store=? AND id=?", (store, rid)).fetchone()
+    is deleted, or is not a JSON object. An id that is no text names none: it comes out of a record, and may be anything."""
+    row = c.execute("SELECT data FROM records WHERE store=? AND id=?", (store, rid)).fetchone() if isinstance(rid, str) else None
     try:
         d = json.loads(row[0]) if row else None
     except Exception:                       # as _store_rows: a row that will not load is not a record
@@ -10793,8 +10793,9 @@ class Handler(BaseHTTPRequestHandler):
 
         Its text comes cleaned of what no database can keep (_scrub): a field cut at its longest can end in half an
         emoji, and a login's name or a claim's note with one in it was answered "server error". `clean=False` is for
-        a push and an import, whose records are cleaned one by one so that the phone gets its own back, for a sign-in,
-        a new PIN and a new login, which refuse such an id or key, and for a picture.
+        a push and an import, whose records are cleaned one by one so that the phone gets its own back; for what is about
+        a login and for a phone's alerts, where such an id, key or address is refused instead of taken for another one's
+        that is like what is left of it; and for a picture.
 
         A body that would not parse used to be read as {}, so a /push cut off on the way answered
         200 `applied: 0`, and a phone takes a 200 with nothing refused to mean the batch landed
@@ -11545,12 +11546,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "unauthorized"})
             if me["role"] not in ("owner", "supervisor"):
                 return self._send(403, {"error": "forbidden"})
-            b = self._body()
+            b = self._body(clean=False)
             uid = _asked(b, "id").strip()
             # Collapse whitespace and cap the length: this string is rendered on
             # every login screen, and a name is not a place to smuggle layout in.
-            name = " ".join(_asked(b, "name").split())[:60]
-            if not uid or not name:
+            name = " ".join(_clean_text(_asked(b, "name")).split())[:60]
+            if not _text_ok(uid) or not name:
                 return self._send(400, {"error": "id and name required"})
             with _lock:
                 c = db()
@@ -11575,8 +11576,8 @@ class Handler(BaseHTTPRequestHandler):
             # removes the credential itself, and a client check is a suggestion.
             if me["role"] != "owner":
                 return self._send(403, {"error": "only the owner can delete a login"})
-            uid = _asked(self._body(), "id").strip()
-            if not uid:
+            uid = _asked(self._body(clean=False), "id").strip()
+            if not _text_ok(uid):
                 return self._send(400, {"error": "id required"})
             if uid == me["id"]:
                 return self._send(400, {"error": "you cannot delete the account you are signed in with"})
@@ -11833,7 +11834,7 @@ class Handler(BaseHTTPRequestHandler):
             me = self._auth_user()
             if not me:
                 return self._send(401, {"error": "unauthorized"})
-            b = self._body()
+            b = self._body(clean=False)
             # Whose phone it is, the session says: the app at the root names a role, which is not read.
             if me["role"] not in MANAGER_ROLES:
                 return self._send(403, {"ok": False, "error": "alerts are for the owner and the supervisors"})
@@ -11844,7 +11845,7 @@ class Handler(BaseHTTPRequestHandler):
             me = self._auth_user()
             if not me:
                 return self._send(401, {"error": "unauthorized"})
-            alert_off(self._body().get("endpoint"), me["id"])
+            alert_off(self._body(clean=False).get("endpoint"), me["id"])
             return self._send(200, {"ok": True})
 
         if u.path == "/push/test":                   # the app at the root: a test alert to the caller's own phones

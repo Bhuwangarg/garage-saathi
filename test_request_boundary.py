@@ -266,6 +266,13 @@ def every_address(owner, now):
     check("a list likewise", st == 400 and body == {"ok": False, "error": "urls must be a list"}, "%s %r" % (st, body))
     st, body = req("POST", "/auth/users", raw=json.dumps({"name": "Boundary " + HALF, "role": "mechanic", "pin": S.random_pin()}).encode(), token=owner)
     check("a name that ends in half an emoji is kept, without that half", st == 200 and body["user"]["name"] == "Boundary \ufffd", "%s %r" % (st, body))
+    uid = body["user"]["id"]
+    got = [req("POST", "/auth/users/" + what, dict(more, id=uid + "\0"), token=owner)[0] for what, more in (("rename", {"name": "Another"}), ("delete", {}))]
+    c = S.db()
+    here = c.execute("SELECT name FROM users WHERE id=?", (uid,)).fetchone()
+    c.close()
+    check("an id is not mended into another one: that login is neither renamed nor deleted", got == [400, 400] and here and here[0] == "Boundary \ufffd",
+          "%r %r" % (got, here))
     st, body = req("POST", "/auth/register-roster", {"crew": [7, {"id": 5, "name": "x", "role": "driver"}, {"id": "d-fine", "name": ["x"], "role": "driver"}]}, token=owner)
     check("of the crew's list the one that can be read gets its login", st == 200 and list(body["pins"]) == ["d-fine"], "%s %r" % (st, body))
     r = urllib.request.Request(BASE + "/redpro/ingest", method="POST", headers={"Content-Type": "application/json", "Authorization": "Bearer " + SCRIPT}, data=json.dumps(
