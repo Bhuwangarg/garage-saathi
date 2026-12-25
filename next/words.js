@@ -162,6 +162,7 @@ W.register({
   kitDiscardMsg: { en: 'What you typed will be lost.', hi: 'जो आपने लिखा है वह मिट जाएगा।' },
   kitKeepEditing: { en: 'Keep editing', hi: 'लिखते रहें' },
   kitDiscard: { en: 'Discard', hi: 'छोड़ें' },
+  kPicBad: { en: 'This picture could not be opened. Take it again.', hi: 'यह फ़ोटो खुल नहीं सकी। फिर से लीजिए।' },
   kitTakePhoto: { en: 'Take a photo', hi: 'फ़ोटो लीजिए' },
   kitYesterdayAt: { en: 'yesterday at {0}', hi: 'कल {0} बजे' },
   kitDateAt: { en: '{0} {1} at {2}', hi: '{0} {1}, {2} बजे' },

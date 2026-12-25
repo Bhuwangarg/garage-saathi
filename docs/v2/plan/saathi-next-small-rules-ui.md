@@ -91,12 +91,14 @@ colour, token, animation, script file or tab is added. All words are in section 
 - **Fields, server.** `driverreports`: `status: 'cancelled'`, `resolvedAt`, `updatedAt`. `_guard_rules` takes this from the
   reporter already, and refuses it once the report is answered or has a card: "this report is already being dealt with".
 - **Two at once, answer lost.** Card first: refused. Taken back first, and a card made on a phone that had not heard:
-  `answerReport` writes `addressed` and the card's id, that stands, and the row reads Job card made. The Inbox drops the
-  report when the cancel arrives (`unsafeRows` wants `open`). A lost answer: the same record again is taken once.
+  `answerReport` writes `addressed` and the card's id, that stands, and the row reads Job card made. So it is too when the
+  card was made earlier than the take-back and comes after it (`push()`, `_answered_all_the_same`): the card is there, and
+  the report has to lead to it. The Inbox drops the report when the cancel arrives (`unsafeRows` wants `open`). A lost
+  answer: the same record again is taken once, also a report that was filed, answered since and sent again.
 - **Older phone.** It has no such row. Every version knows the status: the oldest app has always written it.
 - **Tests.** `test_next_me.js` (new): open without a card pressable, with a card, answered or cancelled not; read again
   before the write (red: `jobId` not looked at; the second read left out). `test_small_rules.py`: a take-back after the
-  card is refused, one before it stands (red: the clause taken out).
+  card is refused, one before it stands (red: the clause taken out); a card from before the take-back, arriving after it.
 
 ## 4. R4. Correct the odometer
 
@@ -122,7 +124,8 @@ colour, token, animation, script file or tab is added. All words are in section 
   refused, "only the owner corrects the odometer of a bus". From the owner, `odoFix.was` equal to the stored reading: the
   three readings stand as sent, even from an old copy, which today loses them without a word. Not equal: refused, "the
   reading of this bus changed after it was opened". `_merge_stale_fields`: a record without `base` and `touched` that brings
-  `was` or `svcWas` again does not raise the reading. Contract 4.4, row `buses`, says so.
+  `was` or `svcWas` again does not raise the reading, nor does one with a number put down before that: the server keeps them
+  all (`odoWrong`, its own field). Contract 4.4, row `buses`, says so.
 - **Two at once, answer lost.** A fill with a right, lower reading in between changes nothing: the wrong one is still the
   larger, so the correction stands. Sent twice: nothing is left of the second (`sending`).
 - **Older phone.** No version offers a supervisor a lower bus reading, so no screen loses anything. It shows the wrong
@@ -155,7 +158,9 @@ Words only: no state, field or server rule. An older phone shows the old word un
   stock arrived, shelf count, the parts of a deleted job card.
 - **What the phone sends.** `v2/sync.js` `push()` puts `"lines": 1` beside `data` on every `parts` and `ledger` record: this
   phone's counts go by its lines. `countWrites` in `next/screens/counter.js` and `v2/screens/store.js` gives the line of a
-  shelf count one more field, `counted`, the number that was counted.
+  shelf count one more field, `counted`, the number that was counted; `receiveWrites` in both gives each line of a delivery
+  `rate`, what each cost, 0 when nobody typed it. A count and a delivery are saved in one write (`DB.putMany`), all of it or
+  none, and listed lines first: audit, lines, parts; lines, supplier, bill, parts.
 - **Server.** `push()`, only for records with the mark, in the one lock that already makes pushes wait for each other:
   1. The push's other records go first, then the counts are worked out, then its `parts` are taken.
   2. A `ledger` row stored for the first time moves its part: `in` adds, `out` takes off. A row that is here already moves
@@ -166,10 +171,13 @@ Words only: no state, field or server rule. An older phone shows the old word un
      over every write. A row, or a count, whose `at` is not later than `countedAt` moves nothing.
   4. Of a part the server holds, the `qty` sent is not read. The count just worked out goes in before the replay check, and
      the part is judged by the stamp it had before this push. Where the phone sent another number the part is stored above
-     both stamps, replay or not, so that phone takes it with its next pull.
+     both stamps, replay or not, so that phone takes it with its next pull. Nor is the `unitCost` sent: the average is worked
+     out from `rate`, on the count and the price the part has when the line comes. A line without `rate`, saved before the
+     update, leaves the price as the part says it.
   5. A part that comes with lines of its own is never `stale`: when it is the older one its other fields are left, and the
      answer is `applied`. An older one without lines, a name or a price, is `stale` as today.
-  6. A part that is not here, or is here as deleted, is not moved by a row; it is stored as sent, its lines in it.
+  6. A part that is not here, or is here as deleted, is not moved by a row; it is stored as sent, its lines in it. Later
+     such a line of its maker's moves nothing when it is stamped no later than the part (`madeAt`).
   7. `stockmoves` is written as today, from the lines that moved the count; a line with `counted` accounts for all it
      changed. `wholeAt` goes when lines move it, so a whole count of an older phone from before is `stale`, as today.
 - **States.** The phone shows its own count at once and the right one after its next pull. Refused: only what is refused today.
@@ -185,11 +193,14 @@ Words only: no state, field or server rule. An older phone shows the old word un
 | A lost answer, a colleague's change, sent again (R6d) | both counted, nothing under Not sent |
 | Two tabs of one phone: the part goes with one line, the other line goes alone | both counted |
 | An older phone sends its whole part | judged whole by its stamp, as today |
+| An older phone counts 9; 2 taken before that arrive later | 9: when it counted is in its audit |
+| Two deliveries of one part, 10 at 100, from two phones without signal | both prices in the average, whichever comes first |
 
 - **Older phone.** No mark, so nothing changes for it; until it has updated it can still overwrite a count. A shelf count
   saved before the update and sent after it has no `counted`: its line moves the count by the difference it found.
 - **Limits.** `at` is the phone's own clock: one that is minutes out can put a line on the wrong side of a shelf count, and
-  the next count puts it right. A count that finds no difference writes no line, as today.
+  the next count puts it right. A count that finds no difference writes no line, as today. The average goes by what is on
+  the shelf when a delivery comes, so parts taken before it on a phone without signal count in it as still there.
 - **Contract.** 4.4, row `parts`: "last write wins and somebody's decrement is lost" makes way for these rules; 4.7: `lines`.
 - **Tests.** `test_stock_lines.py`: the table (red: a row here already moves again; `qty` read from the part; `countedAt` not
   compared; a line without its part ignored; the book read before this push's rows are in it). `test_seam_data_line.js`:
@@ -199,15 +210,19 @@ Words only: no state, field or server rule. An older phone shows the old word un
 ### 6.2 R6b. The same new supplier twice
 
 - **Server.** `push()`, before the replay check: a live `vendors` record without `extId`, whose id is not here, or is here as
-  folded. When a live supplier has the same name (trimmed, inner spaces as one, lower case: `sameName` in `counter.js`),
-  this id is stored as `{ id, name, _deleted: true, sameAs }`, above the stamp it came with, so its phone takes it. `phone`,
-  `gstin`, `city` and `notes` that the first lacks are filled in; what it has stays. Answer: `applied`. No role is refused.
-- **States.** The phone shows two suppliers until its next pull, then one. No word. The bills keep their `vendorId`; `finder()`
-  in `suppliers.js` finds a supplier by the name on the bill when the id is of a deleted one, so all stand under the first.
+  folded. When a live supplier has the same name (trimmed, inner spaces as one, lower case: `sameName` in `counter.js`)
+  and not another tax number, this id is stored as `{ id, name, _deleted: true, sameAs }`, above the stamp it came with, so
+  its phone takes it. `phone`, `gstin`, `city`, `email`, `category` and `notes` that the first lacks are filled in; what it
+  has stays, and what the second says otherwise goes to the end of its `notes`. Answer: `applied`. No role is refused.
+- **Its bills** go to the first: those that are here are stored again under it, and one that comes later, its picture having
+  taken its time, is put under it as it comes. So a name put right on the first loses no bill.
+- **States.** The phone shows two suppliers until its next pull, then one. No word. Until then `finder()` in `suppliers.js`
+  finds a supplier by the name on the bill when the id is of a deleted one, so all stand under the first.
 - **Two at once, answer lost.** The second push waits for the first and is folded. Sent again: folded already, nothing to
   fill in, nothing stored. An older phone is covered too: the rule is the server's.
-- **Tests.** `test_small_rules.py`: two phones, one live supplier; details filled; another name, an `extId` and existing
-  doubles left alone; sent twice (red: capitals compared; `extId` not looked at). `test_next_suppliers.js`: a bill with
+- **Tests.** `test_small_rules.py`: two phones, one live supplier; details filled, others noted; another name, another tax
+  number, an `extId` and existing doubles left alone; its bills, before, with and after it; sent twice (red: capitals
+  compared; `extId` not looked at; the bills left where they were). `test_next_suppliers.js`: a bill with
   the folded id counts for the first (red: `finder()` without the name).
 
 ### 6.3 R6c. A list that moves

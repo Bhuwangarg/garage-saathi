@@ -10,7 +10,7 @@
  *   launch({ dir }) runs it on a folder of the caller's and leaves that there, so a computer can be shut and opened again;
  *   newContext({ profile: true }) is that folder's own profile (a window without it is private: kept in memory, gone with it)
  *   ctx = await browser.newContext({ viewport, deviceScaleFactor }); ctx.addInitScript(fn, arg); ctx.newPage(); ctx.close()
- *   page: goto, goBack, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, type, clear, waitForSelector,
+ *   page: goto, goBack, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, type, clear, press, waitForSelector,
  *         waitForFunction, waitForTimeout, setOffline, slowUpload, room, camera, screenshot, on('console'|'pageerror'|'requestfailed'|'response'|'dialog'), context(),
  *         mouse.move/down/up, touch.start/move/end
  *
@@ -261,6 +261,13 @@ function makePage(send, b, sessionId, ctx) {
        keys(text) ends it with that text */
     async compose(text) { await S('Input.imeSetComposition', { text: String(text), selectionStart: String(text).length, selectionEnd: String(text).length }); },
     async keys(text) { await S('Input.insertText', { text: String(text) }); },
+    /* one key as the keyboard sends it: 'Tab' moves the focus on, 'Enter' presses what has it */
+    async press(name) {
+      const code = { Tab: 9, Enter: 13, Escape: 27, Backspace: 8 }[name];
+      const key = { key: name, code: name, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code };
+      await S('Input.dispatchKeyEvent', Object.assign(name === 'Enter' ? { type: 'keyDown', text: '\r' } : { type: 'rawKeyDown' }, key));
+      await S('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, key));
+    },
     /* a box emptied as a person empties it: a click, its text selected, then Backspace as the keyboard sends it */
     async clear(sel, o) {
       await page.click(sel, o);

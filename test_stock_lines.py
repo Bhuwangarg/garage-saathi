@@ -8,6 +8,7 @@ sends, made by hand; test_seam_data_line.js has the real phones. What must hold:
 
   - the table of 6.1, from a book of 10, and whatever the count is, each phone shows it after its next pull;
   - a line is counted once: sent again, with others, alone, in another order, twice in one push;
+  - a delivery's price goes by its line too: once, into the average, and no older copy of the part brings the old one back;
   - a shelf count is a number and a time: what was taken before it is in it, what was taken after it is not;
   - a part the server has not got comes with its lines in it; a deleted one is not moved;
   - every change of a count is in `stockmoves` and in the change log, by whoever sent the line;
@@ -16,6 +17,7 @@ sends, made by hand; test_seam_data_line.js has the real phones. What must hold:
     python3 test_stock_lines.py
 """
 import json
+import math
 import os
 import random
 import sys
@@ -60,6 +62,15 @@ def row(store, rid):
 
 def book(pid):
     return (row("parts", pid)[0] or {}).get("qty")
+
+
+def price(pid):
+    return (row("parts", pid)[0] or {}).get("unitCost")
+
+
+def averaged(have, cost, n, rate):
+    """What a part costs after n more of it at `rate`, as both apps work it out (receiveWrites)."""
+    return int(math.floor((max(have, 0) * cost + n * rate) / (max(have, 0) + n) + 0.5)) if have + n > 0 else rate
 
 
 def every(store, pid):
@@ -115,8 +126,12 @@ class Phone(object):
         return d
 
     def line(self, pid, n, minute, **more):
-        """A stock line and the count it leaves: n is what comes in, below nothing what goes out."""
+        """A stock line and the count it leaves: n is what comes in, below nothing what goes out. With `rate` it is a line
+        of a bill, and the part's price is averaged as the apps do it."""
         at = T + int(minute * MIN)
+        if more.get("rate"):
+            had = self.parts[pid]
+            self.parts[pid] = dict(had, unitCost=averaged(had.get("qty", 0), had.get("unitCost", 0), n, more["rate"]))
         _no[0] += 1
         l = dict({"id": "l-%d" % _no[0], "partId": pid, "type": "in" if n > 0 else "out", "qty": abs(n), "jobId": None,
                   "by": self.who["id"], "at": at}, **more)
@@ -125,9 +140,13 @@ class Phone(object):
         return l["id"]
 
     def count(self, pid, n, minute):
-        """A shelf count, as counter.js countWrites has it with `counted` on its line."""
-        d = n - self.parts[pid]["qty"]
-        return self.line(pid, d, minute, counted=n) if d else None
+        """A shelf count, as counter.js countWrites has it: the audit, and where it found a difference a line, with `counted`
+        on it. A phone from before the lines has the line without."""
+        had, at = self.parts[pid]["qty"], T + int(minute * MIN)
+        _no[0] += 1
+        self.save("audits", {"id": "au-%d" % _no[0], "at": at, "by": self.who["id"], "mode": "full", "shrinkValue": 0, "foundValue": 0,
+                             "lines": [{"partId": pid, "system": had, "counted": n, "variance": n - had, "value": 0}]}, at)
+        return self.line(pid, n - had, minute, **({"counted": n} if self.lines else {})) if n != had else None
 
     def edit(self, pid, minute, **change):
         self.save("parts", dict(self.parts[pid], **change), T + int(minute * MIN))
@@ -167,6 +186,14 @@ def shows(pid, n, *phones):
         p.pull(pid)
     got = [p.parts[pid].get("qty") for p in phones]
     check("the book says %s, and so does every phone after its next pull" % n, book(pid) == n and all(q == n for q in got), {"book": book(pid), "phones": got})
+
+
+def costs(pid, n, *phones):
+    """The book has this price of the part, and so has each phone after its next pull."""
+    for x in phones:
+        x.pull(pid)
+    got = [x.parts[pid].get("unitCost") for x in phones]
+    check("the price is %s, there and on every phone after its next pull" % n, price(pid) == n and all(q == n for q in got), {"book": price(pid), "phones": got})
 
 
 def clean(*answers):
@@ -268,10 +295,10 @@ case("...the colleague's change made before the phone's line, so that the part i
 p = new_part()
 a, b = two(p)
 a.line(p, -2, 1)
-b.edit(p, 5, name="V-belt", unitCost=120)
+b.edit(p, 5, name="V-belt")
 clean(b.send(), a.send())
 shows(p, 8, a, b)
-check("name and price stand", (row("parts", p)[0]["name"], row("parts", p)[0]["unitCost"]) == ("V-belt", 120), row("parts", p))
+check("the name stands", row("parts", p)[0]["name"] == "V-belt", row("parts", p))
 
 case("Two tabs of one phone: the part goes with one line, the other line goes alone")
 p = new_part()
@@ -449,6 +476,39 @@ old.line(p, -2, 6)
 clean(old.send(), a.send())
 shows(p, 7, a, old)
 
+case("A count of an older phone, and what was taken before it on a phone that had no signal")
+for how in ("in one push", "its audit first", "its audit last"):
+    p = new_part()
+    a, old = Phone(ANN).pull(p), Phone(BEN, lines=False).pull(p)
+    a.line(p, -2, 1)
+    old.count(p, 9, 5)
+    if how != "in one push":
+        clean(old.send(only=["audits"] if how == "its audit first" else ["parts", "ledger"]))
+    clean(old.send())
+    clean(a.send())
+    check(how + ": it is in the count already", book(p) == 9, book(p))
+    a.line(p, -3, 6)
+    clean(a.send())
+    shows(p, 6, a, old)
+    check("...and nothing about that stands on the part", "countedAt" not in row("parts", p)[0], row("parts", p))
+
+case("...and a count from before it, on that phone")
+p = new_part()
+a, old = Phone(ANN).pull(p), Phone(BEN, lines=False).pull(p)
+a.count(p, 4, 1)
+old.count(p, 9, 5)
+clean(old.send(), a.send())
+shows(p, 9, a, old)
+
+case("...one that found the shelf as the book has it says nothing, as ever")
+p = new_part()
+a, old = Phone(ANN).pull(p), Phone(BEN, lines=False).pull(p)
+a.line(p, -2, 1)
+old.count(p, 10, 5)
+old.edit(p, 6, name="V-belt")
+clean(old.send(), a.send())
+shows(p, 8, a, old)
+
 case("The time of a count holds over every write")
 p = new_part()
 a, b = two(p)
@@ -506,19 +566,33 @@ clean(a.send())
 shows(p, 8, a, b)
 
 case("...and a line of the same phone that was in that count is not counted again when it comes alone")
-for late in (0, 40):                       # v2 store.js saveReceive puts the part, and its lines after it, one by one
+for ahead in (0, 40):                      # its clock is that many seconds ahead; both apps stamp the lines no later than the part
     _no[0] += 1
     p = "p-new-%d" % _no[0]
     a, b = Phone(ANN), Phone(BEN)
-    a.save("parts", {"id": p, "name": "New belt", "qty": 0, "unitCost": 50}, T + MIN)
-    l = a.line(p, 10, 1)
-    a.owed = [(s, i, dict(d, updatedAt=d["updatedAt"] + late * 1000) if i == l else d) for s, i, d in a.owed]
+    a.save("parts", {"id": p, "name": "New belt", "qty": 0, "unitCost": 0}, T + MIN)
+    a.line(p, 10, 1, rate=50, at=T + MIN + ahead * 1000)
     clean(a.send(only=[p]), a.send())
     b.pull(p)
+    shows(p, 10, a, b)
+    costs(p, 50, a, b)
     b.line(p, -4, 3)
     a.line(p, -1, 4)
     clean(b.send(), a.send())
     shows(p, 5, a, b)
+
+case("...a second delivery of it within the minute is one more, on a phone whose clock is half a minute behind too")
+_no[0] += 1
+p = "p-new-%d" % _no[0]
+a, b = Phone(ANN), Phone(BEN)
+a.save("parts", {"id": p, "name": "New belt", "qty": 0, "unitCost": 0}, T + MIN)
+a.line(p, 10, 1, rate=50, at=T + MIN / 2)
+clean(a.send())
+a.line(p, 5, 1.3, rate=80, at=T + int(0.8 * MIN))
+clean(a.send())
+b.pull(p)
+shows(p, 15, a, b)
+costs(p, 60, a, b)
 
 case("...and a count of it is one")
 _no[0] += 1
@@ -570,6 +644,26 @@ clean(b.send(), a.send())
 shows(p, 7, a, b)
 check("...and one set by somebody else since stands", b.parts[p]["reorderLevel"] == 6, b.parts[p])
 
+case("...and one set on the phone whose part is the older one, with an issue of its own")
+p = new_part(reorderLevel=2)
+a, b = two(p)
+a.edit(p, 1, reorderLevel=6, levelAt=T + MIN)
+a.line(p, -3, 2)
+b.line(p, -1, 5)
+clean(b.send(), a.send())
+shows(p, 6, a, b)
+check("is taken: nobody has set another since", [x.parts[p]["reorderLevel"] for x in (a, b)] == [6, 6] and row("parts", p)[0]["levelAt"] == T + MIN, row("parts", p))
+check("...and stands in the change log, under who set it", [r["by"] for r in S.read_changelog(store="parts", rid=p)["rows"] if r["action"] == "edit" and "reorderLevel" in r["fields"]] == ["u-ann"], S.read_changelog(store="parts", rid=p)["rows"])
+p = new_part(reorderLevel=2)
+a, b = two(p)
+a.edit(p, 1, reorderLevel=6, levelAt=T + MIN)
+a.line(p, 2, 2)
+a.line(p, -2, 3)
+b.edit(p, 5, name="V-belt")
+clean(b.send(), a.send())
+shows(p, 10, a, b)
+check("...where its own lines come to nothing as well", b.parts[p]["reorderLevel"] == 6 and b.parts[p]["name"] == "V-belt", b.parts[p])
+
 case("A whole count of an older phone from before the lines, on a part whose minimum was set in between")
 p = new_part(reorderLevel=2)
 a, b = two(p)
@@ -589,14 +683,14 @@ a.pull(q), b.pull(q)
 b.line(p, -4, 1)
 a.save("purchases", {"id": "pur-1", "supplier": "Test Supplier", "amount": 900, "lines": [{"partId": p, "qty": 5, "cost": 130}, {"partId": q, "qty": 3, "cost": 80}],
                      "paymentStatus": "pending", "at": T + 2 * MIN}, T + 2 * MIN)
-a.edit(p, 2, unitCost=110)
-a.edit(q, 2, unitCost=90)
-a.line(p, 5, 2)
-a.line(q, 3, 2)
+a.line(p, 5, 2, rate=130)
+a.line(q, 3, 2, rate=80)
+check("the phone has it averaged over the ten it knows of", a.parts[p]["unitCost"] == 110, a.parts[p])
 clean(b.send(), a.send())
 shows(p, 11, a, b)
 shows(q, 5, a, b)
-check("the prices are taken with it", [row("parts", x)[0]["unitCost"] for x in (p, q)] == [110, 90], [row("parts", p), row("parts", q)])
+costs(p, 114, a, b)                        # six were left at 100, and five came at 130
+costs(q, 88, a, b)
 check("the count moves are explained, and the log has count and price in one line", moves(p) == [(10, 6, True, "u-ben"), (6, 11, True, "u-ann")]
       and moves(q) == [(2, 5, True, "u-ann")] and logged(p) == [("u-ben", 10, 6), ("u-ann", 6, 11)] and len(S.read_changelog(store="parts", rid=q)["rows"]) == 2,
       [moves(p), moves(q), logged(p)])
@@ -610,12 +704,83 @@ check("a whole count of an older phone from before it came is stale", [x["reason
 case("A delivery booked with no signal, somebody having set the part's minimum since")
 p = new_part(reorderLevel=2)
 a, b = two(p)
-a.edit(p, 2, unitCost=110)
-a.line(p, 5, 2)
+a.line(p, 5, 2, rate=130)
 b.edit(p, 3, reorderLevel=6, levelAt=T + 3 * MIN)
 clean(b.send(), a.send())
 shows(p, 15, a, b)
-check("its price is taken all the same, and the minimum stands", (row("parts", p)[0]["unitCost"], row("parts", p)[0]["reorderLevel"]) == (110, 6), row("parts", p))
+costs(p, 110, a, b)
+check("...and the minimum stands", row("parts", p)[0]["reorderLevel"] == 6, row("parts", p))
+
+case("A delivery booked with no signal, a colleague having issued since: the part is the older one, and its price is not lost")
+p = new_part()
+a, b = two(p)
+a.line(p, 5, 2, rate=130)
+b.line(p, -4, 5)
+r1 = b.send()
+r2 = a.send(lost=True)
+clean(r1, r2, a.send())
+shows(p, 11, a, b)
+costs(p, 114, a, b)
+check("once, though it was sent twice, and the log has count and price in one line", len(S.read_changelog(store="parts", rid=p)["rows"]) == 3, S.read_changelog(store="parts", rid=p)["rows"])
+
+case("Two deliveries at two prices, on two phones that had not heard of each other")
+p = new_part()
+a, b = two(p)
+a.line(p, 5, 1, rate=130)
+b.line(p, 5, 2, rate=160)
+clean(a.send(), b.send())
+shows(p, 20, a, b)
+costs(p, 123, a, b)                        # (10 at 100, 5 at 130) = 110; (15 at 110, 5 at 160) = 122.5
+
+case("An issue on a copy from before a delivery, saved after it, does not bring the old price back")
+p = new_part()
+a, b = two(p)
+a.line(p, 5, 1, rate=130)
+b.line(p, -1, 5)
+clean(a.send(), b.send())
+shows(p, 14, a, b)
+costs(p, 110, a, b)
+
+case("Two lines of one part on one bill, one line with no price, and stock that was below nothing")
+p, q = new_part(), new_part(-3)
+a, b = two(p)
+a.pull(q), b.pull(q)
+for n, rate in ((5, 130), (5, 160), (2, 0)):
+    a.line(p, n, 1, rate=rate)
+a.line(q, 2, 1, rate=140)
+a.line(q, 4, 1, rate=90.5)
+mine = [a.parts[x]["unitCost"] for x in (p, q)]
+clean(a.send())
+shows(p, 22, a, b)
+costs(p, mine[0], a, b)
+shows(q, 3, a, b)
+costs(q, mine[1], a, b)
+
+case("A delivery older than a shelf count: the shelf has it already, its price is new")
+p = new_part()
+a, b = two(p)
+a.line(p, 5, 1, rate=130)
+b.count(p, 15, 5)
+clean(b.send(), a.send())
+shows(p, 15, a, b)
+costs(p, 110, a, b)
+
+case("A price that is no price")
+for i, bad in enumerate(["ten", None, -5, 0, True, [130], 10 ** 400]):
+    p = new_part()
+    at = T + MIN
+    d = {"id": "l-rate-%d" % i, "partId": p, "type": "in", "qty": 2, "at": at, "rate": bad}
+    r = S.push([{"store": "ledger", "id": d["id"], "data": d, "updatedAt": at, "lines": 1}], ANN)
+    check("%s: counted, and the part costs what it did" % str(bad)[:8], r["applied"] == 1 and (book(p), price(p)) == (12, 100), [r, row("parts", p)])
+
+case("A delivery saved before the update and sent after it: its line does not say what it cost, so the part does, as it did")
+p = new_part()
+a, b = two(p)
+a.parts[p] = dict(a.parts[p], unitCost=110)
+a.line(p, 5, 1)
+clean(a.send())
+shows(p, 15, a, b)
+costs(p, 110, a, b)
 
 case("A part stored again only so that a phone hears its count: an older phone's count is judged as if it had not been")
 p = new_part()
@@ -648,7 +813,21 @@ for seed in range(150):
     ps = [new_part(), new_part(3)]
     team = [Phone(w).pull(*ps) for w in (ANN, BEN, SUP)]
     said = {p: [] for p in ps}                          # every line there is: when, what it adds, the count it stands for
-    refused = []
+    refused, came = [], set()
+    worth = {ps[0]: [10, 100], ps[1]: [3, 100]}         # the count and the price by the lines alone, in the order they came in
+
+    def goes(ph, lost=False, only=None, turned=False):
+        """ph sends, and what is new of it goes on `worth`."""
+        for r in (ph.body(only)[::-1] if turned else ph.body(only)):
+            d = r["data"]
+            if r["store"] == "ledger" and r["id"] not in came:
+                came.add(r["id"])
+                w, n = worth[d["partId"]], d["qty"] if d["type"] == "in" else -d["qty"]
+                if d.get("rate"):
+                    w[1] = averaged(w[0], w[1], n, d["rate"])
+                w[0] += n
+        return ph.send(lost=lost, only=only, turned=turned)["refused"]
+
     for minute in range(1, 41):
         ph, p = rnd.choice(team), rnd.choice(ps)
         do = rnd.random()
@@ -663,14 +842,15 @@ for seed in range(150):
         elif do < 0.5:
             ph.edit(p, minute, reorderLevel=rnd.randrange(9), levelAt=ph.parts[p].get("updatedAt", 0) and max(T + minute * MIN, ph.parts[p]["updatedAt"] + 1))
         elif do < 0.55:
-            ph.edit(p, minute, unitCost=minute)
+            ph.line(p, 3, minute, rate=rnd.randrange(50, 200))
+            said[p].append((minute, 3, None))
         elif do < 0.9 and ph.owed:
             only = None if rnd.random() < 0.7 else rnd.sample([o[1] for o in ph.owed], rnd.randrange(1, len(ph.owed) + 1))
-            refused += ph.send(lost=rnd.random() < 0.4, only=only, turned=rnd.random() < 0.3)["refused"]
+            refused += goes(ph, lost=rnd.random() < 0.4, only=only, turned=rnd.random() < 0.3)
         else:
             ph.pull()
     for ph in team:
-        refused += ph.send()["refused"]
+        refused += goes(ph)
     for ph in team:
         ph.pull()
     for p, start in zip(ps, (10, 3)):
@@ -678,9 +858,15 @@ for seed in range(150):
         want = last[2] + sum(x[1] for x in said[p] if x[0] > last[0])
         chain, log = [(start, start)] + [m[:2] for m in moves(p)], [(start, start)] + [m[1:] for m in logged(p)]
         whole = all(m[2] for m in moves(p)) and all(y[0] == x[1] for c in (chain, log) for x, y in zip(c, c[1:])) and chain[-1][1] == log[-1][1] == want
-        if book(p) != want or [ph.parts[p]["qty"] for ph in team] != [want] * 3 or not whole or any(x["reason"] != "stale" or x["store"] != "parts" for x in refused):
-            bad.append((seed, p, want, book(p), [ph.parts[p]["qty"] for ph in team], chain, log))
-check("every count is the last shelf count and what came and went since; every phone has it; `stockmoves` and the log tell it without a gap", not bad, "%d: %r" % (len(bad), bad[:2]))
+        # One price, there and on every phone: each delivery's once, over what was there when it came in. A shelf count
+        # changes what was there, so a part that was counted is only held to lie between the prices there were.
+        rates = [100] + [l["rate"] for l in every("ledger", p) if l.get("rate")]
+        fair = {ph.parts[p]["unitCost"] for ph in team} == {price(p)} and min(rates) <= price(p) <= max(rates) \
+            and (last != (0, 0, start) or price(p) == worth[p][1])
+        if (book(p) != want or [ph.parts[p]["qty"] for ph in team] != [want] * 3 or not whole or not fair
+                or any(x["reason"] != "stale" or x["store"] != "parts" for x in refused)):
+            bad.append((seed, p, want, book(p), [ph.parts[p]["qty"] for ph in team], chain, log, price(p), rates))
+check("every count is the last shelf count and what came and went since; every phone has it; `stockmoves` and the log tell it without a gap; one price", not bad, "%d: %r" % (len(bad), bad[:2]))
 
 case("A push of an older build, with no mark at all, is answered field for field as before")
 p = new_part()
