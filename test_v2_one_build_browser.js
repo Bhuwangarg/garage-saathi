@@ -357,6 +357,12 @@ const WORKER_PROGRESS = '(function(){ var sw = navigator.serviceWorker; if (!sw 
   + ' var one = function (x) { return x ? x.scriptURL.replace(location.origin, "") + ":" + x.state : null; };'
   + ' return caches.keys().then(function (k) { return Promise.all(k.map(function (n) { return caches.open(n).then(function (c) { return c.keys().then(function (e) { return n + ":" + e.length; }); }); })); })'
   + ' .then(function (sizes) { return JSON.stringify([r && one(r.installing), r && one(r.waiting), r && one(r.active), sizes]); }); }).catch(function () { return null; }); })()';
+/* A new worker on its way: installing, or installed and not in charge yet. While there is one, the worker in charge is
+ * asked NOTHING. A question is an event to it, and Chrome swaps the two when the old one has none left: asked four times
+ * a second, the old one was started again in the moment it was being stopped for the new one, and then kept its place
+ * until it had been quiet for 30 s, which it never was (17 runs of 140, twenty at once; none of 80 since). A page of the
+ * app asks once, as it opens. */
+const COMING = 'navigator.serviceWorker.getRegistration().then(function(r){ return !!(r && (r.installing || r.waiting)); })';
 const UPDATE = 'navigator.serviceWorker.getRegistration().then(function(r){ return r ? r.update().then(function(){ return true; }, function(){ return false; }) : false; })';
 const roleRow = (role) => '!!document.querySelector(\'[data-act="role"][data-role="' + role + '"]\')';
 const SIGNED_IN = (uid) => '!!(window.S && S.user && S.user.id === ' + JSON.stringify(uid) + ')';
@@ -365,13 +371,13 @@ async function controlledBy(t, build, ms) {
   const want = build ? short(build) : null;     // null: any worker of this app
   // As a precondition (no limit given): a patient wait (t.patient, point 8). A limit a check gives is its own, kept.
   if (!ms) {
-    return t.patient('(' + WORKER + ').then(function (w) { return !!w && /\\/v2\\/sw\\.js$/.test(w.script) && (' + JSON.stringify(want) + ' === null || w.build === '
-      + JSON.stringify(want) + ') ? w : null; })', 30000, 'the worker of build ' + want + ' to be in charge');
+    return t.patient(COMING + '.then(function (coming) { return coming ? null : ' + WORKER + '; }).then(function (w) { return !!w && /\\/v2\\/sw\\.js$/.test(w.script) && ('
+      + JSON.stringify(want) + ' === null || w.build === ' + JSON.stringify(want) + ') ? w : null; })', 30000, 'the worker of build ' + want + ' to be in charge');
   }
   const end = Date.now() + ms;
   let last = null;
   for (;;) {
-    last = await t.eval(WORKER).catch(() => null);
+    if (!(await t.eval(COMING).catch(() => false))) last = await t.eval(WORKER).catch(() => null);
     if (last && /\/v2\/sw\.js$/.test(last.script) && (build === null ? true : last.build === want)) return last;
     if (Date.now() > end) fail('waited for the worker of build ' + want + ' to be in charge; it is ' + JSON.stringify(last));
     await sleep(250);
