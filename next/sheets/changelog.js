@@ -49,7 +49,10 @@ var NextChangelog = (function (root) {
     ['closedAt', 'Closed', 'कब बंद हुआ'], ['closedBy', 'Closed by', 'किसने बंद किया'], ['verifiedAt', 'Signed off', 'कब जाँचा'],
     ['verifiedBy', 'Signed off by', 'किसने जाँचा'], ['startedAt', 'Started', 'कब शुरू हुआ'], ['reportedBy', 'Reported by', 'किसने बताया'],
     ['by', 'Logged by', 'दर्ज करने वाले'], ['loggedAt', 'Logged', 'कब दर्ज हुआ'], ['createdAt', 'Created', 'कब बना'], ['deletedAt', 'Deleted', 'कब हटाया'],
-    ['deletedBy', 'Deleted by', 'किसने हटाया']
+    ['deletedBy', 'Deleted by', 'किसने हटाया'],
+    /* a job sent back, an Inbox row put away, and the crew's "not safe to drive" (saathi-next-follow-up) */
+    ['reworks', 'Why it was sent back', 'वापस क्यों भेजा'], ['reworkCount', 'Times sent back', 'कितनी बार वापस आया'],
+    ['until', 'Away until', 'कब तक अलग'], ['unsafe', 'Not safe to drive', 'चलाना सुरक्षित नहीं']
   ];
   /* What a kind of record is called in a line: English, Hindi. */
   var THINGS = {
@@ -61,7 +64,7 @@ var NextChangelog = (function (root) {
     policies: ['the insurance of a bus', 'बस का बीमा'], crewnotes: ['a note about a person', 'व्यक्ति पर नोट'],
     attendance: ['attendance', 'हाज़िरी'], dutylog: ['a seat on the duty board', 'ड्यूटी बोर्ड की सीट'], nightlist: ['the list of a night', 'एक रात की सूची'],
     ledger: ['a stock entry', 'स्टॉक एंट्री'], audits: ['a stock count', 'स्टॉक की गिनती'], routes: ['a route', 'रूट'],
-    meta: ['the garage\'s settings', 'गैराज की सेटिंग'], users: ['a login', 'लॉगिन'], rbalias: ['a name on redBus', 'redBus पर नाम'],
+    meta: ['the garage\'s settings', 'गैराज की सेटिंग'], inbox: ['an Inbox row', 'इनबॉक्स की लाइन'], users: ['a login', 'लॉगिन'], rbalias: ['a name on redBus', 'redBus पर नाम'],
     triplog: ['a trip entry', 'ट्रिप एंट्री'], other: ['something else', 'कुछ और']
   };
   /* A value the app writes in one word of its own: English, Hindi. Any other of these is drawn in plain letters. */
@@ -75,7 +78,11 @@ var NextChangelog = (function (root) {
     comp: ['comprehensive', 'कॉम्प्रिहेंसिव'], tp: ['third party only', 'सिर्फ़ थर्ड पार्टी'],
     refurbished: ['repaired', 'ठीक किया हुआ'], scrapped: ['scrapped', 'कबाड़'], cash: ['cash', 'कैश'], card: ['card', 'कार्ड'],
     driver: ['driver', 'ड्राइवर'], conductor: ['conductor', 'कंडक्टर'], mechanic: ['mechanic', 'मैकेनिक'], store: ['store', 'स्टोर'], supervisor: ['supervisor', 'सुपरवाइज़र'],
-    crewmanager: ['crew manager', 'क्रू मैनेजर'], office: ['office', 'ऑफ़िस'], owner: ['owner', 'मालिक']
+    crewmanager: ['crew manager', 'क्रू मैनेजर'], office: ['office', 'ऑफ़िस'], owner: ['owner', 'मालिक'],
+    /* an Inbox row put away: its state, and what kind of row it was */
+    away: ['put away', 'अलग रखा'], back: ['brought back', 'वापस लाया'], stock: ['stock short', 'स्टॉक कम'], pilferage: ['parts without a job', 'बिना जॉब के पुर्ज़े'],
+    challan: ['challan', 'चालान'], busPaper: ['bus paper', 'बस का काग़ज़'], crewPaper: ['crew paper', 'क्रू का काग़ज़'], verifyJob: ['job to sign off', 'जाँच बाकी काम'],
+    breakdown: ['breakdowns', 'ब्रेकडाउन'], seat: ['empty seats', 'खाली सीटें'], outsideUnit: ['part sent out', 'बाहर भेजा पुर्ज़ा'], oldBill: ['old bill', 'पुराना बिल']
   };
 
   var WORDS = {
@@ -149,7 +156,7 @@ var NextChangelog = (function (root) {
   function flags(names) { var o = Object.create(null); names.split(' ').forEach(function (n) { o[n] = true; }); return o; }
   var MONEY = flags('cost amount price total rate unitCost labourCost partsCost labourRate allowance externalCost salaryMonthly latePenalty latePenaltyCap ' +
     'dailyRevenue shrinkValue foundValue value subtotal premium idv');
-  var DATES = flags('at expiry dob date day billDate jobDate lastServiceDate lookAgain');
+  var DATES = flags('until at expiry dob date day billDate jobDate lastServiceDate lookAgain');
   var CODES = flags('status state priority crewRole role paymentStatus mode kind type cat system category crew cover');
   /* a key whose value is the id of something this device may know by name */
   var CREW = flags('driverId crewId conductorId'), PEOPLE = flags('by assignedTo userId conductorUserId');
@@ -303,7 +310,10 @@ var NextChangelog = (function (root) {
 
   /* "a diesel fill MP09AB1234 · 3 Dec", "a job card MP09AB1234 · Brake noise", "crew Ramesh" */
   function thingText(row, c) {
-    var about = row.about || {}, word = W.t(THINGS.hasOwnProperty(row.store) ? 'clThing_' + row.store : 'clThing_other'), said = [];
+    var about = row.about || {}, said = [];
+    /* a row of `meta` that says its kind is an Inbox row put away, not the garage's settings */
+    var store = row.store === 'meta' && about.kind ? 'inbox' : row.store;
+    var word = W.t(THINGS.hasOwnProperty(store) ? 'clThing_' + store : 'clThing_other');
     Object.keys(about).forEach(function (k) {
       var v = about[k], s = '';
       if (blank(v) || (k === 'kind' && about.label) || (k === 'regNo' && row.store !== 'dutylog' && said.length)) return;
