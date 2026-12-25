@@ -85,7 +85,7 @@ S.done = done`;
    chosen is not opened, until __land() lets them all go, in the order they came; with an `answer` that is what they get. So
    a save, a photo or an answer comes when the check says so, however fast the machine is. __full: the next save fails.
    __watch(sel): the button about to be pressed; its click is counted and goes no further, and what is drawn in its sheet
-   (or on the page) is counted. __open: the sheets opened, on the phone and in the desk's pane. */
+   (or on the page) from the press on is counted: what a sync of a page just opened drew before it took nothing from anybody. __open: the sheets opened, on the phone and in the desk's pane. */
 const TOOLS = `(() => {
   let kept = [], pictures = false;
   window.__hold = (o, name, answer) => { const real = o[name]; window.__asked = 0; kept.push(() => { o[name] = real; });
@@ -103,7 +103,9 @@ const TOOLS = `(() => {
     const e = document.querySelector(sel), w = window.__seen = { clicks: 0, drawn: 0, before: null };
     e.addEventListener('click', (ev) => { w.clicks++; w.before = w.drawn; ev.stopPropagation(); ev.preventDefault(); });
     w.here = () => e.isConnected;
-    new MutationObserver((l) => { w.drawn += l.filter((m) => m.type === 'childList').length; }).observe(e.closest('[data-sheet]') || document.getElementById('screen'), { childList: true, subtree: true });
+    const seen = new MutationObserver((l) => { w.drawn += l.filter((m) => m.type === 'childList').length; });
+    seen.observe(e.closest('[data-sheet]') || document.getElementById('screen'), { childList: true, subtree: true });
+    document.addEventListener('pointerdown', () => { seen.takeRecords(); w.drawn = 0; w.at = performance.now(); }, { capture: true, once: true });
     return true; };
   return true; })()`;
 
@@ -324,6 +326,7 @@ async function kit(say, { browser }) {
     draw();
     const again = () => { did.push('drawn'); draw(); };
     document.getElementById('t').addEventListener('change', () => { did.push('change'); Kit.afterPress(again); });
+    document.addEventListener('pointerdown', () => { at.down = performance.now(); }, true);
     document.addEventListener('pointerup', () => { at.up = performance.now(); if (onUp) onUp(); onUp = null; }, true);
     document.addEventListener('pointercancel', () => { did.push('cancel'); }, true);
     return true;
@@ -343,14 +346,20 @@ async function kit(say, { browser }) {
   say('P6 no press on: what asks runs before afterPress returns; the mouse\'s other button and a second finger are none', none === 'a back b back', none);
 
   for (const how of ['mouse', 'finger']) {
-    await p.type('#t', 'x');
-    await did();
-    await HAND[how].down(p, button);
-    await p.evaluate(() => { Kit.afterPress(a); Kit.afterPress(b); Kit.afterPress(a); return true; });
-    await sleep(150);
-    const held = await did();
-    await HAND[how].up(p);
-    const then = await did(how === 'mouse' ? 4 : 5);
+    let held, then;
+    /* made again when the machine stood still in the middle, and the press lasted longer than anything waits (2 s, below) */
+    for (let turn = 0, long = true; long && turn < 4; turn++) {
+      await p.type('#t', 'x');
+      await did();
+      await HAND[how].down(p, button);
+      await p.evaluate(() => { Kit.afterPress(a); Kit.afterPress(b); Kit.afterPress(a); return true; });
+      await sleep(150);
+      held = await did();
+      await HAND[how].up(p);
+      long = await p.evaluate(() => at.up - at.down > 1900);
+      then = await did(long ? 0 : how === 'mouse' ? 4 : 5);
+      if (long) { await sleep(500); await did(); }
+    }
     say('P6 ' + how + ': what asks during a press runs once it has had its click, once each and in order, and the field that was left is drawn then too',
       how === 'mouse' ? held === 'change' && then === 'click drawn a b' : held === '' && then === 'change click a b drawn', { held, then });
   }
@@ -512,21 +521,24 @@ async function places(where, say, o) {
   for (const [name, open, draws, more] of PLACES(pics)[where]) {
     const hand = HAND[(more && more.how) || 'mouse'];
     let got = null, held = null;
-    try {
+    /* Nothing waits longer than 2 s for a press (P6). One that a machine standing still made that long shows nothing of
+       what is asked here, and is made again. */
+    for (let turn = 0; turn < 4 && (!turn || held && held.long); turn++) { try {
       const sel = await open(p), q = await spot(p, sel, more && more.edge);
       await p.evaluate((x) => window.__watch(x), sel);
       await hand.down(p, q);
       if (draws) await draws(p);
       await sleep(220);
-      held = await p.evaluate(() => ({ drawn: window.__seen.drawn, here: window.__seen.here() }));
+      held = await p.evaluate(() => ({ drawn: window.__seen.drawn, here: window.__seen.here(), long: performance.now() - window.__seen.at > 1900 }));
       await hand.up(p);
       await until(() => p.evaluate(() => window.__seen.clicks && window.__seen.drawn), 2500);
       got = await p.evaluate(() => ({ clicks: window.__seen.clicks, before: window.__seen.before, drawn: window.__seen.drawn }));
     } catch (e) { got = { error: e.message }; await hand.up(p).catch(() => {}); }
-    say('P7 ' + name + ': the press is taken, and then it is drawn', !!held && held.here && held.drawn === 0 && got.clicks === 1 && got.before === 0 && got.drawn > 0, { held, got });
     await p.setOffline(false);
     await land(p);
     await shut(p);
+    }
+    say('P7 ' + name + ': the press is taken, and then it is drawn', !!held && held.here && held.drawn === 0 && got.clicks === 1 && got.before === 0 && got.drawn > 0, { held, got });
   }
   return p;
 }

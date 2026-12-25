@@ -17,6 +17,8 @@
  *          took one too and gave the part another name. Every line is counted once, and nobody is told anything
  *   10l    two deliveries of that part from two phones with no signal, at two prices, from a supplier both typed as new:
  *          both prices are in what it costs, and both bills stand under one supplier, on every phone
+ *   10m    parts handed out after a shelf count on a PC that starts an hour slow with no signal, and from a new part on the
+ *          phone that received it two minutes fast, its clock put right since: none is lost
  *   11     forty trackers' positions posted while five people save and sync: every push lands, no pull misses a
  *          record, and the positions kept for bus timing (bt_pings) are the ones sent
  *
@@ -50,7 +52,7 @@ const FIXTURE = [
   { store: 'parts', id: 'p-sl-2', at: T, data: { name: 'Oil filter', partNo: 'SL-2', unit: 'pc', qty: 4, minQty: 2, unitCost: 300 } },
   { store: 'parts', id: 'p-sl-3', at: T, data: { name: 'Fan belt', partNo: 'SL-3', unit: 'pc', qty: 6, minQty: 2, unitCost: 700 } },
   { store: 'vendors', id: 'vend-sl-1', at: T, data: { name: 'Test Supplier', category: '', isRepairVendor: false, phone: '' } },
-].concat(['4', '5', '6', '7'].map((n) => ({ store: 'parts', id: 'p-sl-' + n, at: T, data: { name: 'Belt ' + n, partNo: 'SL-' + n, unit: 'pc', qty: 10, minQty: 2, unitCost: 700 } })),
+].concat(['4', '5', '6', '7', '8'].map((n) => ({ store: 'parts', id: 'p-sl-' + n, at: T, data: { name: 'Belt ' + n, partNo: 'SL-' + n, unit: 'pc', qty: 10, minQty: 2, unitCost: 700 } })),
   ['1', '2', '3', '4', '5', '6', '7', '8'].map((n) => card('j-sl-' + n)));
 
 let owner, sup, store, store2, m1, all;
@@ -284,6 +286,38 @@ K.run([
     for (const w of [a, b]) await everywhere('the bill', [store, store2, sup], 'purchases', w.purchase.id);
     for (const w of [a, b]) await everywhere('the supplier', [store, store2, sup], 'vendors', w.vendor.id);
     quietly('both storekeepers', [store, store2]);
+  }],
+
+  ['10m. handed out after a count, by a clock that is wrong', async () => {
+    const count = async (d, partId, n) => {
+      const c = await d.read(COUNTER), w = d.NextCounter.countWrites([{ id: partId, typed: String(n) }], c.parts, d.S.user, Date.now() + d.skew, 'full');
+      const as = (st) => (obj) => ({ store: st, obj });
+      await d.DB.putMany([{ store: 'audits', obj: w.audit }].concat(w.ledger.map(as('ledger')), w.parts.map(as('parts'))));
+    };
+    const left = async (what, partId, n) => {
+      await sync(store, store2); await sync(store, store2, sup);
+      const p = await server('parts', partId);
+      check(what + ': ' + n + ' are left', p.qty === n, { qty: p.qty, ledger: await lines(partId) });
+      await everywhere('the part', [store, store2, sup], 'parts', partId);
+    };
+    try {
+      await sync(store, store2);
+      await count(store, 'p-sl-8', 9);
+      await sync(store);
+      store.offline(); store.skew = -HOUR;
+      await issue(store, 'j-sl-6', 'p-sl-8', 3);
+      store.online();
+      await left('counted at nine, then three from a PC an hour slow with no signal', 'p-sl-8', 6);
+      store.skew = 0; await sync(store);
+
+      store2.offline(); store2.skew = 120000;
+      const w = await receive(store2, [{ newKey: 'n1', name: 'Test hose', qty: '10', rate: '100' }], { newParts: [{ key: 'n1', name: 'Test hose', unit: 'pc', level: '', partNo: '' }] });
+      const hose = w.parts[0].id;
+      store2.online(); await sync(store2);
+      await issue(store2, 'j-sl-7', hose, 3);
+      await left('ten of a new part received two minutes fast, then three once the clock is known', hose, 7);
+      quietly('both storekeepers', [store, store2]);
+    } finally { store.skew = 0; store2.skew = 0; store.online(); store2.online(); }
   }],
 
   ['11. bus positions coming in while five people work', async () => {
