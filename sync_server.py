@@ -5342,6 +5342,13 @@ def coach_decide(actor, b):
     return 200, {"ok": True, "status": note["status"]}
 
 
+def _covered(lines):
+    """The lines of a note as they go to the crew. One can repeat a passenger's words, and with them a phone number:
+    covered as crew_copy() covers it in those."""
+    return {k: crew_trace._LONG_NUMBER.sub("••••", v) if isinstance(v, str) else v
+            for k, v in lines.items()} if isinstance(lines, dict) else lines
+
+
 def my_coaching(user_id):
     """The crew member's own approved notes, newest first: the three lines and the week, nothing else."""
     with _lock:
@@ -5354,11 +5361,7 @@ def my_coaching(user_id):
             c.close()
     mine = [n for n in notes if n.get("crewId") == (me or {}).get("id") and n.get("status") == "approved"]
     mine.sort(key=lambda n: n.get("week") or "", reverse=True)
-    # A line can repeat a passenger's words, and with them a phone number: covered as crew_copy() covers it in those.
-    def lines(note):
-        return {k: crew_trace._LONG_NUMBER.sub("••••", v) if isinstance(v, str) else v
-                for k, v in note.items()} if isinstance(note, dict) else note
-    return {"notes": [{"week": n["week"], "hi": lines(n["hi"]), "en": lines(n.get("en")), "at": n.get("decidedAt")}
+    return {"notes": [{"week": n["week"], "hi": _covered(n["hi"]), "en": _covered(n.get("en")), "at": n.get("decidedAt")}
                       for n in mine[:6]]}
 
 
@@ -5441,7 +5444,7 @@ def agent_coaching(approved_since):
                 or not isinstance(crew_id, str) or not crew_id or not isinstance(hi, dict)):
             continue
         out.append({"id": nid, "crewId": crew_id, "week": n.get("week"),
-                    "hi": {k: hi.get(k) for k in ("good", "fix", "tip")}, "decidedAt": at})
+                    "hi": _covered({k: hi.get(k) for k in ("good", "fix", "tip")}), "decidedAt": at})
     out.sort(key=lambda x: (x["decidedAt"], x["id"]))
     return {"notes": out[:AGENT_COACHING_MAX]}
 

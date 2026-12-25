@@ -5,7 +5,7 @@ Branch `sweep/follow`, not pushed. Assembled 25 Dec 2026.
 ## Slices
 
 L, S, A and B (`sweep/fu-s`, `sweep/fu-ab`) and the small rules were on the branch at `275e4ac`. Joined here: C and D
-(`sweep/fu-cd`), then E (`sweep/fu-e`), without conflicts. The diesel calendar's repair is not in yet.
+(`sweep/fu-cd`), then E (`sweep/fu-e`), without conflicts. The diesel calendar was merged in after the join.
 
 ## Seams, and how each was checked
 
@@ -49,8 +49,11 @@ job sent back reads 3 rows 2.3 KB, writes 1.9 KB; row put away reads 1 row, writ
 - No alert was delivered to a real phone and the real challan service was not called. Without `VAPID_PRIVATE_KEY` on the
   server nothing is sent. After the deploy nobody gets alerts until they switch them on again.
 - Not tried on Chrome 109.
-- "Put away" lists a row by its title only, as planned: two rows of one bus read alike.
-- A driver's report names its part in English on a Hindi Inbox ("Brakes").
-- From reading the code, not tried: Money lists a bus twice if an old result under the short plate still has challans.
 - From builder A: a legacy `startedAt` is not emptied when a job is sent back.
-- From builder S, seen and not tested: `/agent/coaching` sends long numbers in Hindi notes uncovered.
+
+## Mended after the join (25 Dec, beside the check)
+
+- "Put away" says what each row is about: one bus can have two.
+- A driver's report names its part in the reader's language, and one of today says today, not "0 days ago".
+- Money and the Inbox take one challan result per bus: an old one under another spelling of the plate made a second row.
+- `/agent/coaching` covers long numbers in the notes, as the crew's own page does.

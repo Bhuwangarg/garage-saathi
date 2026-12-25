@@ -348,7 +348,7 @@ def main():
                                  decidedAt=5000, aiHi=three("AIHI-SENTINEL"),
                                  hi=dict(hindi, extra="HI-EXTRA-SENTINEL")),    # only good, fix and tip may leave
         "co-2026-10-26-d1": dict(base, week="2026-10-26", status="approved", decidedBy="u-secret-decider",
-                                 decidedAt=1000, hi=first_try),
+                                 decidedAt=1000, hi=dict(first_try, fix=first_try["fix"] + ", 00000-00000")),
         "co-2026-10-26-d2": dict(base, crewId="d2", week="2026-10-26", status="draft", hi=three("DRAFT-SENTINEL")),
         # Skipped later than both approvals: only its status keeps it out.
         "co-2026-10-26-d4": dict(base, crewId="d4", week="2026-10-26", status="skipped", decidedBy="u-secret-decider",
@@ -371,8 +371,9 @@ def main():
           bool(notes) and set(notes[0]) == {"id", "crewId", "week", "hi", "decidedAt"}
           and set(notes[0]["hi"]) == {"good", "fix", "tip"})
     check("drafts, skipped notes and deleted notes never leave", len(notes_since()) == 2)
+    covered = dict(first_try, fix=first_try["fix"] + ", ••••")       # a passenger's number in a line does not leave
     check("the oldest decision comes first, with the lines the manager approved", notes_since() == [
-        {"id": "co-2026-10-26-d1", "crewId": "d1", "week": "2026-10-26", "hi": first_try, "decidedAt": 1000},
+        {"id": "co-2026-10-26-d1", "crewId": "d1", "week": "2026-10-26", "hi": covered, "decidedAt": 1000},
         {"id": "co-2026-10-19-d1", "crewId": "d1", "week": "2026-10-19", "hi": hindi, "decidedAt": 5000}])
     check("nothing but the approved lines leaves: no facts, English, first draft, decider or model",
           bool(notes_since()) and not [s for s in note_leaks if s in json.dumps(notes_since(), ensure_ascii=False)])

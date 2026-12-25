@@ -493,7 +493,7 @@ var NextMe = (function (root) {
     App.defineSheet('reportProblem', reportSpec);
   }
 
-  var api = { bus: bus, week: week, reports: reports, reportRecord: reportRecord, reportReady: reportReady, check: check, html: html, _reset: function () { ui = { key: null, ready: false, failed: false }; busy = false; } };
+  var api = { bus: bus, week: week, reports: reports, areaWord: areaWord, reportRecord: reportRecord, reportReady: reportReady, check: check, html: html, _reset: function () { ui = { key: null, ready: false, failed: false }; busy = false; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

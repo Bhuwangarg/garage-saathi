@@ -64,17 +64,28 @@ var NextChallan = (function (root) {
   function when(r) { return num(r.fetchedAt) ? r.fetchedAt : (num(r.updatedAt) ? r.updatedAt : 0); }
   function every(rows) { return (rows || []).concat(Object.keys(answers).map(function (k) { return answers[k]; })).filter(function (r) { return !!r && !r._deleted && !!r.rc; }); }
 
+  /* is `r` the result to go by for this plate, and not `was` ? */
+  function better(r, was, rc) {
+    var own = r.rc === rc;
+    if (r.providerUnavailable || (!own && !(r.total > 0 || r.pendingCount > 0))) return false;
+    return !was || (own && was.rc !== rc) || (own === (was.rc === rc) && when(r) > when(was));
+  }
   /* { result, outage }: the newest result of this plate, and when there is none, the newest outage kept for it. */
   function newest(rows, rc) {
-    var out = { result: null, outage: null }, exact = false;
+    var out = { result: null, outage: null };
     every(rows).forEach(function (r) {
       if (plate(r.rc) !== rc) return;
-      if (r.providerUnavailable) { if (!out.outage || when(r) > when(out.outage)) out.outage = r; return; }
-      var own = r.rc === rc;
-      if (!own && !(r.total > 0)) return;
-      if (!out.result || (own && !exact) || (own === exact && when(r) > when(out.result))) { out.result = r; exact = own; }
+      if (r.providerUnavailable) { if (!out.outage || when(r) > when(out.outage)) out.outage = r; }
+      else if (better(r, out.result, rc)) out.result = r;
     });
     return out;
+  }
+  /* The one result to go by of every bus, for a list of them (Money, the Inbox). One under an old spelling of the plate
+     stays in the store when a check under the official one has come: a second row for the bus, with challans that are paid. */
+  function current(rows) {
+    var best = Object.create(null);
+    every(rows).forEach(function (r) { var rc = plate(r.rc); if (better(r, best[rc], rc)) best[rc] = r; });
+    return Object.keys(best).map(function (rc) { return best[rc]; });
   }
 
   /* what the newest answer about any bus said was left */
@@ -163,7 +174,7 @@ var NextChallan = (function (root) {
 
   function reset() { running = {}; answers = {}; notes = {}; asking = false; }
 
-  var api = { group: group, wire: wire, check: check, plate: plate, newest: newest, _reset: reset };
+  var api = { group: group, wire: wire, check: check, plate: plate, newest: newest, current: current, _reset: reset };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

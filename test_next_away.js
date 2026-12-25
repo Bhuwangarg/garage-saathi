@@ -290,10 +290,12 @@ test('put away while its sheet was open: the sheet says who and until when, and 
 });
 test('the sheet of what is put away: a row each with the way back, none whose matter is settled, and "Nothing is put away"', async () => {
   const c = start(), ctx = ctxFor(c);
+  const about = ['oldBill:pur1', 'breakdown:b3'].map((id) => the(c, id).why);
   c.meta = [putRec(the(c, 'oldBill:pur1')), putRec(the(c, 'breakdown:b3'), { by: 'u-sup' })];
   DBX.meta = {}; c.meta.forEach((m) => { DBX.meta[m.key] = clone(m); });
   await withToasts(async () => {
     const s = open('inboxAway', {}, ctx);
+    assert.ok(about.every((why) => why && s.html.indexOf(Kit.esc(why)) > 0), 'the list does not say what each is about, and one bus can have two: ' + s.html);
     assert.ok(s.html.indexOf('Test Supplier') > 0 && s.html.indexOf('XX00 AW 0003') > 0 && s.html.indexOf('Put away by Asha until') > 0 && s.html.indexOf('Put away by Vajid until') > 0, s.html);
     c.purchases[0].paymentStatus = 'paid';
     s.spec.fresh(s.handle);

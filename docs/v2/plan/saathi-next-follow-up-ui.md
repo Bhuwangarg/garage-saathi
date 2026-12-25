@@ -96,8 +96,8 @@ photos. `test_next_s6.js`: the count stays with who was on it. `test_next_floor.
   and the chips read `index()`, so they follow. `stores()` gains `meta`, which also turns the memo, but stays empty for a
   role without an Inbox kind (`test_next_owner.js` asks for that).
 - `listHtml()`: a last row `awList`, chevron, control `inbox-away-list`, under "All" without a search, also when nothing
-  else waits. It opens the new sheet `inboxAway`: per row its title, `awWho`, and at the right the pill `awBack`
-  (`pf-pill`, as on Profile). A row whose matter is settled is not listed.
+  else waits. It opens the new sheet `inboxAway`: per row its title, what it is about (`why`, for one bus can have two),
+  `awWho`, and at the right the pill `awBack` (`pf-pill`, as on Profile). A row whose matter is settled is not listed.
 - `goneSpec()`: a row somebody put away while its sheet was open says `awWho` and offers `awBack`.
 
 **What is kept.** One row of the store `meta`. Its `key` is `away:` and the Inbox row's id, with the characters the server
@@ -200,7 +200,9 @@ nothing kept (red when the id is not compared, and without `forget()`); nothing 
 as `NextBreakdown` has for the same sheet. In `next/screens/fleet.js`, `busSpec()`, the challan block becomes that call.
 - First row, for the cap `challans` as today: `n4FlChallanLine`, `ccNone` or `ccUnknown`; under it `ccWhen`, `ccNever` or
   `ccDownThen`. It reads the newest result of this registration. One marked `providerUnavailable` is not a result:
-  without this rule such a bus would read as having no challans.
+  without this rule such a bus would read as having no challans. Money's list and the Inbox take one result per bus by the
+  same rule (`NextChallan.current`): an old one stays in the store under another spelling of the plate, and would go on
+  asking for challans that the check has found paid.
 - Second row, for the new cap `checkChallans: ['owner']` in `v2/caps.js`: `ccCheck`, under it `ccCostLeft` with the
   `creditsLeft` of the newest result of any bus, or `ccCost`. Icon `search` blue, control `bus-challan-check`, named in
   the controls of `App.defineSheet('bus', ...)`, where `test_next_caps.js` looks for it.
@@ -270,7 +272,8 @@ today. Another person signing in ends the last one's alerts the same way.
 
 **The tick.** `next/screens/me.js`, the report form, under the words: a row `meUnsafe` with `meUnsafeSub`, and a check mark
 when on (`aria-pressed`). The record gets `unsafe: true`, a field the older bus screen reads already. In the Inbox the row
-of such a report starts with `n4IUnsafeTick`.
+of such a report starts with `n4IUnsafeTick`. It names the part of the bus in the reader's language (`NextMe.areaWord`),
+and a report of today says so (`n4IUnsafeToday`), with its hours at the right.
 
 | Event, seen by the server | Alert in English (title, then text) | In Hindi | Tap opens |
 |---|---|---|---|

@@ -62,6 +62,7 @@ var NextInbox = (function (root) {
     n4IGateWaits: { en: 'Waits for go or hold.', hi: 'जाने या रोकने के फ़ैसले का इंतज़ार।' },
     n4IGateFail: { en: '{0} failed the check. Waits for go or hold.', hi: '{0} चेक में फ़ेल। जाने या रोकने के फ़ैसले का इंतज़ार।' },
     n4IUnsafe: { en: '{0}. Reported {1} ago, no job card yet.', hi: '{0}। {1} पहले बताया गया, जॉब कार्ड अभी नहीं।' },
+    n4IUnsafeToday: { en: '{0}. Reported today, no job card yet.', hi: '{0}। आज बताया गया, जॉब कार्ड अभी नहीं।' },
     n4IStockN: { en: '{0} missing', hi: '{0} कम' },
     n4IStockWhy: { en: 'The shelf count on {0} was {1} under the book. Nobody has explained it.', hi: '{0} की शेल्फ़ गिनती किताब से {1} कम थी। किसी ने वजह नहीं बताई।' },
     n4IPilfer: { en: 'parts off the book', hi: 'बिना एंट्री के पुर्ज़े' },
@@ -266,18 +267,22 @@ var NextInbox = (function (root) {
     try { return dateText(ms, 'time'); } catch (e) { return ''; }
   }
 
+  /* the part of the bus in the reader's language: the record carries the English word (me.js AREAS) */
+  function areaName(v) { return root.NextMe && root.NextMe.areaWord ? root.NextMe.areaWord(v) : String(v); }
+
   function unsafeRows(read, me, now) {
     var buses = indexById(read('buses')), reports = live(read('driverreports')), out = [], bad = [];
     for (var i = 0; i < reports.length; i++) {
       var r = reports[i];
       if (r.status !== 'open' || r.jobId) continue;        // answered, or being answered
       var at = num(r.at), hours = at === null ? null : (now - at) / HOUR;
-      var reg = busName(buses, r.busId), what = String(r.category || r.problem || '');
-      var why = W.t('n4IUnsafe', [what || String(r.problem || ''), agoDays(at, now)]);
+      var reg = busName(buses, r.busId), text = String(r.problem || ''), what = r.category ? areaName(r.category) : text;
+      var why = hours !== null && Math.round(hours / 24) < 1 ? W.t('n4IUnsafeToday', [what]) : W.t('n4IUnsafe', [what, agoDays(at, now)]);
       var made = row(KINDS[1], {
         id: r.id, basis: hours, title: reg, why: r.unsafe === true ? W.t('n4IUnsafeTick', [why]) : why,
-        act: actDays(hours === null ? null : hours / 24), busId: r.busId, ref: { busId: r.busId, fault: String(r.problem || what), reportId: r.id },
-        facts: [fact('n4FBus', reg), fact('n4FWhat', String(r.problem || what)), fact('n4FWhen', at === null ? '' : dateName(at))],
+        act: hours !== null && hours < 24 ? actHours(Math.max(1, hours)) : actDays(hours === null ? null : hours / 24),
+        busId: r.busId, ref: { busId: r.busId, fault: String(r.problem || r.category || ''), reportId: r.id },
+        facts: [fact('n4FBus', reg), fact('n4FWhat', text || what), fact('n4FWhen', at === null ? '' : dateName(at))],
         links: [{ word: 'n4LBus', sheet: 'bus', args: { id: r.busId } }]
       });
       (made.rank === null ? bad : out).push(made);
@@ -349,7 +354,7 @@ var NextInbox = (function (root) {
     return min;
   }
   function challanRows(read, me, now) {
-    var buses = live(read('buses')), snaps = live(read('challans')), byReg = Object.create(null), out = [], bad = [], i;
+    var C = root.NextChallan, buses = live(read('buses')), snaps = C ? C.current(read('challans')) : live(read('challans')), byReg = Object.create(null), out = [], bad = [], i;
     for (i = 0; i < buses.length; i++) byReg[normReg(buses[i].regNo)] = buses[i];
     for (i = 0; i < snaps.length; i++) {
       var c = snaps[i], n = num(c.pendingCount);
@@ -1167,13 +1172,13 @@ var NextInbox = (function (root) {
     }, function () { b.removeAttribute('aria-disabled'); K.toast(W.t('n4NotSaved')); });
   }
 
-  /* the rows put away: who put each away and until when, and the way back */
+  /* the rows put away: what each is about (one bus can have two), who put it away and until when, and the way back */
   function awayGroup(list, ctx) {
     var K = Kt(), users = indexById(ctx.rows('users'));
     return K.group({ rows: list.map(function (r) {
       return K.row({
         title: r.title,
-        sub: { html: '<span class="sh-wrap">' + esc(W.t('awWho', [personName(users, r.away.by), dateName(num(r.away.until))])) + '</span>' },
+        sub: { html: '<span class="sh-wrap">' + esc(r.why) + '<br>' + esc(W.t('awWho', [personName(users, r.away.by), dateName(num(r.away.until))])) + '</span>' },
         right: { html: '<button type="button" class="pf-pill" data-act="awBack" data-args="' + esc(r.id) + '">' + esc(W.t('awBack')) + '</button>' }
       });
     }) });

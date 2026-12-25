@@ -470,9 +470,9 @@ var NextMoney = (function (root) {
   function challansSpec(args, ctx) {
     var K = Kt(), u = T(), cache = u.cacheNow();
     /* matched as the bus's own sheet matches them: a result carries the padded plate, a bus record often not */
-    var byReg = {}, plate = root.NextChallan.plate;
+    var byReg = {}, C = root.NextChallan, plate = C.plate;
     (list(cache.buses) || []).forEach(function (b) { if (live(b)) byReg[plate(b.regNo)] = b; });
-    var rows = (list(cache.challans) || []).filter(function (c) { return live(c) && c.pendingCount > 0; })
+    var rows = C.current(list(cache.challans)).filter(function (c) { return c.pendingCount > 0; })
       .sort(function (a, b) { return (b.pendingFine || 0) - (a.pendingFine || 0); })
       .map(function (c) {
         var b = byReg[plate(c.rc)];
