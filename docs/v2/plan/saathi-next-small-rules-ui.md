@@ -114,14 +114,14 @@ colour, token, animation, script file or tab is added. All words are in section 
   `baOdoAsk` and `baOdoAskMsg`; then the bus is read again, and when its reading is not the one shown, `baOdoMoved`, the
   sheet drawn anew, nothing written. Done: `baOdoSaved`. Refused: `pfWhyOdoMoved`.
 - **Fields.** `buses`: `odometer`; `odometerAt`, now; `lastServiceOdo`, only when it was asked; `odoFix: { was, svcWas,
-  at }`; `updatedAt`.
+  at }`, and `wasBefore`, what the corrections of this bus that still wait on this phone had replaced; `updatedAt`.
 - **What else holds the wrong number.** A fill keeps it until "Edit this fill"; the pump's form (`lastReading`) takes the
   highest of the bus and its fills, so until then it asks for a reading above the wrong one. A job card keeps it until it
   is put right on the card, and holds up the next card in the same way (`lastOdo`). Gate checks hold no reading. The next
   service is the last service plus the interval, so it is right as soon as both readings are.
 - **Server.** `push()`, store `buses`: `lowering` is the owner's alone; for `jobcards` it stays as it is. A supervisor's lower
   reading goes back to the stored one and the rest of the record lands. `odoFix` in `touched` from anyone else is
-  refused, "only the owner corrects the odometer of a bus". From the owner, `odoFix.was` equal to the stored reading: the
+  refused, "only the owner corrects the odometer of a bus". From the owner, `odoFix.was` or one of `wasBefore` equal to the stored reading: the
   three readings stand as sent, even from an old copy, which today loses them without a word. Not equal: refused, "the
   reading of this bus changed after it was opened". `_merge_stale_fields`: a record without `base` and `touched` that brings
   `was` or `svcWas` again does not raise the reading, nor does one with a number put down before that: the server keeps them
