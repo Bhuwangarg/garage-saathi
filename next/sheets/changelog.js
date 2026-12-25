@@ -318,6 +318,7 @@ var NextChangelog = (function (root) {
       var v = about[k], s = '';
       if (blank(v) || (k === 'kind' && about.label) || (k === 'regNo' && row.store !== 'dutylog' && said.length)) return;
       if (isId(k, v)) s = nameOfId(k, v, c);
+      else if (store === 'inbox' && k === 'type' && DOC_WORD.hasOwnProperty(String(v).toLowerCase())) s = wordOr(DOC_WORD[String(v).toLowerCase()], plain(v));   // which paper
       else if (typeof v === 'number' && Math.abs(v) > 1e10) s = when(v, true);
       else s = ymd(v) || (CODES[k] ? valText(k, v, c) || '' : String(v));   // a code it cannot say is left out
       if (s.length > 44) s = s.slice(0, 42) + '…';

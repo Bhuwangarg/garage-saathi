@@ -91,6 +91,8 @@ test('a job sent back, an Inbox row put away and the crew\'s tick read in words,
   const away = { store: 'meta', action: 'add', about: { kind: 'busPaper', busId: 'bus-1' }, fields: { state: [null, 'away'], until: [null, AT] } };
   const t = row(away, true);
   has(t, 'Test Vajid added an Inbox row'); has(t, 'bus paper'); has(t, 'State: put away'); has(t, 'Away until: 16 Dec'); hasNot(t, 'garage');
+  const puc = row({ store: 'meta', about: { busId: 'bus-1', type: 'road tax', kind: 'busPaper' }, fields: {} });
+  has(puc, 'XX00 LK 0001 · Road tax · bus paper');
   has(row({ store: 'meta', about: { kind: 'challan' }, fields: { state: ['away', 'back'] } }, true), 'State: put away → brought back');
   has(row({ store: 'meta', about: {}, fields: { labourRate: [400, 450] } }, true), 'the garage');
   has(row({ store: 'driverreports', about: {}, fields: { unsafe: [null, true] } }, true), 'Not safe to drive: yes');
