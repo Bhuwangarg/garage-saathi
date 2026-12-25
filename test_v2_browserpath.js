@@ -2171,7 +2171,7 @@ test('MUTANT must fail: Money\'s Retry goes back to redrawing the same cache', a
 test('MUTANT must fail: Store discards its load promise again, so the shelf waits for a tick', async () => {
   await mustFailOn('store discards the promise',
     mutate('screens/store.js',
-           "    return c.load(STORES).then(function () { loading = false; reread(); },\n                               function () { loading = false; });",
+           "    return c.load(STORES).then(function () { loading = false; if (c.landed) c.landed(reread); else reread(); },\n                               function () { loading = false; });",
            '    c.load(STORES);\n    loading = false;\n    return null;'),
     yard(STOREMAN, { rows: { parts: [] } }),
     async (p) => {
