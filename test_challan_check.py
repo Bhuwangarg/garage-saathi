@@ -279,7 +279,7 @@ got = S._challan_lock(JUST)
 S.db = real_db
 check("another check that ends just now: this one tries again, and has the lock then", got is None and S._challan_lock(JUST), got)
 c = S.db()
-c.execute("DELETE FROM sys WHERE k LIKE 'challancheck:%'")
+c.execute("DELETE FROM sys WHERE k LIKE ?", ("challancheck:%",))
 c.commit()
 c.close()
 DEAD = "MP09AA0006"
