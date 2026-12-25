@@ -266,6 +266,12 @@ const WORKER = '(function(){ var c = navigator.serviceWorker && navigator.servic
   + ' return new Promise(function(res){ var ch = new MessageChannel(), done = false; var t = setTimeout(function(){ if (!done) { done = true; res({ script: c.scriptURL, build: null }); } }, 1500);'
   + ' ch.port1.onmessage = function(e){ if (done) return; done = true; clearTimeout(t); res({ script: c.scriptURL, build: e.data && e.data.build }); };'
   + ' c.postMessage({ type: "gs-build?" }, [ch.port2]); }); })()';
+/* A new worker on its way: installing, or installed and not in charge yet. While there is one, the worker in charge is
+ * asked NOTHING. A question is an event to it, and Chrome swaps the two when the old one has none left: asked four times
+ * a second, the old one was started again in the moment it was being stopped for the new one, and then kept its place
+ * until it had been quiet for 30 s, which it never was (17 runs of 140, twenty at once; none of 80 since). A page of the
+ * app asks once, as it opens. */
+const COMING = 'navigator.serviceWorker.getRegistration().then(function(r){ return !!(r && (r.installing || r.waiting)); })';
 const UPDATE = 'navigator.serviceWorker.getRegistration().then(function(r){ return r ? r.update().then(function(){ return true; }, function(){ return false; }) : false; })';
 const roleRow = (role) => '!!document.querySelector(\'[data-act="role"][data-role="' + role + '"]\')';
 const SIGNED_IN = (uid) => '!!(window.S && S.user && S.user.id === ' + JSON.stringify(uid) + ')';
@@ -307,7 +313,7 @@ async function controlledBy(t, build, ms) {
   const end = Date.now() + (ms || 30000);
   let last = null;
   for (;;) {
-    last = await t.eval(WORKER).catch(() => null);
+    if (!(await t.eval(COMING).catch(() => false))) last = await t.eval(WORKER).catch(() => null);
     if (last && /\/v2\/sw\.js$/.test(last.script) && (build === null ? true : last.build === want)) return last;
     if (Date.now() > end) fail('waited for the worker of build ' + want + ' to be in charge; it is ' + JSON.stringify(last));
     await sleep(250);
