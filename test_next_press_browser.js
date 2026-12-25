@@ -138,7 +138,9 @@ const spot = (p, sel, edge) => p.evaluate((a) => new Promise((go, no) => {
     requestAnimationFrame(look);
   })();
 }), { sel, edge: !!edge });
-const press = async (p, how, sel, ms) => { const q = await spot(p, sel); await HAND[how].down(p, q); await sleep(ms || 60); await HAND[how].up(p); };
+/* and once it has been seen that a sheet over it is gone (next_cdp.js, look): only P8 is after the second of two quick taps */
+const seen = async (p, sel, edge) => { const q = await spot(p, sel, edge); return await p.look(q.x, q.y) ? spot(p, sel, edge) : q; };
+const press = async (p, how, sel, ms) => { const q = await seen(p, sel); await HAND[how].down(p, q); await sleep(ms || 60); await HAND[how].up(p); };
 const sheet = (p, name, args) => p.evaluate((a) => { App.sheet(a.name, a.args); return true; }, { name, args: args || {} });
 const land = (p) => p.evaluate(() => window.__land());
 /* a photo taken for the box of `sel`, and not opened by the page until land() */
@@ -669,7 +671,7 @@ async function places(where, say, o) {
     /* Nothing waits longer than 2 s for a press (P6). One that a machine standing still made that long shows nothing of
        what is asked here, and is made again. */
     for (let turn = 0; turn < 4 && (!turn || held && held.long); turn++) { try {
-      const sel = await open(p), q = await spot(p, sel, more && more.edge);
+      const sel = await open(p), q = await seen(p, sel, more && more.edge);
       await p.evaluate((x) => window.__watch(x), sel);
       await hand.down(p, q);
       if (draws) await draws(p);
