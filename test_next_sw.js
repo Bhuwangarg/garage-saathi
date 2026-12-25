@@ -920,6 +920,78 @@ check('23. with Cache Storage failing altogether (a disk that cannot be read) th
   for (const f of ['app.js', '/v2/db.js']) assert.strictEqual(buildOf(await ask(w, abs(f), { clientId: 'tab-1' }).answered), 'b2c3d4e', f + ' after a page Cache Storage failed for');
 });
 
+/* ---------------------------------------------------------------- alerts (saathi-next-follow-up-ui.md section 5) */
+
+/* The two handlers, with a registration that keeps what it was asked to show and windows at the given addresses. */
+function alertWorker(urls) {
+  const listeners = {}, did = { shown: [], told: [], focused: [], opened: [] };
+  const open = urls.map((u) => ({ url: ORIGIN + u, postMessage: (m) => did.told.push([u, m]), focus: () => { did.focused.push(u); return Promise.resolve(); } }));
+  const self = {
+    location: { href: SW_URL, origin: ORIGIN },
+    addEventListener: (n, f) => { listeners[n] = f; },
+    clients: { matchAll: (o) => Promise.resolve(o && o.type === 'window' && o.includeUncontrolled ? open : []), openWindow: (u) => { did.opened.push(u); return Promise.resolve(); } },
+    registration: { showNotification: (title, o) => { did.shown.push(Object.assign({ title }, o)); return Promise.resolve(); } }
+  };
+  const ctx = vm.createContext(Object.assign({ self, URL, caches: {}, console }, fast));
+  vm.runInContext(SRC, ctx);
+  return { listeners, did };
+}
+const plain = (v) => JSON.parse(JSON.stringify(v));
+async function push(w, message) {
+  const life = lifetime();
+  w.listeners.push({ data: message === null ? null : { json: () => message }, waitUntil: life.waitUntil });
+  await life.settle();
+}
+async function tap(w, data) {
+  const life = lifetime();
+  let closed = false;
+  w.listeners.notificationclick({ notification: { data, close: () => { closed = true; } }, waitUntil: life.waitUntil });
+  await life.settle();
+  assert.ok(closed, 'the alert stays in the tray after the tap');
+}
+const HELD = { title: 'XX00 AL 0001 is held', body: 'It stays.', event: 'held', id: 'gc 1', url: '/next/?open=held&id=gc%201', tag: 'gate-gc 1' };
+
+check('24. a push shows one alert, with its title, its words, the tag that lets the next one take its place (and sound), and what a tap needs', async () => {
+  const w = alertWorker([]);
+  await push(w, HELD);
+  assert.deepStrictEqual(plain(w.did.shown), [{ title: HELD.title, body: HELD.body, icon: '/icons/icon-192.png', data: { event: 'held', id: 'gc 1', url: HELD.url }, tag: 'gate-gc 1', renotify: true }]);
+  /* a browser demands an alert of every push: an empty one still gets one, and no tag to renotify with */
+  await push(w, null);
+  assert.strictEqual(w.did.shown.length, 2);
+  assert.strictEqual(w.did.shown[1].title, 'Garage Saathi');
+  assert.ok(!('renotify' in w.did.shown[1]) && !('tag' in w.did.shown[1]), 'renotify without a tag is an error in Chrome');
+});
+
+check('25. a tap with an open window of this app tells it and brings it forward; no other app\'s window is taken for it', async () => {
+  const w = alertWorker(['/', '/v2/', '/next/gallery.html', '/next/']);
+  await tap(w, plain({ event: 'held', id: 'gc 1', url: HELD.url }));
+  assert.deepStrictEqual(plain(w.did.told), [['/next/', { type: 'gs-alert', event: 'held', id: 'gc 1' }]]);
+  assert.deepStrictEqual(w.did.focused, ['/next/']);
+  assert.deepStrictEqual(w.did.opened, []);
+  /* where Saathi Next is the app at "/", its window is one of its own */
+  const r = alertWorker(['/v2/', '/']);
+  await tap(r, { event: 'held', id: 'gc 1', url: '/?open=held&id=gc%201' });
+  assert.deepStrictEqual(r.did.focused, ['/']);
+  assert.deepStrictEqual(r.did.opened, []);
+});
+
+check('26. a tap with no window of this app opens Saathi Next with the event and the id, never an older app', async () => {
+  const w = alertWorker(['/', '/v2/']);
+  await tap(w, { event: 'unsafe', id: 'dr 1&x', url: '/next/?open=unsafe&id=dr%201%26x' });
+  assert.deepStrictEqual(w.did.told, []);
+  assert.strictEqual(w.did.opened.length, 1);
+  const u = new URL(w.did.opened[0]);
+  assert.deepStrictEqual([u.origin, u.pathname, u.searchParams.get('open'), u.searchParams.get('id')], [ORIGIN, '/next/', 'unsafe', 'dr 1&x']);
+  const r = alertWorker([]);
+  await tap(r, { event: 'waiting', id: 'gc-1', url: '/?open=waiting&id=gc-1' });
+  assert.strictEqual(r.did.opened[0], ORIGIN + '/?open=waiting&id=gc-1');
+  /* an address from somewhere else is not followed, and an alert that says nothing still opens the app */
+  const x = alertWorker([]);
+  await tap(x, { url: 'https://elsewhere.test/?open=held' });
+  await tap(x, undefined);
+  assert.deepStrictEqual(x.did.opened, [ORIGIN + '/next/', ORIGIN + '/next/']);
+});
+
 (async () => {
   let failed = 0;
   for (const c of checks) {
