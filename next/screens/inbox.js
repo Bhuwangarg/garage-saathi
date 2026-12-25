@@ -10,7 +10,7 @@
  * are never in your queue), same four bands and the same comparator (band, then the band's own basis, then id).
  * A kind whose stores are not all read is not built at all: a count drawn off a gap is the lie that file is about.
  *
- *   NextInbox.index(cache, role, now, meId)  -> { rows, unranked, counts, skipped }   (v2 Attention.index)
+ *   NextInbox.index(cache, role, now, meId)  -> { rows, unranked, away, counts, skipped }   (v2 Attention.index, and put away)
  *   NextInbox.rows(cache, role, now, meId, coming)  -> the rows in the order the list draws them: ranked, then unranked
  *   NextInbox.stores(role)                   -> the stores a role's held kinds read (v2 Attention.stores)
  * `meId` defaults to the signed-in user (S.user), because the frame's tab badge calls rows(cache, role, now). `coming`
@@ -25,7 +25,12 @@
  *
  * WHAT IS DIFFERENT FROM ATTENTION, ON PURPOSE. The list is flat, as Juice draws it and ux.md says ("one list, worst
  * first"), with the four chips; ui.md's per-kind group headers would put the bands in a different order from the
- * ranking and so contradict "worst first". Dismiss is not built (juice.md decision 18: it needs a server rule). */
+ * ranking and so contradict "worst first". Dismiss is not built (juice.md decision 18: it needs a server rule).
+ *
+ * A ROW PUT AWAY FOR 7 DAYS (saathi-next-follow-up-ui.md section 2) is a row of `meta` whose key is `away:` and the row's
+ * id. index() takes such a row out before anything is counted and hands it back as `away`. It comes back by itself when
+ * the 7 days are over or a number of its matter is larger than it was (`was`, on the row). Only a row with a `was` can be
+ * put away: a gate check and a driver's report have none, so no record can hide them. */
 var NextInbox = (function (root) {
   'use strict';
 
@@ -118,7 +123,25 @@ var NextInbox = (function (root) {
     attClaimSuggestWhy: { en: 'Suggested {date}. Reason: {why}', hi: '{date} को सुझाव दिया। कारण: {why}' }
   });
 
+  /* put a row away, see what was put away, bring one back. awWhyKind is for Profile's "Not sent". */
+  W.register({
+    awPut: { en: 'Put away for 7 days', hi: '7 दिन के लिए अलग रखें' },
+    awPutSub: { en: 'Back on {0}, or earlier if it gets worse', hi: '{0} को वापस आएगा, बिगड़े तो पहले' },
+    awPutPlain: { en: 'Back on {0}', hi: '{0} को वापस आएगा' },
+    awDone: { en: 'Put away until {0}', hi: '{0} तक अलग रखा' },
+    awWho: { en: 'Put away by {0} until {1}', hi: '{0} ने {1} तक अलग रखा' },
+    awList: { en: 'Put away ({0})', hi: 'अलग रखे ({0})' },
+    awTitle: { en: 'Put away', hi: 'अलग रखे' },
+    awNone: { en: 'Nothing is put away', hi: 'कुछ भी अलग नहीं रखा है' },
+    awBack: { en: 'Bring back', hi: 'वापस लाएं' },
+    awIsBack: { en: 'Back in the Inbox', hi: 'इनबॉक्स में वापस' },
+    awWhyKind: { en: 'A gate check or a driver\'s report cannot be put away', hi: 'गेट चेक या ड्राइवर की रिपोर्ट अलग नहीं रखी जा सकती' },
+    /* a report the crew ticked "not safe to drive" */
+    n4IUnsafeTick: { en: 'Not safe to drive. {0}', hi: 'चलाना सुरक्षित नहीं। {0}' }
+  });
+
   var HOUR = 3600000, DAY = 86400000;
+  var AWAY_MS = 7 * DAY;
   var CAP = 200;
   var EXPIRY_DAYS = 30, PILFER_DAYS = 30, PILFER_MIN = 2, PILFER_OVER = 3, BREAK_DAYS = 30, BREAK_MIN = 3;
   var EMPTY = [];
@@ -196,6 +219,8 @@ var NextInbox = (function (root) {
       id: kind.key + ':' + o.id, kind: kind.key, band: band, chip: o.band ? chipOfBand(band) : kind.chip, tone: o.tone || kind.tone,
       title: o.title, why: o.why, act: o.act || null, facts: o.facts || [], links: o.links || [], busId: o.busId || null,
       ref: o.ref || null, basis: basis,
+      /* the numbers that say how bad the matter is, not known as 0; null for a row that cannot be put away */
+      was: o.was ? o.was.map(function (v) { return num(v) || 0; }) : null,
       rank: basis === null ? null : (band === 4 ? Math.abs(basis) : -basis)
     };
   }
@@ -248,8 +273,9 @@ var NextInbox = (function (root) {
       if (r.status !== 'open' || r.jobId) continue;        // answered, or being answered
       var at = num(r.at), hours = at === null ? null : (now - at) / HOUR;
       var reg = busName(buses, r.busId), what = String(r.category || r.problem || '');
+      var why = W.t('n4IUnsafe', [what || String(r.problem || ''), agoDays(at, now)]);
       var made = row(KINDS[1], {
-        id: r.id, basis: hours, title: reg, why: W.t('n4IUnsafe', [what || String(r.problem || ''), agoDays(at, now)]),
+        id: r.id, basis: hours, title: reg, why: r.unsafe === true ? W.t('n4IUnsafeTick', [why]) : why,
         act: actDays(hours === null ? null : hours / 24), busId: r.busId, ref: { busId: r.busId, fault: String(r.problem || what), reportId: r.id },
         facts: [fact('n4FBus', reg), fact('n4FWhat', String(r.problem || what)), fact('n4FWhen', at === null ? '' : dateName(at))],
         links: [{ word: 'n4LBus', sheet: 'bus', args: { id: r.busId } }]
@@ -273,7 +299,7 @@ var NextInbox = (function (root) {
       var value = num(l.value) || (p && num(p.unitCost) !== null ? short * p.unitCost : null);
       var name = String((p && p.name) || l.partId);
       var made = row(KINDS[2], {
-        id: newest.id + '/' + l.partId, basis: value, title: name, why: W.t('n4IStockWhy', [dayName(newest.at), String(short)]),
+        id: newest.id + '/' + l.partId, was: [], basis: value, title: name, why: W.t('n4IStockWhy', [dayName(newest.at), String(short)]),
         act: actMoney(value), ref: { partId: l.partId },
         facts: [fact('n4FPart', name), fact('n4FMissing', W.t('n4IStockN', [short])), fact('n4FAmount', value === null ? '' : money(value))],
         links: [{ word: 'n4LPart', sheet: 'part', args: { id: l.partId } }]
@@ -302,7 +328,7 @@ var NextInbox = (function (root) {
       if (n < PILFER_MIN || n < Math.max(avg, 1) * PILFER_OVER) continue;
       var v = value[key] > 0 ? value[key] : null, who = personName(users, key);
       var made = row(KINDS[3], {
-        id: key, basis: v, title: who, why: W.t('n4IPilferWhy', [String(n), String(Math.round(avg))]),
+        id: key, was: [n], basis: v, title: who, why: W.t('n4IPilferWhy', [String(n), String(Math.round(avg))]),
         act: actMoney(v), ref: { userId: key },
         facts: [fact('n4FWho', who), fact('n4FWhat', W.t('n4IPilfer')), fact('n4FAmount', v === null ? '' : money(v))]
       });
@@ -331,7 +357,7 @@ var NextInbox = (function (root) {
       var b = byReg[normReg(c.rc)], fine = num(c.pendingFine), checked = num(c.fetchedAt), oldest = oldestPending(c.challans);
       var reg = String((b && b.regNo) || c.rc);
       var made = row(KINDS[4], {
-        id: String(c.rc), basis: fine, title: reg,
+        id: String(c.rc), was: [n, fine], basis: fine, title: reg,
         why: (n === 1 ? W.t('n4IChallanOne') : W.t('n4IChallanN', [n])) + '. ' +
           (oldest === null ? W.t('n4IChallanOnly', [agoDays(checked, now)]) : W.t('n4IChallanWhy', [dateName(oldest), agoDays(checked, now)])),
         act: actMoney(fine), busId: b ? b.id : null,
@@ -352,7 +378,7 @@ var NextInbox = (function (root) {
       if (age === null || age <= 30) continue;          // v2/screens/money.js oldBills(): more than 30 days
       var u = T(), amt = u ? u.billAmount(p) : num(p.amount), who = p.supplier && typeof p.supplier !== 'object' ? String(p.supplier) : W.t('n4IBillNoName');
       var made = row(KINDS[11], {
-        id: String(p.id), basis: amt, title: who, why: W.t('n4IOldBill', [dateName(p.at), age]),
+        id: String(p.id), was: [amt], basis: amt, title: who, why: W.t('n4IOldBill', [dateName(p.at), age]),
         act: actMoney(amt), ref: { billId: p.id },
         facts: [fact('n4FWho', who), fact('n4FWhen', dateName(p.at)), fact('n4FAmount', amt === null ? '' : money(amt))],
         links: [{ word: 'n4LBills', sheet: 'n4Bills', args: {} }]
@@ -386,7 +412,7 @@ var NextInbox = (function (root) {
     if (days > EXPIRY_DAYS) return null;
     var over = days < 0, n = over ? -days : days;
     return row(kind, {
-      id: id, basis: days, tone: over ? 'crit' : 'warn', title: String(holder == null ? '' : holder),
+      id: id, was: [over ? 1 : 0], basis: days, tone: over ? 'crit' : 'warn', title: String(holder == null ? '' : holder),
       why: over ? W.t('n4IPaperGone', [label, dayCount(n)]) : W.t('n4IPaperIn', [label, dayCount(n)]),
       act: { text: over ? W.t('n4IOver', [n]) : W.t('n4ILeft', [n]) }, busId: o.busId || null, ref: o.ref,
       facts: [fact(o.whoLabel, String(holder == null ? '' : holder)), fact('n4FPaper', label), fact('n4FExpiry', dateName(at))],
@@ -449,7 +475,7 @@ var NextInbox = (function (root) {
       var at = num(j.closedAt), hours = at === null ? null : (now - at) / HOUR;
       var reg = busName(buses, j.busId), who = personName(users, j.closedBy);
       var made = row(KINDS[7], {
-        id: j.id, basis: hours, title: reg, why: W.t('n4ISecond', [String(j.problem || ''), agoDays(at, now), who]),
+        id: j.id, was: [at], basis: hours, title: reg, why: W.t('n4ISecond', [String(j.problem || ''), agoDays(at, now), who]),
         act: actDays(hours === null ? null : hours / 24), busId: j.busId, ref: { jobId: j.id },
         facts: [fact('n4FBus', reg), fact('n4FWhat', String(j.problem || '')), fact('n4FWho', who), fact('n4FWhen', at === null ? '' : dateName(at))],
         links: [{ word: 'n4LJob', sheet: 'job', args: { id: j.id, jobId: j.id } }, { word: 'n4LBus', sheet: 'bus', args: { id: j.busId } }]
@@ -472,7 +498,7 @@ var NextInbox = (function (root) {
       if (days < limit) continue;
       var unit = (String(p.unitName || '') + ' ' + String(p.unitSerial || '')).replace(/^\s+|\s+$/g, '');
       out.push(row(KINDS[10], {
-        id: p.id, basis: limit - days, title: unit || String(p.id), why: W.t('n4IOutside', [String(p.vendorName || ''), days, limit]),
+        id: p.id, was: [], basis: limit - days, title: unit || String(p.id), why: W.t('n4IOutside', [String(p.vendorName || ''), days, limit]),
         act: actDays(days), busId: p.busId || null, ref: { passId: p.id },
         facts: [fact('n4FUnit', unit), fact('n4FVendor', String(p.vendorName || '')), fact('n4FDays', dayCount(days))],
         links: p.jobId ? [{ word: 'n4LJob', sheet: 'job', args: { id: p.jobId, jobId: p.jobId } }] : (p.busId ? [{ word: 'n4LBus', sheet: 'bus', args: { id: p.busId } }] : [])
@@ -504,7 +530,7 @@ var NextInbox = (function (root) {
       if (n < BREAK_MIN || n <= avg) continue;
       var what = B && B.systemsText ? B.systemsText(e.all) : '', hours = (now - e.last) / HOUR, reg = busName(buses, key);
       var made = row(KINDS[8], {
-        id: key, basis: hours, title: reg,
+        id: key, was: [n], basis: hours, title: reg,
         why: Math.round(avg * 10) ? W.t('n4IBreakWhy', [String(n), what, F && F.oneDecimal ? F.oneDecimal(avg) : avg.toFixed(1)]) : W.t('n4IBreakWhyN', [String(n), what]),
         act: { text: String(n) }, busId: key,
         facts: [fact('n4FBus', reg), fact('n4FCount', W.t('n4IBreakN', [n])), fact('n4FWhat', what)],
@@ -533,7 +559,7 @@ var NextInbox = (function (root) {
       var label = empty === 2 ? 'n4INoCrew' : (st.d1 ? 'n4INoConductor' : 'n4INoDriver');
       var reg = busName(buses, ids[i]);
       var made = row(KINDS[9], {
-        id: ids[i], basis: hours, title: reg, why: W.t('n4ISeatWhy', [W.t(label), W.t(empty === 1 ? 'n4ISeats1' : 'n4ISeats2')]),
+        id: ids[i], was: [Number(date.replace(/-/g, '')), empty], basis: hours, title: reg, why: W.t('n4ISeatWhy', [W.t(label), W.t(empty === 1 ? 'n4ISeats1' : 'n4ISeats2')]),
         act: { text: W.t('n4ISeatsShort', [empty]) }, busId: ids[i],
         facts: [fact('n4FBus', reg), fact('n4FWhat', W.t(label))],
         links: [{ word: 'n4LBus', sheet: 'bus', args: { id: ids[i] } }]
@@ -688,7 +714,30 @@ var NextInbox = (function (root) {
       if (!holds(KINDS[i], role)) continue;
       for (var j = 0; j < KINDS[i].stores.length; j++) if (out.indexOf(KINDS[i].stores[j]) < 0) out.push(KINDS[i].stores[j]);
     }
+    if (out.length && out.indexOf('meta') < 0) out.push('meta');       // what was put away
     return out.sort();
+  }
+
+  /* ===== put away ========================================================================================== */
+
+  /* The key of a row's record: the server refuses these characters in an id, and a key longer than this. */
+  function awayKey(id) {
+    return Array.from(('away:' + id).replace(/[<>"'`&\x00-\x1f]/g, '_')).slice(0, 190).join('');
+  }
+  /* The records of `meta` that say "away", by key. None while the store has not been read: nothing is hidden on a guess. */
+  function awayRecords(cache, unread) {
+    var out = Object.create(null), list = cache && !unread.meta && cache.meta || EMPTY;
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i];
+      if (m && !m._deleted && m.state === 'away' && String(m.key).indexOf('away:') === 0) out[m.key] = m;
+    }
+    return out;
+  }
+  /* Still away: the 7 days are not over, and no number of the matter is larger than when it was put away. */
+  function staysAway(rec, r, now) {
+    if (!r.was || !(num(rec.until) > now)) return false;
+    for (var i = 0; i < r.was.length; i++) if (r.was[i] > (rec.was && num(rec.was[i]) || 0)) return false;
+    return true;
   }
 
   function reader(kind, cache) {
@@ -729,11 +778,22 @@ var NextInbox = (function (root) {
       ranked = ranked.concat(got.rows);
       unranked = unranked.concat(got.unranked);
     }
+    /* what is put away leaves before anything is counted: the tab's number, the chips and Today all read this */
+    var put = awayRecords(cache, un), away = [];
+    var stays = function (r) {
+      var rec = put[awayKey(r.id)];
+      if (!rec || !staysAway(rec, r, now)) return true;
+      r.away = rec;
+      away.push(r);
+      return false;
+    };
+    ranked = ranked.filter(stays);
+    unranked = unranked.filter(stays);
     ranked.sort(compare);
     var counts = { all: ranked.length + unranked.length };
     for (i = 0; i < BANDS.length; i++) counts[BANDS[i].filter] = 0;
     for (i = 0; i < ranked.length; i++) counts[ranked[i].chip]++;
-    return { rows: ranked, unranked: unranked, counts: counts, skipped: skipped.sort(), at: now };
+    return { rows: ranked, unranked: unranked, away: away, counts: counts, skipped: skipped.sort(), at: now };
   }
 
   /* The index is rebuilt only when a store it reads has a new signature, or the minute turns (attention.js
@@ -800,8 +860,11 @@ var NextInbox = (function (root) {
       })] });
     }
     if (!shown.length && waiting) return out + K.skeleton(out ? 2 : 4);
+    /* the way to what was put away: the last row of the whole list, also when nothing else waits */
+    var put = !q && state.chip === 'all' && ix.away.length
+      ? K.group({ rows: [K.row({ act: 'awList', title: W.t('awList', [ix.away.length]), chevron: true, control: 'inbox-away-list' })] }) : '';
     if (!shown.length) {
-      if (!q && state.chip === 'all') return out + K.empty({ icon: 'check-circle', title: W.t('n4IEmpty'), sub: W.t('n4IChecked', [W.t('justNow')]) });
+      if (!q && state.chip === 'all') return out + K.empty({ icon: 'check-circle', title: W.t('n4IEmpty'), sub: W.t('n4IChecked', [W.t('justNow')]) }) + put;
       return out + K.group({ rows: [K.row({ title: { html: '<span class="k-muted">' + esc(state.chip === 'all' ? W.t('kitNoResults', [state.q]) : W.t('n4INothingUnder', [chipWord(state.chip)])) + '</span>' } })] });
     }
     var cut = shown.slice(0, CAP);
@@ -809,7 +872,7 @@ var NextInbox = (function (root) {
       rows: cut.map(function (s) { return rowHtml(s.r, s.ranked); }),
       foot: shown.length > CAP ? W.t('n4IMore', [CAP, shown.length - CAP]) : undefined
     });
-    return out;
+    return out + put;
   }
 
   function offline() { return !!(root.navigator && root.navigator.onLine === false); }
@@ -935,6 +998,7 @@ var NextInbox = (function (root) {
       if (r) openItem(ctx, r, b); else ctx.open('inboxItem', { id: id }, b);
     });
     K.on(el, 'n4Ask', function () { ask(ctx); });
+    K.on(el, 'awList', function (b) { ctx.open('inboxAway', {}, b); });
     K.on(el, 'inRetry', function () { if (U) U.retry(ctx, names); });
   }
   function holdsCount(role) { var n = 0; for (var i = 0; i < KINDS.length; i++) if (holds(KINDS[i], role)) n++; return n; }
@@ -1063,7 +1127,75 @@ var NextInbox = (function (root) {
         '<textarea class="n4-reason" id="n4-reason" rows="3" placeholder="' + esc(W.t('n4ReasonPh')) + '"></textarea>' +
         '<p class="k-hint" id="n4-reason-hint">' + esc(W.t('n4ReasonFirst')) + '</p>';
     }
-    return head + factsGroup(r) + extra + linksGroup(r);
+    return head + factsGroup(r) + extra + linksGroup(r) + putGroup(r, ctx);
+  }
+
+  /* One tap and no second question: it can be brought back. Not on a gate check or a driver's report (no `was`). */
+  function putGroup(r, ctx) {
+    if (!r.was || !ctx.can('viewAttention')) return '';
+    /* a count that cannot grow, and a paper that has run out already, cannot get worse */
+    var worse = r.was.length && !((r.kind === 'busPaper' || r.kind === 'crewPaper') && r.was[0]);
+    var K = Kt();
+    return K.group({ rows: [K.row({ act: 'awPut', icon: { name: 'clock', tone: 'grey' }, title: W.t('awPut'),
+      sub: { html: '<span class="sh-wrap">' + esc(W.t(worse ? 'awPutSub' : 'awPutPlain', [dateName(ctx.now() + AWAY_MS)])) + '</span>' }, control: 'inbox-away' })] });
+  }
+
+  /* One record per row, read again just before it is written; `tap` is new for each tap, so that the server knows the
+     same tap sent twice and does not start the 7 days again. */
+  function writeAway(ctx, id, fields) {
+    var D = root.DB, key = awayKey(id), now = ctx.now();
+    if (!D) return Promise.reject(new Error('no database'));
+    return Promise.resolve(D.get('meta', key)).then(function (cur) {
+      var rec = Object.assign({}, cur || {}, fields, {
+        key: key, tap: 't-' + now.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
+        at: now, by: ctx.user && ctx.user.id, updatedAt: now
+      });
+      return ctx.write('meta', rec).then(function () { return rec; });
+    });
+  }
+
+  /* what a press on "Put away" or "Bring back" does, once however often it is pressed */
+  function awayTap(b, ctx, id, fields, said, done) {
+    var K = Kt();
+    if (b.getAttribute('aria-disabled') === 'true') return;
+    b.setAttribute('aria-disabled', 'true');
+    writeAway(ctx, id, fields).then(function () {
+      K.toast(offline() ? W.t('n4SavedPhone') : said);
+      done();
+    }, function () { b.removeAttribute('aria-disabled'); K.toast(W.t('n4NotSaved')); });
+  }
+
+  /* the rows put away: who put each away and until when, and the way back */
+  function awayGroup(list, ctx) {
+    var K = Kt(), users = indexById(ctx.rows('users'));
+    return K.group({ rows: list.map(function (r) {
+      return K.row({
+        title: r.title,
+        sub: { html: '<span class="sh-wrap">' + esc(W.t('awWho', [personName(users, r.away.by), dateName(num(r.away.until))])) + '</span>' },
+        right: { html: '<button type="button" class="pf-pill" data-act="awBack" data-args="' + esc(r.id) + '">' + esc(W.t('awBack')) + '</button>' }
+      });
+    }) });
+  }
+  function wireBack(h, ctx, done) {
+    Kt().on(h.el, 'awBack', function (b) { awayTap(b, ctx, String(b.args), { state: 'back' }, W.t('awIsBack'), done); });
+  }
+  function awayList(ctx) {
+    var cache = root.NextToday ? root.NextToday.util.cacheNow() : {};
+    return indexMemo(cache, ctx.role, ctx.now(), ctx.user && ctx.user.id).away;
+  }
+
+  function awaySpec(args, ctx) {
+    var K = Kt();
+    function body() {
+      var list = awayList(ctx);
+      return list.length ? awayGroup(list, ctx) : K.empty({ icon: 'check-circle', title: W.t('awNone') });
+    }
+    function draw(h) { h.update(body()); }
+    return {
+      name: 'inboxAway', title: W.t('awTitle'), detent: 'large', body: body(),
+      onOpen: function (h) { wireBack(h, ctx, function () { draw(h); }); },
+      fresh: draw
+    };
   }
 
   /* The decision footer by kind (ui.md 7.3.2 table, minus Dismiss: juice.md decision 18). Each button is drawn only
@@ -1098,6 +1230,14 @@ var NextInbox = (function (root) {
   /* An item that has left the list has been decided, and its sheet says so. A driver's report leaves it when a job card
      answers it (jobcard.js answerReport), and its sheet then leads to that card. */
   function goneSpec(id, ctx) {
+    /* somebody put it away while its sheet was open (or it was opened from a place that still showed it) */
+    var put = awayList(ctx).filter(function (r) { return r.id === id; });
+    if (put.length) {
+      return {
+        name: 'inboxItem', title: W.t('awTitle'), detent: 'medium', body: awayGroup(put, ctx),
+        onOpen: function (h) { wireBack(h, ctx, function () { h.close(); }); }
+      };
+    }
     var K = Kt(), rep = id.indexOf('unsafe:') === 0 ? indexById(ctx.rows('driverreports'))[id.slice(7)] : null;
     var card = rep && !rep._deleted && rep.jobId ? String(rep.jobId) : '';
     var gone = { links: card ? [{ word: 'n4LJob', sheet: 'job', args: { id: card, jobId: card } }] : [] };
@@ -1152,6 +1292,11 @@ var NextInbox = (function (root) {
   function wireItem(h, r, ctx, me, wait) {
     var K = Kt(), el = h.el;
     wireLinks(h, r, ctx);
+    K.on(el, 'awPut', function (b) {
+      /* `was` as this sheet showed it: what got worse since comes back at once */
+      awayTap(b, ctx, r.id, { kind: r.kind, row: r.id, state: 'away', was: r.was.slice(), until: ctx.now() + AWAY_MS },
+        W.t('awDone', [dateName(ctx.now() + AWAY_MS)]), function () { h.close(); });
+    });
     var box = el.querySelector('#n4-reason');
     var goB = el.querySelector('[data-act="n4Go"]'), holdB = el.querySelector('[data-act="n4HoldIt"]');
     var hint = el.querySelector('#n4-reason-hint');
@@ -1242,9 +1387,10 @@ var NextInbox = (function (root) {
       addJob: { id: 'inbox-makejob', where: 'sheet:inboxItem' }
     });
     App.defineSheet('n4Answer', answerSpec);
+    App.defineSheet('inboxAway', awaySpec);
   }
 
-  var api = { dateName: dateName, dayName: dayName, clock: clock, index: index, rows: rows, stores: stores, compare: compare, openItem: openItem, whole: whole, KINDS: KINDS, BANDS: BANDS, CHIPS: CHIPS, CAP: CAP, TONE: TONE, ICON: ICON, _state: state };
+  var api = { dateName: dateName, dayName: dayName, clock: clock, index: index, rows: rows, stores: stores, compare: compare, openItem: openItem, whole: whole, KINDS: KINDS, BANDS: BANDS, CHIPS: CHIPS, awayKey: awayKey, CAP: CAP, TONE: TONE, ICON: ICON, _state: state };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));
