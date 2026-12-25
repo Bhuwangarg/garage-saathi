@@ -170,9 +170,11 @@ module.exports = function onePress(o) {
   const where = async (t) => JSON.parse(await t.eval(WHERE));
 
   /* ONE press: a mouse's button down and up at the element's middle, or a finger's touch down and up there. Nothing
-   * else first (no tab brought to the front: there is one tab, and it is in front). */
+   * else first (no tab brought to the front: there is one tab, and it is in front). Aimed as the kit's own presses are,
+   * once the element stands still (t.aimed): Duty's name list slides 48 px up as it opens, and on a busy machine its
+   * search box was read on the way and pressed 20 to 33 px below where it stood by then (2 runs of 14 at once). */
   async function pressOnce(t, expr, what) {
-    const p = await t.at(expr, what);
+    const seen = await t.at(expr, what), p = (await t.aimed(expr)) || seen;
     if (!o.touch) { await t.pressAt(p); return; }
     await t.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: Math.round(p.x), y: Math.round(p.y) }] });
     await sleep(60);
