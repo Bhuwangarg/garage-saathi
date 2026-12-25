@@ -120,6 +120,7 @@ var NextDieselCal = (function (root) {
   /* lets go of what the cache has caught up with: a record at least as new, a removed one it no longer has */
   function settle(rows, over) {
     var have = {}, i, id;
+    if (!Object.keys(over).length) return;     // nearly every draw: nothing held, so the store is not walked for it
     for (i = 0; i < rows.length; i++) if (live(rows[i])) have[String(rows[i].id)] = rows[i];
     for (id in over) {
       if (over[id].gone ? !have[id] : (have[id] && (have[id].updatedAt || 0) >= (over[id].rec.updatedAt || 0))) delete over[id];
@@ -548,7 +549,9 @@ var NextDieselCal = (function (root) {
     var spec = {
       name: 'dieselCal', title: bus ? String(bus.regNo || bus.id) : W.t('dcTitle'), sub: W.t('dcTitle'), detent: 'large', backAs: W.t('dcBackCal'), page: !!args.page,
       body: html(),
-      fresh: function () { draw(); },
+      /* one turn later: a form that closes after a save asks for this just before it says what it saved (done), and the
+         month is then drawn once, with the fill in it */
+      fresh: function () { setTimeout(draw, 0); },
       onClose: function () {
         if (off) off();
         off = null;
@@ -557,7 +560,9 @@ var NextDieselCal = (function (root) {
       onOpen: function (h) {
         H = h;
         var el = h.el;
-        h.renew(html());           // the desk draws a sheet again from its first body, which is stale by then
+        /* the desk draws a sheet again from its first body, which is stale by then; a first opening has just drawn it, and
+           working the month out twice is what an office PC would feel */
+        if (st.opened) h.renew(html());
         st.said = st.month;
         /* let go of what a sync has since brought, without drawing under the person reading */
         if (!off && root.App && root.App.onData) off = root.App.onData(function () { settle(cacheNow().fuel || [], st.over); });
