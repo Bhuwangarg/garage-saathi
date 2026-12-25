@@ -54,7 +54,7 @@ const SAY = {
     blocked: 'Blocked in this browser. Allow notifications for this site in its settings, then come back.',
     iphone: 'On an iPhone: Share, then Add to Home Screen. Open the app from there and turn this on.', cannot: 'This browser cannot show alerts',
     noserver: 'Not set up on the server yet', nosignal: 'Needs a signal. Try again.', turnOn: 'Turn on', turnOff: 'Turn off', row: 'Alerts on this phone',
-    opening: 'Opening the alert', look: 'Open Inbox to see it', lookTonight: 'Open Tonight to see it' },
+    opening: 'Opening the alert', later: 'It opens when you close this', look: 'Open Inbox to see it', lookTonight: 'Open Tonight to see it' },
   hi: { what: 'गेट पर रुकी या रोकी गई बस, या चलाने में असुरक्षित बस', shift: '। सिर्फ़ जब आपकी हाज़िरी लगी हो', on: 'चालू है, ऐप बंद हो तब भी', desk: 'Chrome खुला हो तब तक चालू',
     blocked: 'इस ब्राउज़र में बंद है। सेटिंग में इस साइट की सूचना चालू करें, फिर यहाँ आएं।',
     iphone: 'iPhone पर: Share, फिर Add to Home Screen। वहीं से ऐप खोलकर इसे चालू करें।', turnOn: 'चालू करें', turnOff: 'बंद करें', row: 'इस फ़ोन पर सूचना' }
@@ -365,15 +365,65 @@ check('23: an unsafe report opens its row, at the desk', 'u-owner', { vp: DESK }
   await shot(t.p, 'desk-en-tap-unsafe');
 });
 
-check('24: a sheet that is open stays, and where to look is said', 'u-sup', {}, async (t) => {
-  await openProfile(t.p);
-  await told(t.p, 'waiting', 'gc-al-1');
-  await toast(t.p, SAY.en.look);
-  await shot(t.p, 'phone-en-look');
-  await told(t.p, 'held', 'gc-al-3');
-  await toast(t.p, SAY.en.lookTonight);
-  must(await sheetText(t.p, 'profile'), 'the open sheet was taken away');
-  must(!(await sheetText(t.p, 'gate')) && !(await sheetText(t.p, 'inboxItem')), 'a second sheet was opened over it');
+const later = async (p, lang) => { await toast(p, SAY[lang].later); };
+const anySheet = (p) => p.evaluate(() => Array.from(document.querySelectorAll('.k-sheet[data-sheet], .dk-d[data-sheet]')).map((e) => e.getAttribute('data-sheet')));
+
+/* what checks 20 and 22 leave behind, made here when one of these is run alone: an alert of a check that is not there
+   would never open anything, whatever the app did */
+async function twoChecks() {
+  if (!K.srvRec('gatechecks', 'gc-al-1')) await sendCheck(1);
+  if (!K.srvRec('gatechecks', 'gc-al-3')) { await sendCheck(3); await write('u-owner', 'gatechecks', 'gc-al-3', { status: 'held', decision: { reason: 'Test: fix the AC' } }); }
+}
+
+check('24: an open sheet stays; the latest alert tapped opens once it is closed, once', 'u-sup', {}, async (t) => {
+  const p = t.p;
+  await twoChecks();
+  await openProfile(p);
+  await told(p, 'waiting', 'gc-al-1');
+  await later(p, 'en');
+  await shot(p, 'phone-en-later');
+  await told(p, 'held', 'gc-al-3');
+  await p.waitForTimeout(1500);
+  must(json(await anySheet(p)) === json(['profile']), 'over the open sheet: ' + json(await anySheet(p)));
+  await shut(p);
+  await opens(p, 'gate', 'XX00 AL 0003', 19000);
+  await shut(p);
+  await p.waitForTimeout(2000);
+  must(!(await anySheet(p)).length, 'opened again, or the earlier one too: ' + json(await anySheet(p)));
+});
+
+check('24b: a sign-out forgets an alert that was waiting for a sheet to close', 'u-owner', {}, async (t) => {
+  const p = t.p;
+  await twoChecks();
+  await openProfile(p);
+  await told(p, 'waiting', 'gc-al-1');
+  await later(p, 'en');
+  await signOut(p);
+  await signIn(p, 'u-owner');
+  await p.waitForTimeout(2500);
+  must(!(await anySheet(p)).length, 'opened after the sign-out: ' + json(await anySheet(p)));
+});
+
+check('24c: at the desk a pane with nothing typed is replaced, one with something typed waits', 'u-owner', { vp: DESK }, async (t) => {
+  const p = t.p;
+  await write('u-owner', 'driverreports', 'dr-al-2', { busId: 'b-r-01', category: 'Brakes', problem: 'Test: horn dead', status: 'open', at: Date.now() - 60000, unsafe: true });
+  await openProfile(p);
+  await told(p, 'unsafe', 'dr-al-2');
+  await opens(p, 'inboxItem', 'horn dead', 19000);
+  must(json(await anySheet(p)) === json(['inboxItem']), 'open now: ' + json(await anySheet(p)));
+  must((await p.evaluate(() => (document.querySelector('.dk-back') || {}).textContent || '')).indexOf('Profile') < 0, 'it lies over Profile');
+  /* something typed in the pane */
+  await p.evaluate(() => { App.sheet('busAdd', {}); return true; });
+  await p.waitForSelector('.dk-d[data-sheet="busAdd"] input');
+  await p.type('.dk-d[data-sheet="busAdd"] input', 'XX00');
+  await told(p, 'unsafe', 'dr-al-2');
+  await later(p, 'en');
+  await p.waitForTimeout(1500);
+  must(json(await anySheet(p)) === json(['busAdd']) && (await p.evaluate(() => document.querySelector('.dk-d[data-sheet="busAdd"] input').value)) === 'XX00', 'what was typed is gone');
+  /* the person lets it go by moving on, and says Discard: now nothing is in the way */
+  await p.click('.dk-side [data-act="dkGo"]:not([aria-current])');
+  await p.click('.k-dialog [data-v="1"]');
+  await opens(p, 'inboxItem', 'horn dead', 19000);
 });
 
 check('25: a record that does not come: after 20 seconds, where to look', 'u-owner', {}, async (t) => {

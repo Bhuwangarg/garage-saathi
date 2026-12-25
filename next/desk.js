@@ -584,7 +584,10 @@ var Desk = (function (root) {
   }
 
   /* _handleFor: a test seam, so the pane's handle can be read without a page */
-  var api = { mount: mount, redraw: redraw, unmount: unmount, places: places, ITEMS: ITEMS, _handleFor: handleFor };
+  /* is something typed in the pane that a move away from it would ask about? */
+  function typedIn() { return !!(up && unsaved()); }
+
+  var api = { mount: mount, redraw: redraw, unmount: unmount, places: places, typed: typedIn, ITEMS: ITEMS, _handleFor: handleFor };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

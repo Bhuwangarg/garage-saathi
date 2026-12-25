@@ -28,6 +28,7 @@ var NextAlerts = (function (root) {
     alNoServer: { en: 'Not set up on the server yet', hi: 'सर्वर पर अभी तैयार नहीं' },
     alNoSignal: { en: 'Needs a signal. Try again.', hi: 'सिग्नल चाहिए। फिर कोशिश करें।' },
     alOpening: { en: 'Opening the alert', hi: 'सूचना खुल रही है' },
+    alLater: { en: 'It opens when you close this', hi: 'इसे बंद करते ही खुलेगा' },
     alLook: { en: 'Open {0} to see it', hi: 'देखने के लिए {0} खोलें' }
   });
 
@@ -239,9 +240,26 @@ var NextAlerts = (function (root) {
 
   /* ===== A tapped alert ===================================================================================== */
 
-  function sheetUp() {
-    var d = root.document;
-    return root.Kit.sheet.depth() > 0 || !!d.querySelector('.dk-d[data-sheet], .k-dialog');
+  /* Is something open that a tapped alert must not take away? On the phone any sheet. At the desk the pane's sheet only
+     when something is typed in it: one with nothing typed is replaced, as a click in the list replaces it. */
+  function inTheWay() {
+    var A = root.App;
+    if (root.Kit.sheet.depth() > 0 || root.document.querySelector('.k-dialog')) return true;
+    return !!(A.isDesk() && root.Desk && root.Desk.typed && root.Desk.typed());
+  }
+
+  /* Held until that is closed, and then opened once. A later tap takes its place (`turn`), a sign-out forgets it. */
+  function later(w, uid, mine) {
+    var free = 0;
+    root.Kit.toast(W.t('alLater'));
+    (function wait() {
+      if (mine !== turn || who() !== uid) return;
+      /* free twice running: between a sheet and the one that comes back after it (app.js swap) there is none */
+      free = inTheWay() ? 0 : free + 1;
+      if (free < 2) { setTimeout(wait, STEP_MS); return; }
+      want = w;
+      openWanted();
+    })();
   }
 
   /* where to look, in the words of the role's own tab */
@@ -252,15 +270,17 @@ var NextAlerts = (function (root) {
   }
 
   /* Waits for this phone's own copy to hold what the alert is about, then opens its sheet. A sheet that is open is
-     never taken away: it may hold what somebody is typing. */
+     never taken away from under somebody: it may hold what they are typing. */
   function openWanted() {
     if (!want || !who()) return;
     var w = want, uid = who(), mine = ++turn;
     want = null;
     if (!mayHave()) return;
-    if (sheetUp()) { look(w); return; }
+    if (inTheWay()) { later(w, uid, mine); return; }
     var gate = w.event === 'waiting' || w.event === 'held';
-    var ctx = root.App.context(root.App.isDesk()), from = Date.now(), note = null, noted = 0;
+    var desk = root.App.isDesk(), ctx = root.App.context(desk), from = Date.now(), note = null, noted = 0;
+    /* at the desk a sheet asked for from the page itself takes the pane's place; one with no origin would lie over it */
+    function show(name, args) { return ctx.open(name, args, desk ? root.document.body : undefined); }
     var stores = gate ? ['gatechecks', 'buses', 'drivers', 'users', 'meta', 'dutylog', 'nightlist'] : ['driverreports', 'buses'];
     if (w.event !== 'held' && root.NextInbox) stores = root.NextInbox.stores(ctx.role);
     function there() {
@@ -278,9 +298,9 @@ var NextAlerts = (function (root) {
       var r = there();
       if (r) {
         done();
-        if (sheetUp()) return look(w);
-        if (w.event === 'held') return ctx.open('gate', { busId: String(r.busId) });
-        return ctx.open('inboxItem', { id: (gate ? 'gateDecide:' : 'unsafe:') + w.id });
+        if (inTheWay()) return later(w, uid, mine);
+        if (w.event === 'held') return show('gate', { busId: String(r.busId) });
+        return show('inboxItem', { id: (gate ? 'gateDecide:' : 'unsafe:') + w.id });
       }
       var waited = Date.now() - from;
       if (waited >= WAIT_MS) { done(); return look(w); }
