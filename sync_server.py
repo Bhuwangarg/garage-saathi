@@ -6679,7 +6679,7 @@ def _gate_marks_back(data, stored, paired, actor):
 _CLOSING = ("closedAt", "closedBy", "verifiedAt", "verifiedBy")
 _WORKED = ("startAt", "completeAt", "outAt")
 _STEPS = ("status",) + _CLOSING + _WORKED
-REWORK_REASON_MAX = 200
+REWORK_REASON_MAX, REWORK_REASONS_MAX = 200, 1000       # one person's words; and no more are added past
 
 
 def _rounds(card):
@@ -6745,6 +6745,21 @@ def _new_rounds(data, stored, came, actor):
     return made, None
 
 
+def _both_reasons(data, stored, came, actor):
+    """Two people sent one job back, and the entry of the first stands. What the second found wrong is to be repaired as
+    well, so their words join that entry, with their name (they were dropped, and nobody was told: 25 Dec 2026). Words that
+    stand there already, their own sent again or the same said by both, are not said twice."""
+    rounds, joined = _rounds(stored), False
+    for i, mine in enumerate(_rounds(came)[:len(rounds)]):
+        why, said = [x.strip() if isinstance(x, str) else "" for x in (mine.get("reason"), rounds[i].get("reason"))]
+        why = why[:REWORK_REASON_MAX]
+        if why and why.lower() not in said.lower() and len(said) < REWORK_REASONS_MAX:
+            rounds[i] = dict(rounds[i], reason=" / ".join(x for x in (said, "%s: %s" % (actor.get("name") or "", why)) if x))
+            joined = True
+    if joined:
+        data["reworks"] = rounds
+
+
 def _sent_back(data, stored, actor, named, came):
     """A job card as pushed, made to hold to the times it was sent back, and sent back where this write does that:
     (whether that changed what was sent, why it is refused or None).
@@ -6777,6 +6792,7 @@ def _sent_back(data, stored, actor, named, came):
     elif had and manager and named is not None and "reworks" in named:
         # Sent back here as well, and somebody else's entry, or this one sent before, stands. What the phone's own took off
         # is off already; what its person did after it is of this repair.
+        _both_reasons(data, stored, came, actor)
         own = {f: came[f] for f in _WORKED if came.get(f) is not None}
         _put_back(data, stored, _STEPS)
         if prev not in closed:
