@@ -2120,8 +2120,9 @@ _META = ("updatedAt", "_by", "_byRole", "_org", "_createdBy", "_createdRole")
 # remark and priority with it (review of 18 Dec, F1); bc79b27 refused that write as stale. push() leaves
 # these out when it asks whether the guards changed a payload, and a retry is judged without them, as the
 # device that sent it never had them.
-# And a part's last whole write, where the record is stamped above it (_whole_at).
-_SERVER_ONLY = {"jobcards": ("prevAssignees",), "parts": ("wholeAt",)}
+# And a part's last whole write, where the record is stamped above it (_whole_at); when it was last counted, and the
+# stamp it was made with (_count_by_lines).
+_SERVER_ONLY = {"jobcards": ("prevAssignees",), "parts": ("wholeAt", "countedAt", "madeAt")}
 
 
 # Fields the server stamps from the token or its own clock on the FIRST write, so
@@ -5261,8 +5262,146 @@ def may_write(role, store):
 def _qty(v):
     try:
         return float(v) if v is not None else 0.0
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0.0
+
+
+# --- A PART'S COUNT, BY ITS STOCK LINES (contract 4.4 `parts`; docs/v2/plan/saathi-next-small-rules-ui.md 6.1) ---
+# A phone that says `"lines": 1` beside a part or a stock line has its counts go by its lines. A line moves its part once,
+# as it is stored, and the number on the part is not read: of two storekeepers who each took two off a shelf of ten, both
+# sent 8, and one of the issues was lost.
+
+def _goes_by_lines(r):
+    return isinstance(r, dict) and r.get("store") in ("parts", "ledger") and r.get("lines") == 1
+
+
+def _number(v):
+    """`v` as a number that can be counted with, or None: text that is none, true and false, and what is out of all measure."""
+    if isinstance(v, str):
+        try:
+            v = float(v)
+        except ValueError:
+            return None
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and -1e15 < v < 1e15 else None
+
+
+def _line_says(line, stamp):
+    """What a stock line says of its part: (part, when, what it adds, the shelf count it stands for or None), or None.
+
+    When is its own `at`. A line is written once, so its record's stamp is the same moment by the clock the last pull put
+    right; where the two are further apart than a phone's clock is let be, that one is taken. A PC with a flat battery
+    says 2010, and nothing handed out on it would ever be later than a shelf count."""
+    pid, at, n, counted = line.get("partId"), _number(line.get("at")), _number(line.get("qty")), _number(line.get("counted"))
+    if not isinstance(pid, str) or at is None or at <= 0 or line.get("_deleted"):
+        return None
+    if abs(at - stamp) > MAX_FUTURE_SKEW_MS:
+        at = stamp
+    if counted is not None and counted >= 0:
+        return pid, at, 0, counted
+    if n is None or n <= 0 or line.get("type") not in ("in", "out"):
+        return None
+    return pid, at, n if line["type"] == "in" else -n, None
+
+
+def _in_first_count(part, line, stamp, actor):
+    """Whether a line moves nothing because the part, made on this phone, came with it in its count.
+
+    The part is sent whole the first time, its lines in it. One of them can still come after it: from a second tab, or
+    because /v2/ saves the lines of a delivery one by one after the part (store.js saveReceive), and a push can go in
+    between. It was then saved before the part was, or is what the part came in with."""
+    made = part.get("madeAt")
+    if not _whole(made) or part.get("_createdBy") != actor["id"]:
+        return False
+    return stamp <= made or (line.get("type") == "in" and line["at"] <= made and stamp <= made + 60000)
+
+
+def _count_by_lines(c, fresh, actor):
+    """The counts the stock lines this push has just stored come to. `fresh`: [(line, stamp)].
+
+    Returns two: {part: {"before", "now", "stamp"}} for every part here that they move, `now` being the part as it is to
+    stand; and {part: when} for a part that is not here and is counted, to go on it when it is stored.
+
+    A shelf count (`counted`) is a number and a time. It sets the count to that number and whatever the book has of the
+    part after that time, whichever came first; the time stays on the part, and what is from before it moves nothing."""
+    says = {}
+    for line, stamp in fresh:
+        said = _line_says(line, stamp)
+        if said:
+            says.setdefault(said[0], []).append((said, line, stamp))
+    parts, ids = {}, sorted(says)
+    for i in range(0, len(ids), 90):
+        some = ids[i:i + 90]
+        for pid, text, at in c.execute("SELECT id,data,updatedAt FROM records WHERE store='parts' AND id IN (%s)"
+                                       % ",".join("?" * len(some)), tuple(some)).fetchall():
+            try:
+                part = json.loads(text)
+            except Exception:
+                part = None
+            if isinstance(part, dict) and not part.get("_deleted"):
+                parts[pid] = (part, at or 0)
+    since = lambda pid: (_number(parts[pid][0].get("countedAt")) or 0) if pid in parts else 0
+    newest = {pid: max([m[1] for m, _, _ in said if m[3] is not None and m[1] > since(pid)] or [0]) for pid, said in says.items()}
+    first = {pid: at for pid, at in newest.items() if at and pid not in parts}
+    counts = {pid: at for pid, at in newest.items() if at and pid in parts}
+    book = {}
+    if counts:
+        # A line is stamped within MAX_FUTURE_SKEW_MS of its time (_line_says), so none that is later is left out.
+        for text, stamp in c.execute("SELECT data,updatedAt FROM records WHERE store='ledger' AND updatedAt>?",
+                                     (int(min(counts.values())) - MAX_FUTURE_SKEW_MS - 1,)).fetchall():
+            try:
+                said = _line_says(json.loads(text), stamp or 0)
+            except Exception:
+                said = None
+            if said and said[0] in counts:
+                book.setdefault(said[0], []).append(said)
+    moved = {}
+    for pid in ids:
+        if pid not in parts:
+            continue
+        part, stamp = parts[pid]
+        now = dict(part)
+        if pid in counts:
+            here = book.get(pid, [])
+            at, n = max((m[1], m[3]) for m in here + [x[0] for x in says[pid]] if m[3] is not None)
+            n += sum(m[2] for m in here if m[1] > at)
+            now["countedAt"] = at
+        else:
+            n = (_number(part.get("qty")) or 0) + sum(m[2] for m, line, upd in says[pid]
+                                                      if m[1] > since(pid) and not _in_first_count(part, line, upd, actor))
+        n = round(n, 6)
+        n = int(n) if n == int(n) else n
+        if n != (_number(part.get("qty")) or 0):
+            now["qty"] = n
+        if now != part:
+            now.pop("wholeAt", None)        # a whole count of an older phone from before these lines is `stale`
+            moved[pid] = {"before": part, "now": now, "stamp": stamp, "moved": True}
+    return moved, first
+
+
+_COUNTS = object()                          # where in a push the counts are worked out: after its lines, before its parts
+
+
+def _put_count(c, pid, m, actor, rev, lines, counted):
+    """Store a part as its lines have left it, where the push brought no newer copy of it; the new rev. Above the stamp
+    of the copy the phone sent when that copy has another number, so that the phone takes this one with its next pull."""
+    upd = m.get("sent") or 0
+    if m.get("off") or upd <= m["stamp"]:
+        upd = max(upd, now_ms(), m["stamp"]) + 1
+    data = dict(m["now"], updatedAt=upd)
+    if m["moved"]:
+        data.update({"_by": actor["id"], "_byRole": actor["role"], "_org": "mahalaxmi"})
+        _count_moved(pid, m, counted)
+        _log_change(lines, "parts", pid, m["before"], data, actor)
+    else:
+        data["wholeAt"] = _whole_at(m["before"], m["stamp"])        # nothing is said of the count
+    return _upsert_record(c, "parts", pid, data, upd, rev)
+
+
+def _count_moved(pid, m, counted):
+    """Note a count that lines moved, for `stockmoves`."""
+    was, now_q = _qty(m["before"].get("qty")), _qty(m["now"].get("qty"))
+    if was != now_q:
+        counted.append((pid, was, now_q))
 
 
 def _as_list(v):
@@ -5330,10 +5469,10 @@ def _merge_parts_used(old_lines, new_lines):
 # fix, and it changes the ordering condition not at all.
 #
 # Transcribed from contract §4.4. Nothing here is invented, and `parts.qty` is
-# deliberately absent: two storekeepers can both decrement it offline, the server
-# cannot tell a correction from a second issue, and `03 §5.5` says `ledger` and
-# `stockmoves` "exist to expose this, not prevent it". v2 does not fix that and
-# must not look as though it has.
+# deliberately absent: two storekeepers can both decrement it offline, and nothing
+# in the part says which of two numbers is right. Its stock lines do, from a phone
+# that says so (_count_by_lines). From any other the last write wins, and `ledger`
+# and `stockmoves` "exist to expose this, not prevent it" (`03 §5.5`).
 
 # Arrays unioned by element key, newest copy winning on a collision. `None` means
 # the element IS its own key (a URL string, a history entry).
@@ -5505,6 +5644,87 @@ def _union_papers(old_list, new_list, fields=("type", "number")):
 _MERGE_UNION_FN = {("buses", "docs"): _union_papers}
 
 
+# A STOP TAKEN OFF A ROUTE STAYS OFF (22 Dec). _union_by keeps every stored stop the incoming list does not have, so a
+# removal, which was only the shorter list, came back with the answer to it. A route therefore keeps the names of the
+# stops taken off, `stopsRemoved`: [{id, removedAt, removedBy}], a list that only grows. Not a mark on the stop itself,
+# as a bus's paper has (_union_papers): the old app would show such a stop, and note the bus's arrivals at it. And no
+# counter: the id of a stop is made once and never used again. The old app's own removal is still the shorter list,
+# which nothing tells from a phone that has not heard of the stop, so that one comes back as it always has; but for the
+# last one, which takes the route with it: a route is deleted no other way, so the stops on the deleted one are off.
+def _stops_off(route):
+    """The stops taken off a route, id -> mark."""
+    out = {}
+    for m in _as_list(route.get("stopsRemoved")):
+        if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]:
+            out[m["id"]] = m
+    return out
+
+
+def _stop_id(s):
+    return s["id"] if isinstance(s, dict) and isinstance(s.get("id"), str) else None
+
+
+def _without(stops, off):
+    return [s for s in _as_list(stops) if _stop_id(s) not in off]
+
+
+def _route_stops(data, stored, upd, stamp, clamped, actor):
+    """A route as sent, made to hold what was taken off it, here or on the phone. True when what stands in `data` now has
+    to be stored above both stamps, whichever is the older.
+
+    An older copy that says something new of the stops, one taken off or one added, gets just that onto the stored
+    route: the rest of it is older than what stands here. One that says nothing new is judged by its stamp as before."""
+    off, new = _stops_off(stored), _stops_off(data)
+    if data.get("_deleted"):
+        for s in _as_list(data.get("stops")):
+            if _stop_id(s):
+                new.setdefault(s["id"], {})
+    said = [i for i in new if i not in off]
+    for i in said:
+        at = new[i].get("removedAt")
+        off[i] = {"id": i, "removedAt": at if isinstance(at, int) and not isinstance(at, bool) else upd, "removedBy": actor["id"]}
+    data.pop("stopsRemoved", None)
+    if off:
+        data["stopsRemoved"] = list(off.values())
+    older, gone = upd <= stamp, bool(stored.get("_deleted"))
+    have, sent = _without(stored.get("stops"), off), _without(data.get("stops"), off)
+    dropped = len(sent) < len(_as_list(data.get("stops")))
+    unseen = clamped or upd >= stamp        # that phone takes the stored route from no pull, unless it is stored again
+    known = {_stop_id(s) for s in have}
+    added = [s for s in sent if _stop_id(s) and _stop_id(s) not in known]
+
+    def stands(stops):                      # the stored route with these stops, by whoever sent this
+        keep = {k: data[k] for k in _META if k in data}
+        data.clear()
+        data.update(json.loads(json.dumps(stored)), **keep)
+        data["stops"] = stops
+        if off:
+            data["stopsRemoved"] = list(off.values())
+        data.pop("_deleted", None)
+        if not stops:
+            data["_deleted"] = True
+        return True
+
+    if data.get("_deleted"):
+        # Its last stop was taken off, as far as that phone knew. What others added since stays, and the route with it.
+        if gone or not new:
+            return False
+        if have:
+            return stands(have) and (bool(said) or unseen)
+        return bool(said) and older
+    if older and added and (off or not gone):
+        return stands(have + added)
+    if older and said and not gone:
+        return stands(have)
+    if dropped and not sent and not have:   # nothing is left of it, nor of the route
+        return stands([]) and (bool(said) or unseen)
+    if dropped and not sent and older:      # nothing is left of it
+        return stands(have) and unseen
+    if dropped:
+        data["stops"] = sent
+    return dropped and unseen
+
+
 def _merge_usage(old, data):
     """A usage row's counters, merged per key.
 
@@ -5563,6 +5783,8 @@ def _merge_stale_fields(store, data, old):
         if isinstance(old.get(field), list) or isinstance(data.get(field), list):
             union = _MERGE_UNION_FN.get((store, field), _union_by)
             data[field] = union(old.get(field), data.get(field), fields)
+    if store == "routes" and data.get("stopsRemoved"):
+        data["stops"] = _without(data.get("stops"), _stops_off(data))
     if store == "jobcards":
         # Two devices each holding 3 bill photos would union to 6, and the next
         # write of that card would then be refused for carrying more than 4 -- a
@@ -5890,7 +6112,7 @@ def _fill_supplier(c, first, data, actor, rev, lines):
     return _upsert_record(c, "vendors", vid, dict(now, updatedAt=upd), upd, rev)
 
 
-def _log_stock_moves(c, moves, ledger_rows, actor, rev):
+def _log_stock_moves(c, moves, ledger_rows, actor, rev, counted=()):
     """Append an immutable record of each quantity change in one push.
 
     The store role can legitimately edit `parts`, so this is not about refusing
@@ -5900,6 +6122,8 @@ def _log_stock_moves(c, moves, ledger_rows, actor, rev):
     count. It used to be enough that any ledger record for the part appeared in
     the request — one that was refused or never saved counted, and a one-unit
     issue excused a ten-unit drop.
+
+    `counted` are the counts worked out here from the lines themselves (_count_by_lines), which account for all of it.
 
     Each row gets a random id. The id was part + millisecond, so two moves of one
     part in the same millisecond overwrote each other and the larger one vanished.
@@ -5912,8 +6136,8 @@ def _log_stock_moves(c, moves, ledger_rows, actor, rev):
     total = {}
     for pid, was, now_q in moves:
         total[pid] = total.get(pid, 0.0) + (now_q - was)
-    for pid, was, now_q in moves:
-        justified = pid in net and abs(net[pid] - total[pid]) < 1e-9
+    for pid, was, now_q, justified in ([m + (m[0] in net and abs(net[m[0]] - total[m[0]]) < 1e-9,) for m in moves]
+                                       + [m + (True,) for m in counted]):
         mid = "sm-" + uuid.uuid4().hex
         rev = _upsert_record(c, "stockmoves", mid, {
             "id": mid, "partId": pid,
@@ -6154,7 +6378,7 @@ CHANGELOG_DAYS = int(os.environ.get("CHANGELOG_DAYS", "365"))
 CHANGELOG_FOREVER = ("fuel", "def")
 CHANGELOG_SWEEP = 5000                   # how many lines past their time one read removes
 # `odoFix` says again what the line's own readings say.
-_CL_SKIP_KEYS = frozenset({"updatedAt", "rev", "id", "odoFix"}) | frozenset(k for ks in _SERVER_ONLY.values() for k in ks)
+_CL_SKIP_KEYS = frozenset({"updatedAt", "rev", "id", "odoFix", "stopsRemoved"}) | frozenset(k for ks in _SERVER_ONLY.values() for k in ks)
 # What a line is about, kept with every line: an edit names only the fields that moved, and by the time the log is read
 # the record may be gone, or never have reached the phone that reads it. A store not named here is known by its name.
 _CL_ABOUT = {
@@ -6436,7 +6660,19 @@ def push(records, actor=None):
         lines = []            # of the change log, written once for the whole batch
         applied_ledger = []   # ledger rows this push actually stored
         gate_alerts = []      # gate checks that just went to the office
+        # A phone whose counts go by its lines (_count_by_lines): its lines first, with whatever else the push has, then
+        # the counts they come to, then its parts.
+        fresh, counted = [], []         # the lines this push stored; the counts they moved, for `stockmoves`
+        owed, first = {}, {}            # parts still to be stored for their count; counts of parts that are not here yet
+        by_lines = [r for r in records if _goes_by_lines(r)] if actor else []
+        own_lines = {str(r["data"].get("partId")) for r in by_lines if r["store"] == "ledger" and isinstance(r.get("data"), dict)}
+        if by_lines:
+            last = [r for r in by_lines if r["store"] == "parts"]
+            records = [r for r in records if not (_goes_by_lines(r) and r["store"] == "parts")] + [_COUNTS] + last
         for r in records:
+            if r is _COUNTS:
+                owed, first = _count_by_lines(c, fresh, actor) if fresh else ({}, {})
+                continue
             # One record the server cannot read is refused on its own, by name. It used to raise here
             # and fail the whole push, and a phone sends a failed batch again on every tick, so that
             # one record blocked everything else in its outbox for good (server-bugs report, C3). A
@@ -6513,6 +6749,30 @@ def push(records, actor=None):
                     existing = json.loads(row[1])
                 except Exception:
                     existing = None
+            # A part of a phone whose counts go by its lines: the number it sends is not read. It is judged as if the count
+            # its lines came to stood here already, by the stamp the record had before this push.
+            m = None
+            if store == "parts" and actor is not None:
+                for f in ("countedAt", "madeAt"):           # the server's word, on every write
+                    data.pop(f, None)
+                    if isinstance(existing, dict) and f in existing:
+                        data[f] = existing[f]
+                if _goes_by_lines(r) and isinstance(existing, dict) and not existing.get("_deleted"):
+                    m = owed.get(rid) or {"before": existing, "now": existing, "stamp": row[0] or 0, "moved": False}
+                    existing = m["now"]
+                    row = (row[0], _json_text(existing), row[2], row[3])
+                    m["sent"], m["off"] = upd, abs((_number(data.get("qty")) or 0) - (_number(existing.get("qty")) or 0)) > 1e-9
+                    if m["moved"] or m["off"]:
+                        owed[rid] = m               # stored behind the last record, unless this one is
+                    for f in ("qty", "countedAt"):
+                        if f in existing:
+                            data[f] = existing[f]
+                        else:
+                            data.pop(f, None)
+                elif _goes_by_lines(r) and rid in first:
+                    data["countedAt"] = first[rid]
+                if _goes_by_lines(r) and row is None:
+                    data["madeAt"] = upd
             # A write that says which copy its change started from, `base`, that copy's stamp here, and which
             # of its fields it changed since, `touched` (server-bugs report, D2; review of 18 Dec, R2-2;
             # contract 4.7). Every field it did not name keeps the stored value, put back before the guards
@@ -6531,7 +6791,7 @@ def push(records, actor=None):
             level, own, unheard, unsaid = None, upd, False, None
             if store == "parts" and actor is not None:
                 level = _level_sent(data, existing, r.get("updatedAt"), upd)
-                whole = _whole_at(existing, row[0] if row is not None else 0)
+                whole = _whole_at(m["before"] if m else existing, row[0] if row is not None else 0)
                 data.pop("wholeAt", None)           # the server's word, whatever a phone's copy has there
                 if level == "alone":
                     paired, base, touched = True, 0, list(_LEVEL)
@@ -6663,6 +6923,10 @@ def push(records, actor=None):
                         _note_heard(c, store, rid, _hear(heard, actor["id"], said, row[0], False))
                     applied += 1
                     continue
+            # The stops taken off a route, before the replay check and the guards for the same reason: dropping one from an
+            # older copy is no correction that would bring the rest of that copy in.
+            restopped = (store == "routes" and actor is not None and isinstance(data, dict) and isinstance(existing, dict)
+                         and _route_stops(data, existing, upd, row[0] or 0, clamped, actor))
             # Idempotent replay, checked before every rule below.
             #
             # A phone that pushed successfully and lost the RESPONSE retries the
@@ -6678,7 +6942,7 @@ def push(records, actor=None):
             # `_same_except` already exists for exactly this shape. What the
             # server writes into a record beyond them is set aside further down,
             # case by case (_sent_again).
-            if (actor and isinstance(data, dict) and isinstance(existing, dict)
+            if (actor and isinstance(data, dict) and isinstance(existing, dict) and not restopped
                     and _same_except(existing, data, _REPLAY_STAMPED.get(store, ()))):
                 # Noted all the same: a request of this phone's from before it may still be on its way.
                 if said and not _took(heard, actor["id"], said["id"]):
@@ -6689,9 +6953,9 @@ def push(records, actor=None):
                 # which of a person's requests is the later one, this one's is kept beside the record: with nothing of
                 # it kept, the change they had taken back came in over it when its request landed behind.
                 latest = clamped or upd > (row[0] or 0)
-                if latest:
+                if latest and rid not in owed:
                     same.append({"store": store, "id": rid, "updatedAt": row[0]})
-                if (latest or unheard) and not said and not paired and _HEARD_COL == "heard":
+                if (latest or unheard) and not said and not paired and _HEARD_COL == "heard" and not (m and m["moved"]):
                     _note_heard(c, store, rid, _hear(heard, actor["id"], {"id": ["", upd], "over": []}, row[0], False))
                 applied += 1
                 continue
@@ -6747,6 +7011,8 @@ def push(records, actor=None):
                     rejected += 1
                     refused.append({"store": store, "id": rid, "reason": reason})
                     print("push refused: %s/%s by %s — %s" % (store, rid, actor["id"], reason))
+                    if m and not m["moved"]:
+                        owed.pop(rid, None)
                     continue
                 for f in cleared:
                     if data.get(f) is None:
@@ -6783,9 +7049,9 @@ def push(records, actor=None):
                               and upd <= (row[0] or 0))
                 for f, v in sent.items():
                     if isinstance(v, (int, float)):
-                        data[f] = v              # this one stands, whichever is the larger
-                if (old_copy or unheard or _as_compared(store, data) != before_guard and not stale_undo
-                        or (relinked or recast or marked or relevelled) and (row is None or upd > (row[0] or 0))):
+                        data[f] = v              # the reading sent stands, below the stored one or not
+                if (old_copy or unheard or restopped or _as_compared(store, data) != before_guard and not stale_undo
+                        or (relinked or recast or marked or relevelled or m and m["off"]) and (row is None or upd > (row[0] or 0))):
                     # The stored row's stamp is in here too, and it has to be.
                     #
                     # This line used to read `max(upd + 1, now_ms())`, which lifts
@@ -6808,7 +7074,7 @@ def push(records, actor=None):
                     # one that wrote the row: it lands just above the row, where bc79b27 refused it "stale".
                     upd = (row[0] or 0) + 1
                     data["updatedAt"] = upd
-            if late:
+            if late and not (restopped and _same_except(existing, data, ())):       # that is the stored route, once more
                 upd = min(upd, row[0] or 0)     # the older one, whatever the record's stamp and a guard's correction say
             if row is None or upd > (row[0] or 0):
                 # A part's quantity is money. Record every change of it in a store
@@ -6828,14 +7094,21 @@ def push(records, actor=None):
                             unsaid, own = {"id": ["", own], "over": []}, whole      # and noted, as a replay's stamp is
                         if own < upd:
                             data["wholeAt"] = own
+                if m:
+                    owed.pop(rid, None)                 # stored here, its count with it
+                    if m["moved"]:
+                        _count_moved(rid, m, counted)
+                        data.pop("wholeAt", None)
                 if store == "ledger" and actor and isinstance(data, dict) and not data.get("_deleted"):
                     applied_ledger.append(data)
+                    if _goes_by_lines(r):
+                        fresh.append((data, upd))
                 if store == "drivers" and isinstance(data, dict):
                     _sync_disabled_login(c, data)
                 if (store == "gatechecks" and isinstance(data, dict) and data.get("status") == "awaiting"
                         and (existing or {}).get("status") != "awaiting"):
                     gate_alerts.append(data)
-                _log_change(lines, store, rid, existing, data, actor)
+                _log_change(lines, store, rid, m["before"] if m else existing, data, actor)
                 heard = (_hear(heard, actor["id"], said, upd, as_sent) if said
                          else _hear(heard, actor["id"], unsaid, upd, False) if unsaid and _HEARD_COL == "heard" else None)
                 rev = _upsert_record(c, store, rid, data, upd, rev, heard)
@@ -6843,6 +7116,10 @@ def push(records, actor=None):
                 if (store == "incidents" and isinstance(data, dict) and data.get("_deleted")
                         and not (existing or {}).get("_deleted")):
                     rev = _drop_unsent_claim(c, rid, rev)
+            elif m and rid in own_lines and not data.get("_deleted"):
+                # The older copy of a part that came with lines of its own. They are counted, now or the first time they
+                # came; what else it says is older than the record. Told "stale", its person issued it all again.
+                applied += 1
             else:
                 # The hole `LIVE-ISSUES.md` issue 1 lives in. Until now a record
                 # that lost this comparison was not applied, not counted in
@@ -6885,8 +7162,12 @@ def push(records, actor=None):
                 # response. The client defers the key a tick and lets the next
                 # /pull deliver the copy instead.
                 refused.append(entry)
-        if moves:
-            rev = _log_stock_moves(c, moves, applied_ledger, actor, rev)
+                if m and not m["moved"] and upd < (row[0] or 0):
+                    owed.pop(rid, None)     # it takes the newer one as it is; one of the same stamp it would not
+        for pid in sorted(owed):
+            rev = _put_count(c, pid, owed[pid], actor, rev, lines, counted)
+        if moves or counted:
+            rev = _log_stock_moves(c, moves, applied_ledger, actor, rev, counted)
         _write_log(c, lines)
         c.commit()
         c.close()

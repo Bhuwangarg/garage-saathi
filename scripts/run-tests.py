@@ -147,6 +147,8 @@ PORT_VARS = {
     # The same devices on a bad line: the server keeps a change, its answer never arrives and the phone sends it again;
     # and bus positions posted beside five people at work.
     "test_seam_data_line.js": "SEAMLINE_PORT",
+    # The stops of a bus's route, taken off and added on two phones at once.
+    "test_next_route.js": "NEXTROUTE_PORT",
     # A device the build before left with changes still to send, opened on this build, and the other way round when this
     # build is taken back: both builds' own pages and servers, on one database.
     "test_seam_data_upgrade.js": "SEAMUP_PORT",

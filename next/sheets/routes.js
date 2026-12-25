@@ -13,7 +13,9 @@
  * RECORD SHAPE IS v1'S. { id 'rt-..', busId, name, stops: [{ id 'st-..', name, lat, lng, radiusM, schedTime }] }. The server
  * keeps stops by id (sync_server.py merge), so two people editing different stops do not erase each other, but only if each
  * write starts from the row as it is NOW: every write re-reads the route from IndexedDB (DB.get) just before the put, never
- * from the cache, and edits the one stop by id. Removing the last stop soft-deletes the route, as v1 did.
+ * from the cache, and edits the one stop by id. A stop only left out of the list is one this phone has not heard of, and the
+ * server puts it back, so a removal is said: stopsRemoved: [{ id, removedAt, removedBy }], a list that only grows. Removing
+ * the last stop deletes the route, as v1 did, unless another phone has added one that this one has not got yet.
  *
  * THREE SHEETS DEEP. The kit keeps two sheets open at most (a third replaces the second's body and leaves its buttons
  * behind), and bus -> route -> stop is three. On the phone the route sheet therefore closes itself as the stop opens and is
@@ -236,20 +238,17 @@ var NextRoutes = (function (root) {
     });
   }
 
-  /* Removes the stop; the last one takes the route with it (soft delete, which syncs as a tombstone, as v1 did). */
+  /* Removes the stop and says so; the last one takes the route with it. That is a save too, not DB.softDel: the server has
+     to hear WHICH stop went, for the route goes on when another phone has added one (sync_server.py _route_stops). */
   function doRemoveStop(ctx, o) {
-    var D = root.DB;
     return freshRoute(ctx, o.busId).then(function (route) {
       var stops = stopsOf(route), keep = stops.filter(function (s) { return s && s.id !== o.stopId; });
       if (!route || keep.length === stops.length) return { ok: false, gone: true, reason: W.t('rtGoneStop') };
-      if (!keep.length) {
-        return Promise.resolve(D.softDel('routes', route.id)).then(function () { return ctx.load(['routes']); }).then(function () {
-          ctx.redraw();
-          return { ok: true, routeRemoved: true };
-        });
-      }
       route.stops = keep;
-      return ctx.write('routes', route).then(function () { return { ok: true, routeRemoved: false, route: route }; });
+      route.stopsRemoved = (Array.isArray(route.stopsRemoved) ? route.stopsRemoved : [])
+        .concat([{ id: o.stopId, removedAt: ctx.now(), removedBy: ctx.user && ctx.user.id }]);
+      if (!keep.length) route._deleted = true;
+      return ctx.write('routes', route).then(function () { return { ok: true, routeRemoved: !keep.length, route: route }; });
     });
   }
 
