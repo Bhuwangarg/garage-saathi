@@ -919,8 +919,14 @@ test('a tap on it opens the Not sent list from where the note is, and the list, 
   const list = p.openList();
   await p.settle();
   assert.strictEqual(p.up(), null, 'the list shows it, and the note is still up');
-  /* the list is on the screen: nothing to open a second time */
+  /* the list is on the screen: what comes now is a row of it, with no note over the rows */
   await p.refuse([['gatechecks', 'g2', GATE_WHY]]);
+  assert.deepStrictEqual(list.rows().map((r) => r[0]), ['Gate check: XX00 RR 0002', 'Gate check: XX00 RR 0001'], 'the open list does not show it');
+  assert.strictEqual(p.up(), null, 'the list shows it, and a note over it says it once more');
+  /* a row's step stands in the list's place: said, with nothing to open a second time */
+  await list.tap('pfFix', 'gatechecks|g2');
+  await p.refuse([['gatechecks', 'g1', GATE_WHY]]);
+  assert.ok(p.up(), 'a step stands in the list\'s place, a refusal came, and nothing says so');
   p.up().spec.onTap(p.up().el);
   assert.strictEqual(p.opened.length, 1);
   assert.strictEqual(p.up(), null);
@@ -1088,9 +1094,14 @@ test('a refusal is said once: not the older ones on the list, not again for the 
   assert.deepStrictEqual(list.rows().map((r) => r[0]), ['Job card: XX00 RR 0001 · Brakes make a noise'], 'Send again takes it off the list');
   assert.strictEqual(p.up(), null);
   await p.refuse([['gatechecks', 'g1', GATE_WHY]]);
-  assert.ok(p.up(), 'sent again and refused again, and nothing was said');
-  assert.strictEqual(p.says()[1], 'Gate check: XX00 RR 0001');
   assert.deepStrictEqual(list.rows().map((r) => r[0]), ['Gate check: XX00 RR 0001', 'Job card: XX00 RR 0001 · Brakes make a noise'], 'the open list does not show it again');
+  assert.strictEqual(p.up(), null, 'the open list has it back, and a note over it says it once more');
+  await list.tap('pfFix', 'gatechecks|g1');
+  await list.tap('pfAgain');
+  list.close();
+  await p.refuse([['gatechecks', 'g1', GATE_WHY]]);
+  assert.ok(p.up(), 'sent again and refused again with the list closed, and nothing was said');
+  assert.strictEqual(p.says()[1], 'Gate check: XX00 RR 0001');
   /* the phone's clock set back since: the new one is not the newest on the list, and the one said before is not said for it */
   p.clock(500);
   await p.refuse([['gatechecks', 'g2', GATE_WHY]]);
