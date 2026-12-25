@@ -251,6 +251,9 @@ Words only: no state, field or server rule. An older phone shows the old word un
   `S.cache`, and every sign-in begins a new one. It was remembered for as long as the page was open, so after the session's
   12 hours nothing was read again: Today and Money said "Loading", the Inbox missed rows, and the Counter said that no shelf
   had been counted, until the app was closed and opened.
+- **A login being made** (25 December). Its records are saved first and the sheet is drawn again for that, so "Working" went
+  within a moment. The row that stands there then, New PIN or the bus's own, says it until the answer comes (`making` in
+  `next/sheets/logins.js`; `test_next_login_line_browser.js` L5, L6).
 - **Who, words, fields, server.** Everyone; none. On a page nobody touches nothing is later than today. An older phone: as today.
 - **Tests.** The check above (red: the wait taken out), once more with the signal going in that moment (red: the status drawn
   at once); a still page draws at once (red: the wait made unconditional). `test_next_memory_browser.js`: every place of
