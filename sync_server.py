@@ -5328,12 +5328,18 @@ def my_coaching(user_id):
         c = db()
         try:
             me = _crew_record_for(c, user_id)
-            notes = list(_store_rows(c, "coachai").values()) if me else []
+            # Those that name this person: everybody's, a year of them, are 5 MB each time the page is opened. The rule is below.
+            notes = list(_store_rows(c, "coachai", _find(c) + "(data, ?)>0", (_json_text(me.get("id")),)).values()) if me else []
         finally:
             c.close()
     mine = [n for n in notes if n.get("crewId") == (me or {}).get("id") and n.get("status") == "approved"]
     mine.sort(key=lambda n: n.get("week") or "", reverse=True)
-    return {"notes": [{"week": n["week"], "hi": n["hi"], "en": n.get("en"), "at": n.get("decidedAt")} for n in mine[:6]]}
+    # A line can repeat a passenger's words, and with them a phone number: covered as crew_copy() covers it in those.
+    def lines(note):
+        return {k: crew_trace._LONG_NUMBER.sub("••••", v) if isinstance(v, str) else v
+                for k, v in note.items()} if isinstance(note, dict) else note
+    return {"notes": [{"week": n["week"], "hi": lines(n["hi"]), "en": lines(n.get("en")), "at": n.get("decidedAt")}
+                      for n in mine[:6]]}
 
 
 AGENT_COACHING_MAX = 200                  # notes in one /agent/coaching answer
@@ -9911,6 +9917,78 @@ def echallan_lookup(rc_no):
     }, None
 
 
+# ONE CREDIT ANSWERS FOR A DAY (docs/v2/plan/saathi-next-follow-up-ui.md section 4): a result younger than this is the answer,
+# unless the owner was shown that very one and asks again.
+CHALLAN_KEEP_MS = 24 * 3600000
+# One question about a bus at a time, on every server: the next press waits here and has what the first one paid for. A
+# lock older than this was left by a server that died in the middle: the service has 45 seconds to be reached and as many
+# to answer.
+CHALLAN_LOCK_TTL_MS = 90000
+CHALLAN_WAIT_SEC = 1.0
+
+
+def _challan_lock(rc):
+    """The value of this request's lock on a bus's check, or None while another request has it. It starts with the time it
+    was taken, in digits enough that an older one is the smaller text: one statement takes a free lock or one left behind."""
+    k, mine = "challancheck:" + rc, "%015d %s" % (now_ms(), uuid.uuid4().hex)
+    with _lock:
+        c = db()
+        try:
+            c.execute("INSERT INTO sys(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE sys.v<?",
+                      (k, mine, "%015d" % (now_ms() - CHALLAN_LOCK_TTL_MS)))
+            c.commit()
+            row = c.execute("SELECT v FROM sys WHERE k=?", (k,)).fetchone()     # none: the other one ended just now
+            return mine if row and row[0] == mine else None
+        finally:
+            c.close()
+
+
+def _challan_unlock(rc, mine):
+    """Never at the cost of the answer, which is paid for: a lock that stays is taken over when its time is up."""
+    try:
+        with _lock:
+            c = db()
+            c.execute("DELETE FROM sys WHERE k=? AND v=?", ("challancheck:" + rc, mine))
+            c.commit()
+            c.close()
+    except Exception as e:
+        print("challans: the lock on a check stays: %s" % type(e).__name__)
+
+
+def challan_check(rc_no, again=""):
+    """(status, body) for the owner's GET /challans. `again` is the `fetchedAt` of the result they were shown, as text.
+
+    The stored result is looked at once nobody else is asking about this bus, so a press that waited, and one whose first
+    answer was lost, name an older result than the one that is here by then: that one is theirs, marked `held`, and no
+    credit is spent. An outage is passed on and never stored, or it would stand where the last result was."""
+    rc = norm_reg(re.sub(r"[^A-Za-z0-9]", "", rc_no or ""))
+    if not rc:
+        return 400, {"error": "rc_no required"}
+    mine = _challan_lock(rc)
+    while not mine:
+        time.sleep(CHALLAN_WAIT_SEC)
+        mine = _challan_lock(rc)
+    try:
+        with _lock:
+            c = db()
+            had = _store_row(c, "challans", rc) or {}
+            c.close()
+        at = had.get("fetchedAt")
+        if (_whole(at) and now_ms() - at < CHALLAN_KEEP_MS and not had.get("providerUnavailable") and again != str(at)):
+            return 200, dict(had, held=True)
+        payload, err = echallan_lookup(rc)
+        if err:
+            return err
+        if not payload["providerUnavailable"]:
+            # Persist so the whole fleet's snapshot is fetched once, not once per
+            # device. Challan liability is something the supervisor needs to see
+            # without anybody paying for it again.
+            store_challan_snapshot(payload)
+        return 200, payload
+    finally:
+        _challan_unlock(rc, mine)
+
+
 # ------------------------------- HTTP --------------------------------------
 # ------------------------------------------------------------------ bus timing
 # docs/v2/plan/bus-timing-ux.md and -ui.md. Who may open it is the owner's question (UX doc, "Owner's questions"
@@ -10609,21 +10687,14 @@ class Handler(BaseHTTPRequestHandler):
             me = self._auth_user()
             if not me:
                 return self._send(401, {"error": "unauthorized"})
-            # Outstanding fines and court referrals are finance data, and each
-            # lookup spends a billable credit. Same gate as the money screens.
-            if me["role"] not in ("owner", "supervisor"):
-                return self._send(403, {"error": "forbidden"})
+            # Each lookup spends a paid credit, so it is the owner's to ask for. Who
+            # may read the results is v2_perms' to say, as for any other store.
+            if me["role"] != "owner":
+                return self._send(403, {"error": "only the owner can check challans"})
             if not ECHALLAN_API_KEY:
                 return self._send(501, {"error": "eChallan not configured on server"})
-            rc = (parse_qs(u.query).get("rc_no") or [""])[0]
-            payload, err = echallan_lookup(rc)
-            if err:
-                return self._send(err[0], err[1])
-            # Persist so the whole fleet's snapshot is fetched once, not once per
-            # device. Lookups are billable, and challan liability is something the
-            # supervisor needs to see without re-paying for it on their own phone.
-            store_challan_snapshot(payload)
-            return self._send(200, payload)
+            q = parse_qs(u.query)
+            return self._send(*challan_check((q.get("rc_no") or [""])[0], (q.get("again") or [""])[0]))
 
         # Echo the path the process actually received. Behind a platform that
         # rewrites URLs (Vercel routes everything to one function) the request the
