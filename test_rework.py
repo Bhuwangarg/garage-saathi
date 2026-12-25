@@ -19,6 +19,9 @@ What must hold (the numbers are the plan's rules):
   - (1) nobody writes an entry or a count of their own;
   - (7) a job sent back closes on new after photos, but for one at an outside workshop;
   - two people at once: the first entry stands; a sign-off just after it is refused, a note made meanwhile lands;
+  - how often a copy says the job was sent back is which repair it is about, whatever the clocks say: a phone with no signal
+    may send back, repair and close again in one go; a start, a finish, a closing, a sign-off and the photos of a phone that
+    had not heard of the send-back are of the repair before (the check of 25 Dec);
   - the change log has one line for it, with the reason.
 
 Drives push() against a throwaway SQLite file.
@@ -448,8 +451,130 @@ theirs = wire(NEXT, dict(c["done"][0], notes="pipe looks old", afterPhotos=[A1, 
 must(NEXT, SUP, back(c["done"][0], "leaks"))
 r = push(MECH, theirs)
 d, _ = row("j-note")
-check("a mechanic's note and photo made meanwhile land beside it", landed(r) and is_open(d) and d["notes"] == "pipe looks old"
-      and A3 in d["afterPhotos"] and d["reworks"][0]["after"] == 2, "%s %s" % (r, d))
+check("a mechanic's note and photo made meanwhile land beside it, the photo as one of the repair before", landed(r) and is_open(d) and d["notes"] == "pipe looks old"
+      and A3 in d["afterPhotos"] and d["reworks"][0]["after"] == 3, "%s %s" % (r, d))
+
+print("\nWhich repair a copy is about: how often it says the job was sent back")
+A4, A5 = "/uploads/a4.jpg", "/uploads/a5.jpg"
+
+
+def shut_again(copy, photos=(A3, A4), **kw):
+    """The card as its phone has it after closing it once more: `photos` taken since, and a closing of its own."""
+    return dict(copy, status="done", closedAt=stamp(), afterPhotos=copy["afterPhotos"] + list(photos), **kw)
+
+
+def closed_once_more(d, was, who, sent, why):
+    """Closed by `who` as they closed it, sent back once before with `why`, and the first closing is in the entry."""
+    e = (d.get("reworks") or [{}])[0]
+    return (d.get("status") == "done" and d.get("closedBy") == who["id"] and d.get("closedAt") == sent["closedAt"]
+            and not d.get("verifiedAt") and not d.get("verifiedBy") and d.get("reworkCount") == len(d.get("reworks") or []) == 1
+            and e.get("reason") == why and all(e.get(f) == was.get(f) for f in CLOSING + TIMES) and e.get("after") == 2
+            and not old_times(d, was))
+
+
+for signed in (False, True):
+    rid = "j-again-%s" % signed
+    c = job(rid, signed=signed)
+    was = c["signed" if signed else "done"]
+    sent = shut_again(back(was[0], "still blows warm"))
+    w = wire(NEXT, sent, was)
+    r = push(SUP2, w)
+    d, _ = row(rid)
+    check("no signal: a job %s is sent back, repaired and closed again on one phone. All of it stands" % (
+        "signed off" if signed else "closed"), landed(r) and closed_once_more(d, was[0], SUP2, sent, "still blows warm"), "%s %s" % (r, d))
+    r = push(SUP2, w)
+    check("  ...once, though it is sent twice", landed(r) and row(rid)[0] == d, "%s %s" % (r, row(rid)[0]))
+    f = log(rid)[0]["fields"]
+    check("  ...and the change log says it", f.get("reworkCount") == [None, 1] and f.get("reworks") == [[], ["still blows warm"]], f)
+c = job("j-again-old-photos")
+r = save(NEXT, SUP, shut_again(back(c["done"][0], "leaks"), photos=[]), c["done"])
+check("  ...with no photo since: refused, and nothing of it is stored", reasons(r) == [NEEDS_PHOTOS] and row("j-again-old-photos") == c["done"], r)
+for photos in ((A3,), ()):
+    rid = "j-again-first-%d" % len(photos)
+    c = job(rid)
+    sent = shut_again(first_app(c["done"][0]), photos=photos)
+    r = save(OLD, SUP2, sent)
+    d, _ = row(rid)
+    check("the same from the first app%s" % ("" if photos else ", with no photo since: refused"),
+          landed(r) and closed_once_more(d, c["done"][0], SUP2, sent, "") if photos else reasons(r) == [NEEDS_PHOTOS] and row(rid) == c["done"],
+          "%s %s" % (r, d))
+c = job("j-again-twice")
+mid = shut_again(back(c["done"][0], "still blows warm", rid="rw-a"))
+r = save(NEXT, SUP2, back(mid, "and now it leaks", rid="rw-b"), c["done"])
+d, _ = row("j-again-twice")
+e = (d.get("reworks") or [{}, {}])
+check("no signal: sent back, closed again and sent back again. Both reasons stand, the second about that phone's own closing",
+      landed(r) and is_open(d, 2) and [x.get("reason") for x in e] == ["still blows warm", "and now it leaks"]
+      and [x.get("closedAt") for x in e] == [c["done"][0]["closedAt"], mid["closedAt"]] and [x.get("after") for x in e] == [2, 4]
+      and [x.get("closedBy") for x in e] == [SUP["id"], SUP2["id"]], "%s %s" % (r, d))
+c = job("j-again-own", closedAt=None)
+with_done = dict(c["ready"][0], status="done", closedAt=stamp())
+must(NEXT, OWNER, dict(row("j-again-own")[0], remark="owner"))
+r = save(NEXT, SUP2, back(with_done, "forgot the filter"), c["ready"])
+d, _ = row("j-again-own")
+check("closed and sent back on a phone that has not heard that somebody else closed it too: the job is open, with the reason",
+      landed(r) and is_open(d) and d["reworks"][0]["reason"] == "forgot the filter" and d["remark"] == "owner", "%s %s" % (r, d))
+
+c = job("j-both-back")
+theirs = shut_again(back(c["done"][0], "the second to press"))
+must(NEXT, SUP, back(c["done"][0], "the first to press"))
+must(NEXT, MECH, dict(row("j-both-back")[0], startAt=stamp()))
+begun = row("j-both-back")[0]["startAt"]
+r = save(NEXT, SUP2, theirs, c["done"])
+d, _ = row("j-both-back")
+check("sent back by two, and one has repaired and closed it since: the first entry stands, and so does that closing", landed(r)
+      and [x["reason"] for x in d["reworks"]] == ["the first to press"] and d["status"] == "done" and d["closedBy"] == SUP2["id"]
+      and d["closedAt"] == theirs["closedAt"] and d["startAt"] == begun, "%s %s" % (r, d))
+
+for kind in (NEXT, OLD):
+    k = kind is NEXT
+    c = job("j-late-finish-%s" % k, closedAt=None)
+    must(NEXT, OWNER, back(c["done"][0], "leaks"))
+    r = save(kind, MECH, dict(c["begun"][0], completeAt=stamp(), afterPhotos=[A1, A2, A3, A4], notes="done at the pit"), c["begun"])
+    d, _ = row("j-late-finish-%s" % k)
+    check("a finish from a phone that had not heard, %s: the job is not finished, its note and photos are there" % kind, landed(r)
+          and is_open(d) and not any(d.get(f) for f in TIMES) and d["notes"] == "done at the pit" and A4 in d["afterPhotos"], "%s %s" % (r, d))
+    r = save(NEXT, SUP, dict(d, status="done", closedAt=stamp()))
+    check("  ...and they are photos of the repair before: nobody closes on them", reasons(r) == [NEEDS_PHOTOS], r)
+    must(NEXT, MECH, dict(d, afterPhotos=d["afterPhotos"] + [A5]))
+    r = save(NEXT, SUP, dict(row("j-late-finish-%s" % k)[0], status="done", closedAt=stamp()))
+    check("  ...but on one taken since", landed(r), r)
+
+    c = job("j-late-close-%s" % k)
+    must(NEXT, OWNER, back(c["done"][0], "leaks"))
+    r = save(kind, SUP2, dict(c["ready"][0], status="done", closedAt=stamp(), labourHours=5, afterPhotos=[A1, A2, A3]), c["ready"])
+    d, _ = row("j-late-close-%s" % k)
+    check("a closing from a phone that had not heard, %s: the job stays open, its photo is of the repair before" % kind, landed(r)
+          and is_open(d) and A3 in d["afterPhotos"] and d["reworks"][0]["after"] == 3 and d["labourHours"] == 5, "%s %s" % (r, d))
+
+    c = job("j-late-sign-%s" % k)
+    must(NEXT, SUP, back(c["done"][0], "leaks"))
+    must(NEXT, SUP, shut_again(row("j-late-sign-%s" % k)[0]))
+    shut, _ = row("j-late-sign-%s" % k)
+    r = save(kind, OWNER, dict(c["done"][0], status="verified", verifiedBy=OWNER["id"], verifiedAt=stamp(), remark="fine"), c["done"])
+    d, _ = row("j-late-sign-%s" % k)
+    check("a sign-off of the first closing after the job was sent back and closed again, %s: the new closing is not signed" % kind,
+          landed(r) and d["remark"] == "fine" and all(d.get(f) == shut.get(f) for f in ("status", "reworks") + CLOSING), "%s %s" % (r, d))
+
+    for signed in (False, True):
+        rid = "j-late-second-%s-%s" % (k, signed)
+        c = job(rid, signed=signed)
+        r = save(kind, SUP2, dict(c["ready"][0], status="done", closedAt=stamp(), remark="late"), c["ready"])
+        d, was = row(rid)[0], c["signed" if signed else "done"][0]
+        check("a second closing that comes late, on a job %s, %s: the first stands, with its time%s" % (
+            "signed off" if signed else "closed", kind, " and the signature" if signed else ""), landed(r) and d["remark"] == "late"
+              and all(d.get(f) == was.get(f) for f in ("status",) + CLOSING), "%s %s, was %s" % (r, d, was))
+
+c = job("j-clock")
+must(NEXT, OWNER, back(c["done"][0], "leaks"))
+mine = [x["data"] for x in S.pull(0, actor=dict(MECH))["records"] if x["store"] == "jobcards" and x["id"] == "j-clock"][0]
+early = stamp() - 5 * 3600 * 1000
+r = save(NEXT, MECH, dict(mine, startAt=early))
+r2 = save(NEXT, MECH, dict(row("j-clock")[0], completeAt=early + 60000, afterPhotos=[A1, A2, A3]))
+r3 = save(NEXT, SUP, dict(row("j-clock")[0], status="done", closedAt=early + 120000))
+d, _ = row("j-clock")
+check("whoever has heard works on it as on any job, though their clock is five hours slow", landed(r) and landed(r2) and landed(r3)
+      and d["startAt"] == early and d["completeAt"] == early + 60000 and d["status"] == "done" and d["closedAt"] == early + 120000, "%s %s %s %s" % (r, r2, r3, d))
 
 print("\nThe change log, and who is sent it")
 c = job("j-log")

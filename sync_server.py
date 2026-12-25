@@ -3142,9 +3142,12 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
                 data.pop("assignees", None)
             data["assignedTo"] = old.get("assignedTo")
 
+        # Sent back and closed again before its phone had a signal: this write is both (_sent_back), and the closing is
+        # judged as any other, though the card was closed before it and is closed after it.
+        afresh = status == "done" and len(_rounds(data)) > len(_rounds(old))
         # Reaching done/verified without photographs is the whole proof-of-work
         # rule. It has to hold here, not just in the browser.
-        if status in ("done", "verified") and prev not in ("done", "verified"):
+        if status in ("done", "verified") and (prev not in ("done", "verified") or afresh):
             # Judged on the card as it will STAND: a field the body omits is kept.
             view = dict(old)
             view.update(data)
@@ -3153,7 +3156,7 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
                     return v2_outside.R_NEEDS_BILL
                 return "job needs before and after photos (or a vendor bill) to close"
             # The photos of the repair that was not right are on the card still, and would close it a second time.
-            last = _rounds(old)[-1:]
+            last = _rounds(data)[-1:]
             if (last and status == "done" and not v2_outside.is_outside(view)
                     and _after_photos(old, data) <= (_number(last[0].get("after")) or 0)):
                 return "a job sent back needs new after photos to close"
@@ -3176,7 +3179,7 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
 
         # Who closed it is server truth, so the two-person rule below cannot be
         # defeated by editing the field that it reads.
-        if status == "done" and prev != "done":
+        if status == "done" and (prev != "done" or afresh):
             data["closedBy"] = actor["id"]
             data["closedAt"] = data.get("closedAt") or now_ms()
         else:
@@ -3228,8 +3231,8 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
             else:
                 data.pop("verifiedBy", None)
                 data.pop("verifiedAt", None)
-        if len(_rounds(data)) > len(_rounds(old)):
-            data.update(dict.fromkeys(_CLOSING))        # sent back by this write (_sent_back): its entry has them now
+        if len(_rounds(data)) > len(_rounds(old)):      # sent back by this write (_sent_back): its entry has them now
+            data.update(dict.fromkeys(_CLOSING[2:] if afresh else _CLOSING))
         # Who was on the card and is not now, so their pull still matches it (v2_perms.former_crew_ids;
         # server-bugs report, W3). Server truth, as closedBy is: the body's list is never read. Judged on
         # the card as it will STAND, since the merge keeps a crew the body leaves out.
@@ -5345,8 +5348,7 @@ def coach_decide(actor, b):
 def _covered(lines):
     """The lines of a note as they go to the crew. One can repeat a passenger's words, and with them a phone number:
     covered as crew_copy() covers it in those."""
-    return {k: crew_trace._LONG_NUMBER.sub("••••", v) if isinstance(v, str) else v
-            for k, v in lines.items()} if isinstance(lines, dict) else lines
+    return {k: crew_trace.covered(v) for k, v in lines.items()} if isinstance(lines, dict) else lines
 
 
 def my_coaching(user_id):
@@ -6643,14 +6645,27 @@ def _gate_marks_back(data, stored, paired, actor):
 # worked on it, and the seven fields below as they were. The list and its count are the server's. A phone says that it
 # sends the job back and with which words, and no more, so an older copy, which comes in whole, cannot take an entry off
 # the card or bring the closing or the times of the round before back.
+#
+# HOW OFTEN IT WAS SENT BACK SAYS WHICH REPAIR A COPY IS ABOUT (the check of 25 Dec), and no clock does. A start, a finish, a
+# closing and a sign-off are each of one repair, and the count of the phone's copy is the one its person had before them:
+#   - lower than the server's: they had not heard that the job was sent back. What they say of the work is of the repair
+#     before, the photos that come with it too; their note, their hours and their parts land.
+#   - higher: they sent it back themselves, and may have repaired and closed it again before they had a signal.
+#   - the same: they knew, and it is judged as it always was.
 _CLOSING = ("closedAt", "closedBy", "verifiedAt", "verifiedBy")
 _WORKED = ("startAt", "completeAt", "outAt")
+_STEPS = ("status",) + _CLOSING + _WORKED
 REWORK_REASON_MAX = 200
 
 
 def _rounds(card):
     """The times a job card was sent back, the latest last."""
     return [e for e in _as_list(card.get("reworks")) if isinstance(e, dict)]
+
+
+def _times_back(card):
+    """How often the job was sent back, as this copy of the card has it. The first app counts and writes no entry."""
+    return max(int(_number(card.get("reworkCount")) or 0), len(_rounds(card)))
 
 
 def _put_back(data, stored, fields):
@@ -6662,8 +6677,8 @@ def _put_back(data, stored, fields):
 
 
 def _old_round(data):
-    """Empties a start, a finish or an out that the card was sent back with: an older copy still has it, and the merge puts
-    a stored one back onto the very write that empties it."""
+    """Empties a start, a finish or an out that the card was sent back with: the first app sends a job back with its times on
+    it, and the merge puts a stored one back onto the very write that empties it."""
     rounds = _rounds(data)
     for f in _WORKED:
         if data.get(f) is not None and any(e.get(f) == data[f] for e in rounds):
@@ -6675,49 +6690,85 @@ def _after_photos(stored, data):
     return len({_elem_key(p, None) for p in _as_list(stored.get("afterPhotos")) + _as_list(data.get("afterPhotos"))})
 
 
-def _sent_back(data, stored, actor, named):
+def _new_rounds(data, stored, came, actor):
+    """The entries for the times this phone sent the job back that the server has not heard of: (the entries, why not).
+
+    The first is about the closing the server has, which is the server's to tell. A later one, or one of a job the server
+    has as open, is about a closing the phone made itself and sent back before either had gone: that is in its entry only."""
+    made, prev, here = [], stored.get("status"), _after_photos(stored, {})
+    shut, again = prev in v2_outside.CLOSED, came.get("status") in v2_outside.CLOSED
+    if shut and again and came.get("closedAt") == stored.get("closedAt"):
+        return made, None                                   # it is closed as it was: nobody sent this back
+    for e in _rounds(came)[len(_rounds(stored)):] or [None]:    # none: the first app writes no entry, and gives no reason
+        theirs = shut and not made
+        if not theirs and not (e and _whole(e.get("closedAt"))):
+            continue
+        rid, why, had = (e or {}).get("id"), (e or {}).get("reason"), _number((e or {}).get("after"))
+        why = why.strip()[:REWORK_REASON_MAX] if isinstance(why, str) else ""
+        if e and not why:
+            return [], "sending a job back needs a reason"
+        if theirs:
+            was = dict({f: stored.get(f) for f in _CLOSING + _WORKED}, **{"from": prev, "labourHours": stored.get("labourHours")})
+        else:
+            told = [{} if made else stored, e]              # the server's own word on a start or a finish first
+            was = dict({f: next((x[f] for x in told if _whole(x.get(f))), None) for f in _WORKED}, closedAt=e["closedAt"],
+                       closedBy=actor["id"], verifiedAt=None, verifiedBy=None, labourHours=_number(e.get("labourHours")),
+                       **{"from": "done"})
+        # What had been photographed by then: what the server has, and of what comes with this the phone's own number.
+        here = min(_after_photos(stored, data), max(here, had)) if had is not None else here if again else _after_photos(stored, data)
+        made.append(dict({"id": rid[:80] if isinstance(rid, str) and rid and not _UNSAFE_ID.search(rid) else "rw-" + uuid.uuid4().hex[:12],
+                          "reason": why, "at": now_ms(), "by": actor["id"], "crew": _job_crew(stored), "after": here}, **was))
+    return made, None
+
+
+def _sent_back(data, stored, actor, named, came):
     """A job card as pushed, made to hold to the times it was sent back, and sent back where this write does that:
     (whether that changed what was sent, why it is refused or None).
 
-    `named` is `touched`, of a write with a pair, else None. Called before the guards, and of a write without a pair before
-    push() asks what they changed: an older copy put right here is no correction that would bring the rest of it in."""
-    was, said, count = dict(data), _rounds(data), _number(data.get("reworkCount")) or 0
+    `named` is `touched`, of a write with a pair, else None; `came` is the card as the phone has it, what it did not name as
+    well. Called before the guards, and of a write without a pair before push() asks what they changed: an older copy put
+    right here is no correction that would bring the rest of it in."""
+    was, closed, prev, status = dict(data), v2_outside.CLOSED, stored.get("status"), came.get("status")
     _put_back(data, stored, [f for f in ("reworks", "reworkCount") if f in stored or data.get(f)])
-    rounds, status, prev = _rounds(stored), data.get("status"), stored.get("status")
-    closed, stands = v2_outside.CLOSED, False
     if data.get("_deleted") or stored.get("_deleted") or not isinstance(status, str):
-        pass
-    elif prev in closed and status not in closed and actor["role"] not in MANAGER_ROLES:
-        # A copy from when the job was open. Without a pair, on a card never sent back, it opens it as it always has.
-        stands = prev == "done" and (named is not None or bool(rounds))
-    elif prev in closed and status not in closed:
-        last = said[-1] if said and (named is None or "reworks" in named) else {}
-        # The entry is here already, or it is about a closing that was sent back already, or the copy still has a start or a
-        # finish of a round before: the job was closed again since, and this says nothing of that closing.
-        known = any(last and (e.get("id") == last.get("id") or last.get("closedAt") and e.get("closedAt") == last["closedAt"])
-                    or any(data.get(f) and e.get(f) == data[f] for f in _WORKED) for e in rounds)
-        new, had = bool(last) and not known, int(_number(stored.get("reworkCount")) or 0)
-        if new or count > had:                      # or: the first app writes no entry, and gives no reason
-            rid, why = last.get("id"), last.get("reason")
-            rid = rid[:80] if new and isinstance(rid, str) and not _UNSAFE_ID.search(rid) else ""
-            why = why.strip()[:REWORK_REASON_MAX] if new and isinstance(why, str) else ""
-            if new and not why:
-                return data != was, "sending a job back needs a reason"
-            data["reworks"] = _as_list(stored.get("reworks")) + [dict(
-                {"id": rid or "rw-" + uuid.uuid4().hex[:12], "reason": why, "at": now_ms(), "by": actor["id"],
-                 "from": prev, "crew": _job_crew(stored), "after": _after_photos(stored, data),
-                 "labourHours": stored.get("labourHours")}, **{f: stored.get(f) for f in _CLOSING + _WORKED})]
-            data["reworkCount"] = had + 1
-            data.update(dict.fromkeys(_CLOSING))
-        else:
-            stands = known
-    elif prev not in closed and status in closed:
-        # The closing or the sign-off the job was sent back from, late or in an older copy: nobody closes anything now.
-        f = "closedAt" if status == "done" else "verifiedAt"
-        stands = bool(data.get(f)) and any(e.get(f) == data[f] for e in rounds)
-    if stands:
-        # When the bus went out is the office's too, and the guard would refuse anybody else the whole copy for it.
-        _put_back(data, stored, ("status",) + _CLOSING + (() if actor["role"] in MANAGER_ROLES else ("outAt",)))
+        return data != was, None
+    rounds, had, has = _rounds(stored), _times_back(stored), _times_back(came)
+    manager = actor["role"] in MANAGER_ROLES
+    said = manager and (named is None or "reworks" in named or "reworkCount" in named)
+    made, why_not = _new_rounds(data, stored, came, actor) if said and has > had else ([], None)
+    if why_not:
+        return data != was, why_not
+    if made:
+        data["reworks"], data["reworkCount"] = _as_list(stored.get("reworks")) + made, had + len(made)
+        data.update({f: came.get(f) for f in _STEPS})       # what was done since is this phone's to say, named or not
+        data.update(closedBy=None, verifiedAt=None, verifiedBy=None)
+        data.update({"status": "done"} if status in closed else {"closedAt": None})         # closed again: the guard's to judge
+    elif has < had:
+        # A sign-off is left to the guard, which says that there is nothing closed to sign.
+        if data.get("status") != "verified" or prev in closed or any(e.get("verifiedAt") == data.get("verifiedAt") for e in rounds):
+            _put_back(data, stored, _STEPS)
+        late = _after_photos(stored, data) - _after_photos(stored, {})
+        if late and rounds:
+            data["reworks"] = data["reworks"][:-1] + [dict(rounds[-1], after=(_number(rounds[-1].get("after")) or 0) + late)]
+    elif had and manager and named is not None and "reworks" in named:
+        # Sent back here as well, and somebody else's entry, or this one sent before, stands. What the phone's own took off
+        # is off already; what its person did after it is of this repair.
+        own = {f: came[f] for f in _WORKED if came.get(f) is not None}
+        _put_back(data, stored, _STEPS)
+        if prev not in closed:
+            data.update({f: v for f, v in own.items() if data.get(f) is None})
+            if status in closed:
+                data.update(status="done", closedAt=came.get("closedAt"))
+    elif prev in closed and data.get("status") not in closed:
+        # A copy from when the job was open. On a card never sent back, one without a pair opens it as it always has. When
+        # the bus went out is the office's too, and the guard would refuse anybody else the whole copy for it.
+        if (named is None and had or named is not None and not manager) and (manager or prev == "done"):
+            _put_back(data, stored, ("status",) + _CLOSING + (() if manager else ("outAt",)))
+    elif prev in closed and stored.get("closedAt") and data.get("closedAt") != stored["closedAt"]:
+        # Closed already: a second closing, late, changes nothing of the first, nor of the sign-off it has had since.
+        _put_back(data, stored, _CLOSING if data["status"] == "verified" else ("status",) + _CLOSING)
+    elif prev not in closed and data.get("status") == "done" and any(e.get("closedAt") == data.get("closedAt") for e in rounds):
+        _put_back(data, stored, ("status",) + _CLOSING)             # the very closing it was sent back from
     if _rounds(data):
         for f in _CLOSING + _WORKED:
             if stored.get(f) is None:
@@ -7943,6 +7994,7 @@ def push(records, actor=None):
                 before_guard = _as_compared(store, data)
                 cleared = ()
                 reason = None
+                came = dict(data) if store == "jobcards" else None          # as its phone has it, what it did not name too
                 fixing = store == "buses" and paired and "odoFix" in touched
                 if paired:
                     stored = json.loads(row[1])
@@ -7967,7 +8019,7 @@ def push(records, actor=None):
                 reworked = False
                 if store == "jobcards":
                     reworked, reason = _sent_back(data, existing if isinstance(existing, dict) else {}, actor,
-                                                  touched if paired else None)
+                                                  touched if paired else None, came)
                     if not paired:
                         before_guard = _as_compared(store, data)
                 # Removing a fill, and putting it back, change nothing else of it: from a copy of before somebody's
