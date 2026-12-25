@@ -217,6 +217,25 @@ test('C10: Put back writes _deleted false, the key present, on the fill as the d
   } finally { delete global.DB; }
 });
 
+test('the fill form from a day is diesel on a fixed bus, from the first day of the log to today, with the bill line above Save', () => {
+  global.S.cache = cacheOf(month());
+  const was = global.NextBusAdmin.billLine, asked = [];
+  global.NextBusAdmin.billLine = (ctx, list) => { asked.push(list); return '<p class="k-foot">THE BILL</p>'; };
+  global.NextDieselCal = D;
+  try {
+    const spec = App.registry().sheets.fuelEntry({ from: 'calendar', busId: 'b1', day: '2026-12-03', page: true }, ctxOf(['addFuel', 'editFuelFill']));
+    const h = spec.body;
+    assert.strictEqual(spec.page, true);
+    assert.ok(h.indexOf('data-act="n4Kind"') < 0 && h.indexOf('data-act="n4PickBus"') < 0 && h.indexOf('XX00 AB 0001') > 0, 'diesel, this bus, fixed');
+    assert.ok(/id="n4-day"[^>]*value="2026-12-03"[^>]*min="2026-12-01" max="2026-12-25"/.test(h), (/<input[^>]*n4-day[^>]*>/.exec(h) || [''])[0]);
+    assert.ok(/id="n4-odo"[^>]*value="1000"/.test(h), 'the reading of the fill before that day, not the highest');
+    assert.ok(h.indexOf('THE BILL') > 0 && h.indexOf('THE BILL') < h.indexOf('data-act="n4Save"'), 'the line above Save');
+    assert.strictEqual(asked[0][0].busId, 'b1');
+    delete global.NextBusAdmin.billLine;
+    assert.ok(App.registry().sheets.fuelEntry({ from: 'calendar', busId: 'b1', day: '2026-12-03' }, ctxOf(['addFuel', 'editFuelFill'])).body.indexOf('dc-bill') > 0, 'and it stands without that function');
+  } finally { global.NextBusAdmin.billLine = was; delete global.NextDieselCal; }
+});
+
 test('C13: every word of the calendar has English and Hindi and no emoji', () => {
   const src = fs.readFileSync(path.join(NEXT, 'sheets', 'dieselcal.js'), 'utf8');
   const ids = src.match(/^      (dc\w+|adPl_diesel\w+):/gm).map((x) => x.trim().slice(0, -1));

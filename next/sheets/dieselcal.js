@@ -557,7 +557,8 @@ var NextDieselCal = (function (root) {
       onOpen: function (h) {
         H = h;
         var el = h.el;
-        h.update(html());          // the desk draws a sheet again from its first body, which is stale by then
+        h.renew(html());           // the desk draws a sheet again from its first body, which is stale by then
+        st.said = st.month;
         /* let go of what a sync has since brought, without drawing under the person reading */
         if (!off && root.App && root.App.onData) off = root.App.onData(function () { settle(cacheNow().fuel || [], st.over); });
         K.on(el, 'dcRetry', function () { loadThen(ctx, ['fuel', 'buses'], draw); });

@@ -1742,6 +1742,8 @@ var NextFleet = (function (root) {
           Promise.resolve(ctx.load(['fuel', 'buses'])).then(function () {
             var cur = u.cacheNow(), bus = null;
             (list(cur.buses) || []).forEach(function (x) { if (x.id === form.busId) bus = x; });
+            /* the calendar's bus is fixed on its form: one taken off the register meanwhile gets no more fills */
+            if (cal && !bus) { form.busy = false; var l1 = el.querySelector('[data-act="n4Save"] span'); if (l1) l1.textContent = W.t('n4FlSave'); check(); K.toast(W.t('baGone')); return null; }
             var c2 = bounds(bus, list(cur.fuel) || []); c2.broken = form.kind === 'def' && !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
             var again = judge(c2);
             if (!again.ok) { form.busy = false; var l0 = el.querySelector('[data-act="n4Save"] span'); if (l0) l0.textContent = W.t('n4FlSave'); check(); if (again.again) K.toast(again.again); return null; }
