@@ -1752,8 +1752,8 @@ var NextFleet = (function (root) {
             var at2 = atOf(bus, list(cur.fuel) || [], now); if (at2 !== null) rec.at = at2;
             /* back to the month as soon as the fill is on the device: it does not wait for the store to be read again */
             if (cal) return ctx.write('fuel', rec, { early: function (saved) {
-              var S = root.Sync, offline = false;
-              try { offline = S.info().status === 'offline'; } catch (e) { /* as if online */ }
+              /* the browser's own word, as the other sheets ask it: the sync's status says so only after a try has failed */
+              var offline = !!(root.navigator && root.navigator.onLine === false);
               h.close();
               if (typeof args.onDone === 'function') args.onDone({ kind: 'added', rec: saved });
               K.toast(W.t(offline ? 'shSavedPhone' : 'n4FlSaved'));
