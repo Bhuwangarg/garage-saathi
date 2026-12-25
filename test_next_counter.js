@@ -513,6 +513,34 @@ test('the report is the record v2 writes (driverreports), "Other" when no part w
   assert.ok(has(spec.body, 'Brakes') && has(spec.body, 'Gearbox') && has(spec.body, 'RJ14 PB 8117'));
   assert.ok(has(spec.actions.join(''), 'aria-disabled="true"'));
 });
+/* the tick (saathi-next-follow-up-ui.md section 5): the record carries `unsafe: true` or nothing, never false */
+test('the report form: "not safe to drive" is off until tapped, and the record carries it only while it is on', async () => {
+  for (const presses of [0, 1, 2]) {
+    const sent = [], rows = { drivers: [crew] };
+    const ctx = { user: { id: 'u-d1', role: 'driver' }, now: () => NOW, rows: (n) => rows[n] || [], write: (s, rec) => { sent.push([s, rec]); return Promise.resolve(); } };
+    const spec = reg.sheets.reportProblem(undefined, ctx);
+    assert.ok(/<textarea[\s\S]*aria-pressed="false" type="button" class="k-row[\s\S]*The bus is not safe to drive[\s\S]*The office is told at once/.test(spec.body), 'the row is under the words, off');
+    const listen = {};
+    let box = null;
+    const el = { addEventListener: (t, f) => { listen[t] = f; }, contains: () => true,
+      querySelector: (q) => (q === '#me-unsafe' ? { set outerHTML(v) { box = v; } } : null) };
+    spec.onOpen({ el, close() {} });
+    const press = (act) => {
+      const b = { getAttribute: (a) => (a === 'data-act' ? act : null), closest: () => b, parentElement: null, nextElementSibling: null, classList: { add() {}, remove() {} } };
+      listen.click({ target: b });
+    };
+    listen.input({ target: { id: 'me-what', value: 'no brakes' } });
+    for (let i = 0; i < presses; i++) press('meUnsafe');
+    if (presses) assert.ok(box.indexOf('aria-pressed="' + (presses === 1) + '"') >= 0, box);
+    press('meSend');
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(sent.length, 1);
+    assert.strictEqual(sent[0][0], 'driverreports');
+    assert.strictEqual('unsafe' in sent[0][1], presses === 1, JSON.stringify(sent[0][1]));
+    if (presses === 1) assert.strictEqual(sent[0][1].unsafe, true);
+  }
+});
+
 test('my reports: mine only, newest first, with what became of each', () => {
   const rows = [
     { id: 'r1', by: 'u-d1', category: 'Engine', problem: 'Overheats', at: NOW - 86400000, status: 'open', jobId: null },
