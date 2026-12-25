@@ -52,6 +52,7 @@ var NextCompany = (function (root) {
     coLitres: { en: '{0} L', hi: '{0} ली' },
     coCopy: { en: 'Copy bill', hi: 'बिल कॉपी करें' },
     coCopied: { en: 'Copied', hi: 'कॉपी हो गया' },
+    coShareTitle: { en: 'Bill: {0}', hi: 'बिल: {0}' },
     coCopiedToast: { en: 'Bill copied. Paste it in WhatsApp.', hi: 'बिल कॉपी हुआ। WhatsApp में पेस्ट करें।' },
     coSelect: { en: 'Select it all and copy.', hi: 'सब चुनकर कॉपी करें।' },
     coSave: { en: 'Save the company', hi: 'कंपनी सहेजें' },
@@ -492,7 +493,7 @@ var NextCompany = (function (root) {
             });
           }
           if (typeof nav.share === 'function') {
-            Promise.resolve().then(function () { return nav.share({ title: 'Bill: ' + clean(d.group.label), text: text }); }).then(
+            Promise.resolve().then(function () { return nav.share({ title: W.t('coShareTitle', [clean(d.group.label)]), text: text }); }).then(
               function () { countAct('companyBill:copy'); },
               function (e) { if (e && e.name === 'AbortError') return; clip(); });
           } else clip();

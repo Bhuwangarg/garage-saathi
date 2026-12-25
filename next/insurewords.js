@@ -234,9 +234,13 @@ var InsureWords = (function (root) {
   /* ---------- "somebody else changed that policy first" (spec 2.6) ---------- */
 
   var STALE = 'stale-unresolved';
+  /* what of the garage's settings are the insurers: the list of them, and which policy is whose. The rates and the rest are in
+     the same row (meta|garage), and Sync.refused() says which of its fields were changed. */
+  var INSURERS = { insurers: 1, policyInsurer: 1 };
+  function ofInsurers(r) { return !r.fields || !r.fields.length || r.fields.some(function (f) { return has(INSURERS, String(f).split('/')[0]); }); }
 
   /* Where a refused key belongs: { bus: id, policy: bool } for a bus or one of its policy records, { garage: true } for the
-     insurers, null for anything else (Profile words those). */
+     insurers (the garage's settings, when it was they that were changed: ofInsurers), null for anything else (Profile words those). */
   function keyOf(key) {
     var i = String(key).indexOf('|'), store = i > 0 ? key.slice(0, i) : '', id = i > 0 ? key.slice(i + 1) : '', m;
     if (store === 'buses') return { bus: id, policy: false };
@@ -261,7 +265,7 @@ var InsureWords = (function (root) {
       var r = list[i], at = r && keyOf(r.key);
       if (!at) continue;
       if (r.by && me && r.by !== me) continue;
-      if (at.garage) { groups.push({ garage: true, keys: [r.key], stale: r.reason === STALE, reason: r.reason }); continue; }
+      if (at.garage) { if (ofInsurers(r)) groups.push({ garage: true, keys: [r.key], stale: r.reason === STALE, reason: r.reason }); continue; }
       g = byBus[at.bus];
       if (!g) { g = byBus[at.bus] = { busId: at.bus, keys: [], bus: false, policy: false, stale: true, reason: r.reason }; groups.push(g); }
       g.keys.push(r.key);

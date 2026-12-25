@@ -386,6 +386,9 @@ test('Copy bill: the share sheet when there is one, and the person cancelling sa
     assert(/^Mahalaxmi Travels\nBill for Rathore Travels/.test(shared[0].text));
     assert.strictEqual(clip.length, 0);
     assert.strictEqual(toasts.length, 0, 'the share sheet was the feedback');
+    W.setLang('hi');
+    try { f.tap('coCopy'); await tick(); } finally { W.setLang('en'); }
+    assert.strictEqual(shared[1].title, 'बिल: Rathore Travels', 'the title in the person\'s language');
   });
   const clip2 = [];
   await withNav({ share: async () => { const x = new Error('cancelled'); x.name = 'AbortError'; throw x; }, clipboard: { writeText: async (t) => { clip2.push(t); } } }, async (toasts) => {

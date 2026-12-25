@@ -105,6 +105,8 @@ var NextChangelog = (function (root) {
     clEdit: { en: '{0} changed {1}', hi: '{0} ने बदला: {1}' },
     clDelete: { en: '{0} deleted {1}', hi: '{0} ने हटाया: {1}' },
     clRestore: { en: '{0} restored {1}', hi: '{0} ने वापस जोड़ा: {1}' },
+    clRemove: { en: '{0} removed {1}', hi: '{0} ने हटाया: {1}' },
+    clPutBack: { en: '{0} put back {1}', hi: '{0} वापस लाए: {1}' },
     clGone: { en: 'A login that is gone', hi: 'हटाया हुआ लॉगिन' },
     clMoreF: { en: '+{0} more', hi: '+{0} और' },
     clNone: { en: 'No changes yet', hi: 'अभी कोई बदलाव नहीं' },
@@ -330,11 +332,14 @@ var NextChangelog = (function (root) {
   /* ===== Drawing =========================================================================================== */
 
   var ACTION = { add: 'clAdd', edit: 'clEdit', delete: 'clDelete', restore: 'clRestore' };
+  /* a fill is Removed and Put back in the diesel calendar (dieselcal.js dcRemovedHead, dcPutBack), and here in the same words */
+  var FILL = { delete: 'clRemove', restore: 'clPutBack' };
 
   /* the row for one change: title, up to three field pairs, the time; tapped open, every field on a line of its own */
   function rowFor(row, c, open) {
     var K1 = K(), keys = keysOf(row), side = row.action === 'add' || row.action === 'delete' || row.action === 'restore';
-    var title = W.t(ACTION[row.action] || 'clEdit', [whoOf(row, c), thingText(row, c)]);
+    var said = (row.store === 'fuel' || row.store === 'def') && FILL[row.action];
+    var title = W.t(said || ACTION[row.action] || 'clEdit', [whoOf(row, c), thingText(row, c)]);
     function pair(k) {
       var p = arr(row.fields[k]);
       return pairText(k, p, c, side && (blank(p[0]) || blank(p[1]) || (Array.isArray(p[0]) && (!p[0].length || !arr(p[1]).length))));

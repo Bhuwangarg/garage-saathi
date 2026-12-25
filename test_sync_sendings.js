@@ -28,7 +28,8 @@
  *   8  saved after the device's clock was put back: what nobody else has changed goes through, however it was saved, and
  *      so does the next save of it after an answer was lost, and one made after an answer that was long on its way
  *   9  a change the server refuses: what somebody else changed on the record is on the phone under it, also when their
- *      copy had come down while the change was still on its way, and was left for the push
+ *      copy had come down while the change was still on its way, and was left for the push; a refused setting of the
+ *      garage says which one it was
  *  10  a bus's papers are one field and many things: two people who put two different ones right both keep what they
  *      typed, whoever is sent last, with an answer lost in between, and from a page of the version before; the same for
  *      a crew member's, which are a map by kind, also one too big to be kept by its words
@@ -620,6 +621,22 @@ CASES.push(['9d and a copy with nothing new in it is not asked for again', async
   check('the ones the changes were made on came down again, and were not put down to be read once more', noted === null, J(noted));
   await holds(w, 'the changes went', 'jobcards', 'j1', { priority: 'high' });
   await holds(w, 'both', 'parts', 'p1', { minQty: 7 });
+  await w.close();
+}]);
+
+/* The rates, the lists, the insurers: one row, so its key does not say which of them was not saved (next/insurewords.js). */
+CASES.push(['9e a refused setting says which one it was', async () => {
+  const [w, m1] = await garage('u-m1');
+  await w.seed('u-own', [['meta', 'garage', { key: 'garage', dieselRate: 90, insurers: [] }]]);
+  await w.run(65000);
+  await m1.save('meta', 'garage', { dieselRate: 91 });
+  await w.settle();
+  const one = m1.refused()['meta|garage'], said = m1.Sync.refused().find((r) => r.key === 'meta|garage');
+  check('the refusal names the setting this device had changed, and no value of it', !!one && J(one.fields) === '["dieselRate"]' && !!said && J(said.fields) === '["dieselRate"]', J([one, said]));
+  await m1.save('parts', 'p1', { rack: 'Z9' });
+  await w.settle();
+  const part = m1.Sync.refused().find((r) => r.key === 'parts|p1');
+  check('of any other record its key says enough', !!part && part.fields === null, J(m1.Sync.refused()));
   await w.close();
 }]);
 

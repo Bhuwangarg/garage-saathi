@@ -1219,7 +1219,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       const i = k.indexOf('|');
       const q = quarantine[k] || {};
       return { key: k, store: i > 0 ? k.slice(0, i) : '', id: i > 0 ? k.slice(i + 1) : k,
-               reason: q.reason || 'refused', status: q.status || 0, at: q.at || 0, by: outboxBy[k] || by[k] || '' };
+               reason: q.reason || 'refused', status: q.status || 0, at: q.at || 0, by: outboxBy[k] || by[k] || '', fields: q.fields || null };
     }).sort((a, b) => (b.at || 0) - (a.at || 0));
   }
   // Send this one again: off the refused list, on the "to send" list (an older build took a lone refusal off it).
@@ -2455,6 +2455,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const settled = (key) => (writeSeq.get(key) || 0) === readAt.get(key), began = look();
     const sentAs = new Map();                  // key -> the record as it went, for onServer below
     const refusedOf = (key) => { const rec = sentAs.get(key); return (rec && rec.updatedAt) || 0; };     // see replaced()
+    /* The rates, the lists and the insurers are one row (`meta|garage`), so its key does not say what was not saved: the names
+     * of the fields this device had changed are kept with the refusal (refused(); next/insurewords.js). Names, no values. */
+    const namedIn = (key) => { const rec = sentAs.get(key); return rec && rec.store === 'meta' && Array.isArray(rec.touched) ? { fields: rec.touched.slice() } : {}; };
     /* A RECORD THE SERVER TOOK WHILE IT WAS SAVED AGAIN HERE stays on the list (writeSeq), and the change still owed
      * now sits on the copy that went, not on the one it was first made on (server bug D2). Its base is moved to that
      * copy: left where it was, the next push would tell the server this device had never seen its own write, and a
@@ -2649,7 +2652,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
           // is the one case a person is told about — with a reason and a Retry
           // (clearQuarantine), never with a question about a clock.
           readRefused();
-          quarantine[key] = { at: Date.now(), status: 409, reason: 'stale-unresolved', of: refusedOf(key) };
+          quarantine[key] = Object.assign({ at: Date.now(), status: 409, reason: 'stale-unresolved', of: refusedOf(key) }, namedIn(key));
           saveQuarantine();
           if (staleRounds[key] !== undefined) { delete staleRounds[key]; saveStaleRounds(); }
           refusals.push('stale-unresolved');
@@ -2658,7 +2661,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         // Saved again while this push was out (writeSeq): that newer version is the one tried next tick, and judged.
         readRefused();
         if (!settled(key)) continue;
-        quarantine[key] = { at: Date.now(), status: 403, reason: r.reason || '', of: refusedOf(key) };
+        quarantine[key] = Object.assign({ at: Date.now(), status: 403, reason: r.reason || '', of: refusedOf(key) }, namedIn(key));
         saveQuarantine();
         refusals.push(r.reason || 'refused');
       }
@@ -2719,7 +2722,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         let why = '';
         try { why = ((await one.json()) || {}).error || ''; } catch (e) { /* no body */ }
         readRefused();
-        quarantine[key] = { at: Date.now(), status: one.status, reason: why };
+        quarantine[key] = Object.assign({ at: Date.now(), status: one.status, reason: why }, namedIn(key));
         saveQuarantine();
         dropKey(key); saveOutbox(readNow);
         if (cbRefused) cbRefused(1, [why || ('server said ' + one.status)]);

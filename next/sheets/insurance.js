@@ -83,6 +83,7 @@ var NextInsuranceSheets = (function (root) {
     poSave: { en: 'Save', hi: 'सेव करें' },
     poRenewed: { en: 'Saved: {reg} insured to {date}', hi: 'सेव हुई: {reg} का बीमा {date} तक' },
     poCorrected: { en: 'Corrected', hi: 'ठीक हो गया' },
+    poInsLost: { en: '{reg}: the policy is saved, its insurer is not. Open the policy, press Correct a mistake and choose it again.', hi: '{reg}: पॉलिसी सेव हो गई, बीमा कंपनी नहीं हुई। पॉलिसी खोलिए, गलती ठीक कीजिए दबाइए और उसे फिर से चुनिए।' },
     poRenew: { en: 'Renew', hi: 'रिन्यू करें' },
     poAdd: { en: 'Add the policy', hi: 'पॉलिसी जोड़ें' },
     poInForce: { en: 'Policy in force', hi: 'चालू पॉलिसी' },
@@ -535,7 +536,8 @@ var NextInsuranceSheets = (function (root) {
         return null;
       }
       return Promise.resolve(ctx.load(['buses', 'policies', 'meta'])).then(function () {
-        toastSaved(ctx, mode === 'correct' ? W.t('poCorrected') : IW().say('poRenewed', { reg: f.reg, date: IW().day(vals.expiry) }));
+        if (r.insurerLost) K.toast(W.t('poInsLost', { reg: f.reg }));
+        else toastSaved(ctx, mode === 'correct' ? W.t('poCorrected') : IW().say('poRenewed', { reg: f.reg, date: IW().day(vals.expiry) }));
         h.close();
         ctx.redraw();
       });
@@ -1117,6 +1119,7 @@ var NextInsuranceSheets = (function (root) {
         w.tally.saved++;
         w.left[id] = true;
         w.line = W.t('poSavedLine', { reg: reg });
+        if (r.insurerLost) K.toast(W.t('poInsLost', { reg: reg }));
         w.carried = carryFrom(vals, reg);
         follow(vals, reg);
         return advance();
