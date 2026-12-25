@@ -403,6 +403,7 @@ check('the desk: bus list, then the month in the pane with its way back; C17 the
   must(m.chosen === 10 && m.rows.length === 1, 'the month as it was left: ' + json(m));
   /* C14: typing in the form, then Back to the calendar, asks first */
   await openFill(p, 'f-d10');
+  must(await p.evaluate((f) => { const r = document.querySelector(f + ' [data-act="baSave"]').getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; }, FORM), 'C6: Save the change is outside the window on the desk');
   await p.type(FORM + ' #n4-lit', '1');
   await p.click('.dk-detail [data-act="dkBack"]');
   await p.waitForSelector('.k-dlg-ok', { timeout: 3000 }).catch(() => { throw new Error('C14: Back threw the typing away without asking'); });
