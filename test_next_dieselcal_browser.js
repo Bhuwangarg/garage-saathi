@@ -1,10 +1,10 @@
 /* The diesel calendar (next/sheets/dieselcal.js) pressed as a person presses it, in a real Chrome against the real
  * server: the crew manager on a phone at 360x740 and at the office PC (the phone layout in a 600px sheet), the owner and
- * the supervisor on the desk. Spec: saathi-next-diesel-calendar-ui.md, checks C1, C2 without the correction form's own
- * save, C5, C6, C12, C16 up to the form, C17, C18, and Add on a day from the tap to the stored record.
+ * the supervisor on the desk. Spec: saathi-next-diesel-calendar-ui.md, checks C2 to C6, C12, C14 to C18, Add on a day
+ * from the tap to the stored record, and the whole clean-up of one bus's month by two people, read back by the owner.
  *
- * The form that corrects a fill has its own suite; here it is only opened and left, so this holds whether it opens as
- * a page or as a sheet. Keys are given to the page as events (next_cdp.js types no arrows), and Enter as the click the
+ * What each kind of correction writes is test_next_fueledit_browser.js's; here it is the way from the month to the form
+ * and back, and what the server holds at the end of a job. Keys are given to the page as events (next_cdp.js types no arrows), and Enter as the click the
  * browser makes of it.
  *
  * Run: node test_next_dieselcal_browser.js
@@ -43,6 +43,19 @@ fill("f-d18a", "b-cal-1", 18, 100, 101500)
 fill("f-d18b", "b-cal-1", 18, 100, 101500, at=on(18, 13))
 fill("f-d22", "b-cal-1", 22, 40, 0, noKm=True)
 fill("f-gone", "b-cal-1", 6, 55, 0, noKm=True, _deleted=True)
+# the walk: one bus's month with a wrong reading, a wrong day, a fill of another bus and one typed twice; day 27 was never typed
+for bid, reg in (("b-cal-4", "XX00 CC 0404"), ("b-cal-5", "XX00 CC 0405")):
+    rec("buses", bid, {"regNo": reg, "model": "Test Coach", "status": "active", "odometer": 100, "company": "Test Company"})
+fill("f-wa", "b-cal-4", 3, 200, 200000)
+fill("f-wb", "b-cal-4", 7, 200, 206000)
+fill("f-wc", "b-cal-4", 11, 200, 201200)
+fill("f-wd", "b-cal-4", 15, 180, 201800)
+fill("f-wx", "b-cal-4", 17, 90, 500300)
+fill("f-we", "b-cal-4", 20, 200, 202400)
+fill("f-wf", "b-cal-4", 24, 190, 203000)
+fill("f-wg", "b-cal-4", 24, 190, 203000, at=on(24, 13), loggedAt=on(24, 13))
+fill("f-va", "b-cal-5", 5, 100, 500000)
+fill("f-vb", "b-cal-5", 25, 100, 500900)
 # a bus whose last two readings run backwards: it is listed under Readings to check
 rec("fuel", "f-c1", {"busId": "b-cal-3", "litres": 100, "cost": 9000, "odometer": 50000, "full": True, "at": now - 2 * DAY, "by": "u-sup"}, at=now - 2 * DAY)
 rec("fuel", "f-c2", {"busId": "b-cal-3", "litres": 100, "cost": 9000, "odometer": 49000, "full": True, "at": now - DAY, "by": "u-sup"}, at=now - DAY)
@@ -83,6 +96,35 @@ async function fresh(uid, vp, lang) {
   if (lang) await p.evaluate((l) => { W.setLang(l); Session.redraw(); return true; }, lang);
   await sleep(700);
   return { ctx, p, errors };
+}
+/* every toast, as it is put up */
+const toasts = async (p) => p.evaluate(() => window.__toasts || null);
+const listen = (p) => p.evaluate(() => { window.__toasts = []; const was = Kit.toast; Kit.toast = function (m) { window.__toasts.push(String(m)); return was.apply(this, arguments); }; return true; });
+/* the device has another person's change before this one acts on it */
+const pull = (p, id, done, arg) => until(p, (a) => { Sync.tick(); return DB._rawGet('fuel', a.id).then((r) => !!r && new Function('r', 'a', 'return ' + a.done)(r, a.arg) && Cache.load(['fuel']).then(() => true)); },
+  { id, done, arg: arg === undefined ? null : arg }, 'the device never got the change to ' + id, 30000);
+const FORM = '[data-sheet="fuelEdit"]';
+/* a value set as a person leaves it: typed, then the box left (a date box takes no typed text from a script) */
+const put = (p, box, value) => p.evaluate((a) => { const e = document.querySelector(a.s); e.value = a.v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); return true; }, { s: box, v: String(value) });
+async function openFill(p, id) {
+  await p.click(CAL + ' [data-act="dcFill"][data-args="' + id + '"]');
+  await top(p, 'fuelEdit');
+}
+/* Save, and the month is back */
+async function saveForm(p) {
+  await p.click(FORM + ' [data-act="baSave"]');
+  await until(p, (f) => !document.querySelector(f), FORM, async () => 'the form stays after Save: ' + await text(p, FORM + ' .k-sheet-act'));
+  await top(p, 'dieselCal');
+}
+async function removeFill(p) {
+  await p.click(FORM + ' [data-act="dcRemove"]');
+  await p.waitForSelector('.k-dlg-ok');
+  await sleep(350);
+  const q = await p.evaluate(() => document.querySelector('.k-dlg-ok').closest('.k-dialog-act').parentNode.textContent);
+  await p.click('.k-dlg-ok');
+  await until(p, (f) => !document.querySelector(f), FORM, 'the form stays after Remove');
+  await top(p, 'dieselCal');
+  return q;
 }
 async function until(p, fn, arg, why, ms) {
   try { await p.waitForFunction(fn, arg, { timeout: ms || 6000 }); } catch (e) { throw new Error(typeof why === 'function' ? await why() : why); }
@@ -133,7 +175,7 @@ async function lastMonth(p, d) {
   await p.click(CAL + ' [data-act="dcMonth"][data-args="-1"]');
   if (d) await p.click(cell(d));
 }
-const usage = (p, name) => p.evaluate((n) => Object.values(App._usage.queue()).reduce((s, q) => s + (q.screens[n] || 0), 0), name);
+const usage = (p, name, bucket) => p.evaluate((a) => Object.values(App._usage.queue()).reduce((s, q) => s + (q[a.b][a.n] || 0), 0), { n: name, b: bucket || 'screens' });
 
 /* ================================================================= the phone */
 
@@ -162,14 +204,22 @@ check('the Fuel page leads to the bus list and a bus to its month: figures, mark
   await shot(p, 'phone-copy');
   /* C2: the form over the month, then Back: the same day and the same scroll, and never three sheets */
   await p.click(cell(6));
+  const scroll = () => p.evaluate((c) => document.querySelector(c + ' .k-sheet-body').scrollTop, '.k-sheet' + CAL);
+  await p.evaluate((c) => { document.querySelector(c + ' .k-sheet-body').scrollTop = 60; return true; }, '.k-sheet' + CAL);
   await p.click(CAL + ' [data-act="dcFill"]');
   await top(p, 'fuelEdit');
-  must(await p.evaluate(() => document.querySelectorAll('.k-sheet:not(.k-page)').length) <= 2, 'three sheets on screen');
+  await sleep(400);
+  const was = await scroll();      // read under the form: the press itself may have scrolled the row into reach
+  const two = await p.evaluate(() => ({ full: document.querySelectorAll('.k-sheet:not(.k-page)').length, page: document.querySelectorAll('.k-sheet.k-page[data-sheet="fuelEdit"]').length,
+    covered: document.querySelector('.k-sheet[data-sheet="dieselCal"]').hasAttribute('inert'),
+    /* what a finger lands on, down the middle of the screen */
+    hit: [200, 400, 600].every((y) => !!document.elementFromPoint(180, y).closest('.k-sheet.k-page')) }));
+  must(two.full <= 2 && two.page === 1 && two.covered && two.hit, 'C2: the form is not the one page on top: ' + json(two));
   await p.evaluate(() => { history.back(); return true; });
   await top(p, 'dieselCal');
   await until(p, () => !document.querySelector('[data-sheet="fuelEdit"]'), null, 'the form did not leave');
   m = await month(p);
-  must(m.chosen === 6 && m.rows.length === 1, 'back on the day it was: ' + json(m));
+  must(was > 0 && m.chosen === 6 && m.rows.length === 1 && await scroll() === was, 'back on the day and the scroll it was: ' + json([m, was, await scroll()]));
   must(!(await cut(p, CAL)).length, 'cut: ' + json(await cut(p, CAL)));
 });
 
@@ -237,7 +287,7 @@ check('a removed fill is listed on its day, and Put back brings it to the server
 check('a row under Readings to check opens that bus\'s month at the day, and the bus sheet opens it as its second sheet', 'cm', PHONE, async (t) => {
   const p = t.p;
   await p.click('.k-tab[data-args="diesel"]');
-  await p.click('#screen [data-act="n4Cal"]');
+  await p.click('#screen [data-act="n4Cal"][data-args^="b-cal-3|"]');
   await top(p, 'dieselCal');
   const y = new Date(Date.now() - 86400000);
   let m = await month(p);
@@ -302,6 +352,27 @@ for (const lang of ['', 'hi']) {
     await shot(p, 'office-620' + (lang ? '-hi' : ''));
   });
 }
+for (const lang of ['', 'hi']) {
+  check('C6 and C5: at 1366x620, ' + (lang || 'en') + ', the form\'s Save is in the window and the form and its Remove question are not cut', 'cm', { width: 1366, height: 620 }, async (t) => {
+    const p = t.p;
+    if (lang) await p.evaluate(() => { W.setLang('hi'); Session.redraw(); return true; });
+    await openFromFuel(p);
+    await openBus(p, 'b-cal-1');
+    await lastMonth(p, 6);
+    await openFill(p, 'f-d6');
+    await sleep(400);
+    const save = await p.evaluate((f) => { const r = document.querySelector(f + ' [data-act="baSave"]').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: innerHeight }; }, FORM);
+    must(save.top >= 0 && save.bottom <= save.h && save.bottom > save.top, 'Save is outside the window: ' + json(save));
+    must(!(await cut(p, FORM)).length, 'form: ' + json(await cut(p, FORM)));
+    must(!!(await p.$('.k-pageback')), 'no way back row');
+    await shot(p, 'office-form' + (lang ? '-hi' : ''));
+    await p.click(FORM + ' [data-act="dcRemove"]');
+    await p.waitForSelector('.k-dlg-ok');
+    await sleep(350);
+    must(!(await cut(p, '.k-dialog')).length, 'question: ' + json(await cut(p, '.k-dialog')));
+    await shot(p, 'office-remove' + (lang ? '-hi' : ''));
+  });
+}
 
 /* ================================================================= the desk */
 
@@ -330,6 +401,35 @@ check('the desk: bus list, then the month in the pane with its way back; C17 the
   await top(p, 'dieselCal');
   m = await month(p);
   must(m.chosen === 10 && m.rows.length === 1, 'the month as it was left: ' + json(m));
+  /* C14: typing in the form, then Back to the calendar, asks first */
+  await openFill(p, 'f-d10');
+  await p.type(FORM + ' #n4-lit', '1');
+  await p.click('.dk-detail [data-act="dkBack"]');
+  await p.waitForSelector('.k-dlg-ok', { timeout: 3000 }).catch(() => { throw new Error('C14: Back threw the typing away without asking'); });
+  await sleep(350);
+  await p.click('.k-dlg-b[data-v="0"]');
+  await sleep(350);
+  must(!!(await p.$(FORM + ' #n4-lit')), 'Keep editing did not keep the form');
+  await p.click('.dk-detail [data-act="dkBack"]');
+  await p.waitForSelector('.k-dlg-ok');
+  await sleep(350);
+  await p.click('.k-dlg-ok');
+  await top(p, 'dieselCal');
+  /* C16: from the keyboard alone, a new reading that is out of order, Save twice, and the cursor on the fill's row */
+  await p.evaluate((s) => { document.querySelector(s).focus(); return true; }, sel());
+  await p.evaluate(() => { document.activeElement.click(); return true; });
+  await p.evaluate(() => { document.activeElement.click(); return true; });
+  await top(p, 'fuelEdit');
+  await p.evaluate((f) => { const e = document.querySelector(f + ' #n4-odo'); e.focus(); e.select(); return true; }, FORM);
+  await p.keys('100200');
+  const enter = () => p.evaluate((f) => { const b = document.querySelector(f + ' [data-act="baSave"]'); b.focus(); b.click(); return true; }, FORM);
+  await enter();
+  await sleep(600);
+  must(!!(await p.$(FORM)) && K.srvRec('fuel', 'f-d10').odometer === 100300, 'saved on one tap');
+  await enter();
+  await top(p, 'dieselCal');
+  await K.srvWait('the reading', () => K.srvRec('fuel', 'f-d10').odometer === 100200 || null);
+  must(json((await focused(p)).slice(0, 2)) === json(['dcFill', 'f-d10']), 'C16: the cursor is not on the fill\'s row: ' + json(await focused(p)));
   await key(p, sel(), 'PageDown');
   must((await month(p)).chosen === new Date().getDate(), 'PageDown to this month, today');
 });
@@ -352,6 +452,196 @@ check('the desk: a fill added from the pane lands on its day, and the pane is ne
   must(m.chosen === 26 && m.rows.length === 1 && /60 L · ₹0 · 1,01,800 km/.test(m.rows[0]), 'the fill\'s day: ' + json(m));
   await K.srvWait('the fill', () => K.srvRows('fuel').filter((r) => r.litres === 60)[0]);
   await shot(p, 'desk-added');
+});
+
+/* ================================================================= the other ways in, and the whole job */
+
+check('C15: typing a bus number in the list, then closing it, asks nothing', 'cm', PHONE, async (t) => {
+  const p = t.p;
+  await openFromFuel(p);
+  await p.type('#dc-q', '04');
+  await p.click('[data-sheet="dieselBus"] .k-close');
+  await sleep(500);
+  must(!(await p.$('.k-dialog')), 'it asked before closing a search');
+  must(!(await p.$('.k-sheet')), 'the list did not close');
+});
+
+check('C3 and C4: a save from Readings to check and from the bus sheet lands on the fill with its new figures, before the store is read again, and is counted (C12)', 'cm', PHONE, async (t) => {
+  const p = t.p;
+  const lands = async (litres, what) => {
+    await openFill(p, 'f-c2');
+    await put(p, FORM + ' #n4-lit', litres);
+    /* from here on the store takes 6 seconds to read: the month must not wait for it */
+    await p.evaluate(() => {
+      window.__wrote = false;
+      if (window.__slow) return true;
+      window.__slow = true;
+      const put = DB.put, load = Cache.load;
+      DB.put = function (s) { if (s === 'fuel') window.__wrote = true; return put.apply(this, arguments); };
+      Cache.load = function (n) { const self = this; return new Promise((go) => setTimeout(go, window.__wrote ? 6000 : 0)).then(() => load.call(self, n)); };
+      return true;
+    });
+    const from = Date.now();
+    await p.click(FORM + ' [data-act="baSave"]');
+    /* a reading below the one before it was left alone, so there is no second tap */
+    await until(p, (a) => !document.querySelector(a.f) && Array.from(document.querySelectorAll(a.c + ' [data-act="dcFill"]')).some((e) => e.innerText.indexOf(a.l + ' L') === 0),
+      { f: FORM, c: CAL, l: String(litres) }, what + ': the month did not show the new litres in time', 4000);
+    must(Date.now() - from < 4000, 'C4: the month waited for the store: ' + (Date.now() - from));
+    must(json((await focused(p)).slice(0, 2)) === json(['dcFill', 'f-c2']), what + ': the cursor is not on the fill: ' + json(await focused(p)));
+    await K.srvWait('the litres', () => K.srvRec('fuel', 'f-c2').litres === litres || null);
+  };
+  await p.click('.k-tab[data-args="diesel"]');
+  await p.click('#screen [data-act="n4Cal"][data-args^="b-cal-3|"]');
+  await top(p, 'dieselCal');
+  await lands(111, 'from Readings to check');
+  await until(p, () => (NextToday.util.cacheNow().fuel || []).some((f) => f.id === 'f-c2' && f.litres === 111), null, 'the slow read never came', 12000);
+  must(await usage(p, 'n:fuelEdit:save', 'acts') === 1, 'C12: a correction is not counted');
+  await p.click(CAL + ' .k-close');
+  await until(p, () => !document.querySelector('.k-sheet'), null, 'the sheet did not close', 12000);
+  await p.evaluate(() => { App.sheet('bus', { id: 'b-cal-3' }); return true; });
+  await top(p, 'bus');
+  await p.click('[data-sheet="bus"] [data-control="cal-month"]');
+  await top(p, 'dieselCal');
+  await p.click(CAL + ' [data-act="dcDay"][data-args="' + await p.evaluate(() => NextDieselCal.dayKey(Date.now() - 86400000)) + '"]');
+  await lands(112, 'from the bus sheet');
+  must(await p.evaluate(() => document.querySelectorAll('.k-sheet').length) === 2, 'the calendar is not the second sheet');
+});
+
+check('the whole job: the crew manager and a supervisor put one bus\'s month right, part of it with no signal, and the owner reads every change', 'cm', PHONE, async (t) => {
+  const p = t.p;
+  const sup = await fresh('u-sup', DESK);
+  const bill = 'This changes Test Company\'s bill for ' + PM.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) + '. The office tells them.';
+  const srv = (id) => K.srvRec('fuel', id);
+  const onServer = (what, id, done) => K.srvWait(what, () => { const r = srv(id); return r && done(r) ? r : null; }, 30000);
+  const rowsOn = async (q, d) => { await q.click(cell(d)); return (await month(q)).rows; };
+  try {
+    const d = sup.p;
+    await listen(p);
+    await openFromFuel(p);
+    await openBus(p, 'b-cal-4');
+    await lastMonth(p, 7);
+
+    /* 1. a wrong reading (the crew manager) */
+    await openFill(p, 'f-wb');
+    must((await text(p, FORM + ' #ba-bill')).indexOf(bill) >= 0, 'no line about the bill on the form: ' + await text(p, FORM + ' #ba-bill'));
+    await put(p, FORM + ' #n4-odo', '200600');
+    await saveForm(p);
+    let m = await month(p);
+    must(m.chosen === 7 && /2,00,600 km/.test(m.rows[0]), 'back on the fill with its new reading: ' + json(m));
+    await onServer('the reading', 'f-wb', (r) => r.odometer === 200600);
+
+    /* 2. a fill of another bus (the crew manager): it leaves this month, and the day stays */
+    await p.click(cell(17));
+    await openFill(p, 'f-wx');
+    await p.click(FORM + ' [data-act="dcPickBus"]');
+    await p.waitForSelector(FORM + ' #fl-ip-q');
+    await p.click(FORM + ' [data-act="ipPick"][data-args="b-cal-5"]');
+    await p.waitForSelector(FORM + ' #n4-day');
+    await saveForm(p);
+    m = await month(p);
+    must(m.chosen === 17 && !m.rows.length, 'the moved fill is still on this bus: ' + json(m));
+    must((await toasts(p)).indexOf('Fill moved to XX00 CC 0405') >= 0, 'no "Fill moved to": ' + json(await toasts(p)));
+    await onServer('the bus', 'f-wx', (r) => r.busId === 'b-cal-5');
+
+    /* 3. a wrong day (the supervisor, on the desk); the pane is never empty on the way back */
+    await pull(d, 'f-wx', 'r.busId === a', 'b-cal-5');
+    await openFromFuel(d);
+    await openBus(d, 'b-cal-4');
+    await lastMonth(d, 15);
+    await openFill(d, 'f-wd');
+    await put(d, FORM + ' #n4-day', day(16));
+    await d.evaluate(() => { window.__empty = 0; const see = () => { if (!document.querySelector('.dk-detail .dk-d')) window.__empty++; }; new MutationObserver(see).observe(document.querySelector('.dk-detail'), { childList: true }); return true; });
+    await saveForm(d);
+    m = await month(d);
+    must(m.chosen === 16 && m.rows.length === 1 && /180 L/.test(m.rows[0]), 'the month on the new day: ' + json(m));
+    must(await d.evaluate(() => window.__empty) === 0, 'C3: the pane was empty');
+    await onServer('the day', 'f-wd', (r) => new Date(r.at).getDate() === 16);
+
+    /* 4. no signal for the crew manager: the fill nobody typed is added, and one of the two typed twice is removed */
+    await p.setOffline(true);
+    await p.click(cell(27));
+    await p.click(CAL + ' [data-act="dcAdd"]');
+    await top(p, 'fuelEntry');
+    const F = '[data-sheet="fuelEntry"]';
+    await p.type(F + ' #n4-lit', '170');
+    await p.clear(F + ' #n4-odo');
+    await p.type(F + ' #n4-odo', '203600');
+    must((await text(p, F + ' #dc-bill')).indexOf(bill) >= 0, 'no line about the bill on Add: ' + await text(p, F + ' #dc-bill'));
+    await p.click(F + ' [data-act="n4Save"]');
+    await until(p, (f) => !document.querySelector(f), F, 'the form stays after Save with no signal');
+    m = await month(p);
+    must(m.chosen === 27 && m.rows.length === 1 && /170 L/.test(m.rows[0]) && /Not sent yet/.test(m.rows[0]), 'the added fill, waiting: ' + json(m));
+    must((await toasts(p)).some((x) => /Saved on this phone/.test(x)), 'no offline toast: ' + json(await toasts(p)));
+    must((await rowsOn(p, 24)).length === 2, 'the two typed twice');
+    await openFill(p, 'f-wg');
+    const q = await removeFill(p);
+    must(q.indexOf(bill) >= 0, 'no line about the bill in the Remove question: ' + q);
+    m = await month(p);
+    must(m.chosen === 24 && m.rows.length === 1 && /Removed/.test(await text(p, CAL + ' .dc-gone')), 'removed, and listed: ' + json(m));
+    must(!srv('f-wg')._deleted && !K.srvRows('fuel').some((r) => r.litres === 170), 'something went with no signal');
+    await p.setOffline(false);
+    await p.evaluate(() => { Sync.tick(); return true; });
+    await onServer('the removal', 'f-wg', (r) => r._deleted === true);
+    const added = await K.srvWait('the added fill', () => K.srvRows('fuel').filter((r) => r.litres === 170)[0], 30000);
+
+    /* 5. the supervisor puts it back, looks, and removes it after all */
+    await pull(d, 'f-wg', 'r._deleted === true');
+    await pull(d, added.id, '!r._deleted');
+    await openFromFuel(d);
+    await openBus(d, 'b-cal-4');
+    await lastMonth(d, 24);
+    await until(d, () => !!document.querySelector('[data-act="dcPutBack"]'), null, 'the removed fill is not listed to the supervisor');
+    await d.click(CAL + ' [data-act="dcPutBack"]');
+    await onServer('the fill put back', 'f-wg', (r) => r._deleted === false);
+    await until(d, () => document.querySelectorAll('[data-act="dcFill"]').length === 2, null, 'the fill put back is not on its day');
+    await openFill(d, 'f-wg');
+    await removeFill(d);
+    await onServer('the second removal', 'f-wg', (r) => r._deleted === true);
+    m = await month(d);
+    must(m.chosen === 24 && m.rows.length === 1 && !m.marked.length, 'nothing left to check: ' + json(m));
+
+    /* what the server holds: the fills and the litres, exactly */
+    const held = (bus) => K.srvRows('fuel').filter((r) => r.busId === bus && !r._deleted);
+    const sum = (rows) => rows.reduce((a, r) => a + r.litres, 0);
+    const four = held('b-cal-4').sort((a, b) => a.at - b.at), five = held('b-cal-5');
+    must(json(four.map((r) => [new Date(r.at).getDate(), r.litres, r.odometer])) === json([[3, 200, 200000], [7, 200, 200600], [11, 200, 201200], [16, 180, 201800], [20, 200, 202400], [24, 190, 203000], [27, 170, 203600]]), 'the bus: ' + json(four));
+    must(four.length === 7 && sum(four) === 1340 && five.length === 3 && sum(five) === 290, json([four.length, sum(four), five.length, sum(five)]));
+
+    /* the owner reads every change in the change log */
+    const own = await fresh('u-owner', PHONE);
+    try {
+      const o = own.p;
+      await o.click('[data-act="profile"]');
+      await top(o, 'profile');
+      await sleep(400);
+      await o.click('[data-control="profile-changelog"]');
+      await top(o, 'changes');
+      await until(o, () => document.querySelectorAll('[data-act="clRow"]').length > 5, null, 'the change log did not come', 20000);
+      const ids = await o.evaluate(() => Array.from(document.querySelectorAll('[data-act="clRow"]')).map((e) => e.getAttribute('data-args')));
+      const lines = [];
+      for (const id of ids) {
+        const sel = '[data-act="clRow"][data-args="' + id + '"]';
+        const line = await o.evaluate((s) => document.querySelector(s).innerText.replace(/\s+/g, ' '), sel);
+        if (!/diesel fill XX00 CC 040[45]/.test(line) || /^Owner|\(Owner\)/.test(line)) continue;
+        await o.evaluate((s) => { document.querySelector(s).click(); return true; }, sel);
+        await sleep(100);
+        lines.push(await o.evaluate((s) => { const e = document.querySelector(s), n = e.nextElementSibling; let out = e.innerText; for (let x = n; x && !x.getAttribute('data-act'); x = x.nextElementSibling) out += ' | ' + x.innerText; return out.replace(/\s+/g, ' '); }, sel));
+      }
+      await shot(o, 'owner-log');
+      const CM = /^Test Crew Manager/, SUP = /^Vajid \(Supervisor\)/;
+      const one = (who, re, what) => must(lines.filter((l) => who.test(l) && re.test(l)).length === 1, 'the log: ' + what + ' is not there once: ' + json(lines));
+      one(CM, /2,06,000 → 2,00,600/, 'the reading');
+      one(CM, /0404 → XX00 CC 0405/, 'the bus');
+      one(SUP, new RegExp('\\b15 ' + PM.toLocaleDateString('en-GB', { month: 'short' }).slice(0, 3) + '.*→ 16 '), 'the day');
+      one(CM, /added a diesel fill/, 'the added fill');
+      one(CM, /deleted a diesel fill/, 'the first removal');
+      one(SUP, /restored a diesel fill/, 'the putting back');
+      one(SUP, /deleted a diesel fill/, 'the second removal');
+      must(lines.length === 7, 'the log has ' + lines.length + ' lines for seven changes: ' + json(lines));
+      must(!own.errors.length, 'page errors: ' + own.errors.join(' | '));
+    } finally { await own.ctx.close().catch(() => {}); }
+    must(!sup.errors.length, 'page errors: ' + sup.errors.join(' | '));
+  } finally { await sup.ctx.close().catch(() => {}); }
 });
 
 /* ================================================================= the run */
