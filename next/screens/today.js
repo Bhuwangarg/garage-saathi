@@ -411,28 +411,48 @@ var NextToday = (function (root) {
     return summaryHtml(coming && s.state === 'none' ? { state: 'unread' } : s, now);
   }
 
-  var asked = {};
+  /* WHAT HAS BEEN ASKED FOR BELONGS TO THE COPY IN MEMORY. A sign-in begins an empty one, S.cache, on the same open page
+     (session.js signOut, and expire after the session's 12 hours). It was remembered for as long as the page was open, so
+     after a sign-in nothing was asked for again: Today and Money said "Loading" and the Inbox had no number until the app
+     was closed and opened (25 Dec 2026, in the live app). */
+  var asks = { of: null, asked: {}, tracked: {} };
+  function asksNow() {
+    var c = (typeof S !== 'undefined' && S && S.cache) || null;
+    if (asks.of !== c) asks = { of: c, asked: {}, tracked: {} };
+    return asks;
+  }
+
+  /* Asks for the stores once and draws again when they are here. -> true while they are being read and one of them is not
+     in memory yet: a page whose rows stand where they stand because of several stores draws grey rows until then. Drawn
+     from the first of them alone, the list of buses stood by its numbers, and then went by who is in the workshop, under
+     a finger on its way (small rules R6c). A read that is refused is no reason to wait: what is there is drawn, and it is
+     asked for again with the next drawing. */
   function ensureLoaded(ctx, names) {
-    var key = ctx.role + '|' + names.join(',');
-    if (asked[key]) return;
-    asked[key] = true;
-    ctx.load(names).then(function () { ctx.redraw(); }, function () { asked[key] = false; });
+    var key = ctx.role + '|' + names.join(','), t = asksNow().asked[key];
+    if (!t || t.state === 'fail') {
+      var again = !!t, load = ctx.load(names);
+      t = asksNow().asked[key] = { state: 'out', again: again };          // after the asking: that begins a new copy itself when another person's was open
+      load.then(function () { t.state = 'in'; ctx.redraw(); }, function () { t.state = 'fail'; if (!again) ctx.redraw(); });
+    }
+    if (t.state !== 'out' || t.again) return false;
+    var c = cacheNow();
+    return names.some(function (n) { return c[n] === undefined; });
   }
 
   /* The same ask with its outcome kept, for a screen that draws a failure (spec 2.7): 'loading', 'ok', or 'fail' when the load was
      refused. The answer is redrawn when it comes. retry() forgets the outcome and asks again. */
-  var tracked = {};
   function loadTracked(ctx, names) {
     var key = ctx.role + '|' + names.join(',');
-    var t = tracked[key];
+    var t = asksNow().tracked[key];
     if (!t) {
-      t = tracked[key] = { state: 'loading' };
-      Promise.resolve(ctx.load(names)).then(function () { t.state = 'ok'; ctx.redraw(); }, function () { t.state = 'fail'; ctx.redraw(); });
+      var load = Promise.resolve(ctx.load(names));
+      t = asksNow().tracked[key] = { state: 'loading' };
+      load.then(function () { t.state = 'ok'; ctx.redraw(); }, function () { t.state = 'fail'; ctx.redraw(); });
     }
     return t.state;
   }
   function retry(ctx, names) {
-    delete tracked[ctx.role + '|' + names.join(',')];
+    delete asksNow().tracked[ctx.role + '|' + names.join(',')];
     ctx.redraw();
   }
 

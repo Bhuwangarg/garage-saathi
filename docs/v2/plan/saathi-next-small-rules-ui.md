@@ -240,9 +240,21 @@ Words only: no state, field or server rule. An older phone shows the old word un
   today. Any other redraw asked for meanwhile, a save or a tab, draws at once and takes this one with it. Since 25 December
   what sync has to say asks the same way: the signal gone or back, a change refused, a photo that could not be sent. It drew
   at once, and the moment the signal is back is the one in which the most arrives: that went with it, under a moving finger.
+- **A page just opened** (25 December). It drew its rows from the first of its stores and moved them when the others were
+  read: the buses by number, and then by who is in the workshop; what stands at the foot of Money, Tonight and the Counter by
+  a row or by a screen. Now such a page is grey until all its stores have been read once, which is a moment: `ensureLoaded`
+  in `next/screens/today.js` says whether it still waits. A read that is refused is no reason to wait, and the Counter's two
+  tiles never do. Insurance says that it could not be checked which buses run once the asking is over, not while it goes on;
+  and what the server answers by itself (which buses run, the reviews) and the GPS events put a list that stands in another
+  order only under a still hand.
+- **Signed in again on the page left open** (25 December). What a page has asked for belongs to the copy in memory,
+  `S.cache`, and every sign-in begins a new one. It was remembered for as long as the page was open, so after the session's
+  12 hours nothing was read again: Today and Money said "Loading", the Inbox missed rows, and the Counter said that no shelf
+  had been counted, until the app was closed and opened.
 - **Who, words, fields, server.** Everyone; none. On a page nobody touches nothing is later than today. An older phone: as today.
 - **Tests.** The check above (red: the wait taken out), once more with the signal going in that moment (red: the status drawn
-  at once); a still page draws at once (red: the wait made unconditional).
+  at once); a still page draws at once (red: the wait made unconditional). `test_next_memory_browser.js`: every place of
+  every role after a second sign-in against a fresh open, and what stands on a page before and after its data is read.
 
 ### 6.4 R6e. A refused change
 

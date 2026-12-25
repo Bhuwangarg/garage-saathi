@@ -321,7 +321,7 @@ const MUTANTS = [
   { name: 'nothing is drawn as 0', file: CL, from: "esc(n === null ? '-' : money(n))", to: 'esc(money(n || 0))', red: LIST },
   { name: 'the quiet badge is not from quietItems', file: CL, from: "r.quiet ? 'amber' : 'grey'", to: "r.days > 0 ? 'amber' : 'grey'", red: LIST },
   { name: 'the Money row is drawn with no told claim', file: CL, from: " && (CR().isOpen(claims[i]) || CR().isClosed(claims[i]))) return W.t('clRow');", to: ") return W.t('clRow');", red: MROW },
-  { name: 'the Money total waits for the claims store', file: MO, from: "u.ensureLoaded(ctx, names);\n    if (ctx.can('logIncident')) u.ensureLoaded(ctx, ['claims']);", to: "u.ensureLoaded(ctx, names.concat(['claims']));", red: MTOT },
+  { name: 'the Money total waits for the claims store', file: MO, from: "u.ensureLoaded(ctx, STORES.slice());\n    if (ctx.can('logIncident') && u.ensureLoaded(ctx, ['claims'])) reading = true;", to: "u.ensureLoaded(ctx, STORES.concat(['claims']));", red: MTOT },
   { name: 'the draft is kept at once', file: CL, from: 'var KEEP_MS = 500,', to: 'var KEEP_MS = 10,', red: KEEP },
   { name: 'a keep does not kick a sync', file: CL, from: 'if (rec) { c.claim = rec; c.keptAt = rec.updatedAt; C.kick(); }', to: 'if (rec) { c.claim = rec; c.keptAt = rec.updatedAt; }', red: KEEP },
   { name: 'closing drops a keep that is waiting', file: CL, from: 'if (c.t.keep) { clearTimeout(c.t.keep); c.t.keep = null; keepNow(c); }\n        c.closed = true;', to: 'c.closed = true;', red: CLOSE },

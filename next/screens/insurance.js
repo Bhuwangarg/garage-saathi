@@ -322,7 +322,12 @@ var NextInsurance = (function (root) {
     if (mode === 'ready' && !s.asked) {
       /* which buses are in service: asked as the screen opens (Insure.refreshActive paces itself), drawn again only if the answer moved */
       s.asked = true;
-      Promise.resolve(R().refreshActive()).then(function (changed) { if (changed) ctx.redraw(); }, function () { /* held as it was */ });
+      s.asking = true;
+      var unanswered = !list.checked, over = function (changed) {
+        s.asking = false;
+        if (changed || unanswered) ctx.redraw({ arrived: true });          // the answer comes by itself, and puts the buses under other heads
+      };
+      Promise.resolve(R().refreshActive()).then(over, function () { over(false); });
     }
     if (mode === 'loading') {
       put(el, s, 'counts', countsHtml(null));
@@ -338,7 +343,9 @@ var NextInsurance = (function (root) {
     put(el, s, 'refused', refusedHtml(s.refRows, s.ref));
     put(el, s, 'fill', fillHtml(R().walkList(function (store) { return ctx.rows(store); }, now).length, frame));
     put(el, s, 'unlisted', unlistedHtml(ctx, list.unlisted, s.unl));
-    put(el, s, 'notchecked', list.checked ? '' : '<p class="k-foot">' + esc(W.t('poNotChecked')) + '</p>');
+    /* "Could not check" is said once the asking is over: said while the server was still being asked, on the first open of a
+       phone, it was not so, and every bus went up by its two lines when the answer came */
+    put(el, s, 'notchecked', list.checked || s.asking ? '' : '<p class="k-foot">' + esc(W.t('poNotChecked')) + '</p>');
     if (!s.r.search) { var sn = region(el, 'search'); sn.innerHTML = K.search({ id: 'in-q', placeholder: W.t('poSearch') }); s.r.search = 'drawn'; }
     put(el, s, 'secs', sectionsHtml(list, s.q, s, users, frame));
     return info;

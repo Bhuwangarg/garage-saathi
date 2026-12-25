@@ -675,6 +675,9 @@ var NextCounter = (function (root) {
 
     /* counterMore (UI 2.2): the slices' rows by their orders, around the screen's own two: Count a shelf at 80, Bills
        at 90 (parity UI 2.4: Suppliers, 95, stands next to Bills) */
+    /* Not before the stores are read: who is waiting and what runs low come in above these, and they went down by half a
+       screen under a finger on its way ("Log diesel" pressed, a job card opened). The two tiles never wait. */
+    if (!ready) return '<div class="ct-screen ct-counter">' + out + '</div>';
     var slot = function (from, below) { return typeof App !== 'undefined' && App.slotRows ? App.slotRows('counterMore', ctx, undefined, [from, below]) : []; };
     var more = slot(-Infinity, 80);
     if (ctx.can('viewStore')) more.push(K.row({ act: 'ctCount', title: W.t('ctCountShelf'), icon: { name: 'box', tone: 'grey' }, chevron: true, control: 'counter-count' }));
@@ -686,12 +689,15 @@ var NextCounter = (function (root) {
   }
 
   /* The stores are read once per person; a failed read is said (a retry row), never an empty list. */
+  function copyNow() { return (typeof S !== 'undefined' && S && S.cache) || null; }
   function ensure(ctx) {
     var key = (ctx.user && ctx.user.id) || '';
-    if (ui.key === key) return;
+    /* of this copy in memory: a sign-in begins a new one on the same open page (today.js asksNow), the same person's too */
+    if (ui.key === key && ui.of === copyNow()) return;
     ui.key = key; ui.ready = false; ui.failed = false;
-    Promise.resolve(ctx.load(STORES)).then(function () { ui.ready = true; ui.failed = false; ctx.redraw(); },
-      function () { ui.failed = true; ui.ready = true; ctx.redraw(); });
+    var load = Promise.resolve(ctx.load(STORES)), mine = ui.of = copyNow();      // after the asking: that begins a new copy itself when another person's was open
+    load.then(function () { if (ui.of !== mine) return; ui.ready = true; ui.failed = false; ctx.redraw(); },
+      function () { if (ui.of !== mine) return; ui.failed = true; ui.ready = true; ctx.redraw(); });
   }
 
   var cur = { ctx: null };

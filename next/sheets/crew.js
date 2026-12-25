@@ -294,12 +294,15 @@ var NextCrew = (function (root) {
   }
 
   /* Stores a sheet needs that nothing else on the page loaded: asked for once, then the screen is drawn again. */
-  var asked = {};
+  var asked = {}, askedOf = null;              // of this copy in memory: a sign-in begins a new one on the same open page (today.js asksNow)
+  function copyNow() { return (typeof S !== 'undefined' && S && S.cache) || null; }
   function ensure(ctx, names) {
     var key = ctx.role + '|' + names.join(',');
+    if (askedOf !== copyNow()) { askedOf = copyNow(); asked = {}; }
     if (asked[key]) return;
-    asked[key] = true;
-    try { ctx.load(names).then(function () { ctx.redraw(); }, function () { asked[key] = false; }); } catch (e) { asked[key] = false; }
+    var here = asked;
+    here[key] = true;
+    try { ctx.load(names).then(function () { ctx.redraw(); }, function () { here[key] = false; }); } catch (e) { here[key] = false; }
   }
   function unread(ctx, store) { var a = typeof S !== 'undefined' && S && S.cache ? S.cache[store] : ctx.rows(store); return a === undefined; }
 

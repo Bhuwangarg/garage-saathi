@@ -262,12 +262,16 @@ var NextYard = (function (root) {
     });
   }
 
-  var asked = {};
+  var asked = {}, askedOf = null;              // of this copy in memory: a sign-in begins a new one on the same open page (today.js asksNow)
+  function copyNow() { return (typeof S !== 'undefined' && S && S.cache) || null; }
   function ensureLoaded(ctx, redraw) {
     var key = ctx.user ? ctx.user.id : '';
+    if (askedOf !== copyNow()) asked = {};
     if (asked[key]) return;
-    asked[key] = true;
-    ctx.load(STORES).then(function () { redraw(); }, function () { asked[key] = false; });
+    var here = asked, load = ctx.load(STORES);
+    here[key] = true;
+    askedOf = copyNow();                       // after the asking: that begins a new copy itself when another person's was open
+    load.then(function () { redraw(); }, function () { here[key] = false; });
   }
   function cacheNow() { return (typeof S !== 'undefined' && S && S.cache) || {}; }
 

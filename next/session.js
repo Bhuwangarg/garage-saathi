@@ -562,8 +562,13 @@ var Session = (function (root) {
   };
 
   /* v2's data modules reach `Boot` (v2/crewrv.js asks Boot.redraw when the server's review trace arrives), so the
-     name has to answer. It is the same two functions, nothing else. */
-  if (root && !root.Boot) root.Boot = { S: S, redraw: function () { redraw(); }, replica: replica, enter: enter, signOut: signOut };
+     name has to answer. A page that is grey until then is drawn at once. People has its list, worst first, and the
+     reviews put it in another order: that waits for a still hand, as anything that comes by itself. */
+  function answered() {
+    var d = root && root.document, grey = d && typeof d.querySelector === 'function' && d.querySelector('.k-sk');
+    redraw(grey ? undefined : { arrived: true });
+  }
+  if (root && !root.Boot) root.Boot = { S: S, redraw: answered, replica: replica, enter: enter, signOut: signOut };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;

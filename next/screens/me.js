@@ -318,12 +318,15 @@ var NextMe = (function (root) {
     return '<div class="ct-screen me-screen">' + out + '</div>';
   }
 
+  function copyNow() { return (typeof S !== 'undefined' && S && S.cache) || null; }
   function ensure(ctx) {
     var key = (ctx.user && ctx.user.id) || '';
-    if (ui.key === key) return;
+    /* of this copy in memory: a sign-in begins a new one on the same open page (today.js asksNow), the same person's too */
+    if (ui.key === key && ui.of === copyNow()) return;
     ui.key = key; ui.ready = false; ui.failed = false;
-    Promise.resolve(ctx.load(STORES)).then(function () { ui.ready = true; ctx.redraw(); },
-      function () { ui.failed = true; ctx.redraw(); });
+    var load = Promise.resolve(ctx.load(STORES)), mine = ui.of = copyNow();      // after the asking: that begins a new copy itself when another person's was open
+    load.then(function () { if (ui.of !== mine) return; ui.ready = true; ctx.redraw(); },
+      function () { if (ui.of !== mine) return; ui.failed = true; ctx.redraw(); });
   }
 
   /* Resolves { ok, kind, at } when the selfie sheet has closed. The record, and the redraw that shows it, are Profile's

@@ -1490,9 +1490,9 @@ shownRedToday('2.7 a load that is refused is kept as a failure, and retry asks a
   assert.strictEqual(U.loadTracked(c, names), 'ok');
   assert.strictEqual(calls, 2);
 }, {
-  'a refusal kept as an answer': [["t.state = 'fail';", "t.state = 'ok';"]],
+  'a refusal kept as an answer': [["function () { t.state = 'fail'; ctx.redraw(); }", "function () { t.state = 'ok'; ctx.redraw(); }"]],
   'asked again by every draw': [['if (!t) {', 'if (true) {']],
-  'retry that forgets nothing': [["delete tracked[ctx.role + '|' + names.join(',')];", '']],
+  'retry that forgets nothing': [["delete asksNow().tracked[ctx.role + '|' + names.join(',')];", '']],
   'a refusal never drawn': [["function () { t.state = 'fail'; ctx.redraw(); }", "function () { t.state = 'fail'; }"]]
 });
 test('2.7 the Inbox draws a refused load as Kit.error with inRetry, and its retry asks the device again', async () => {

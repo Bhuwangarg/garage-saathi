@@ -382,7 +382,8 @@ var App = (function (root) {
       },
       open: function (name, args, originEl) { return sheet(name, args, originEl); },
       go: function (id) { return go(id); },
-      redraw: function () { if (sess()) sess().redraw(); },
+      /* { arrived: true }: something came by itself, and a list that stands does not move under a hand (session.js redraw) */
+      redraw: function (opts) { if (sess()) sess().redraw(opts && opts.arrived === true ? { arrived: true } : undefined); },
       arriving: arriving,
       desk: !!desk
     };

@@ -467,13 +467,16 @@ test('slot rows: By company to the owner and the supervisor only, Money\'s perio
   assert(!/Not recorded/.test(rowsOf('mechanic', 'busTop', none)));
 });
 
-test('Money draws the row in its lower group (owner tab and the supervisor\'s segment: the same body)', () => {
-  ['owner', 'supervisor'].forEach((r) => {
+test('Money draws the row in its lower group (owner tab and the supervisor\'s segment: the same body), once all of it is read', async () => {
+  for (const r of ['owner', 'supervisor']) {
     const e = env(r);
+    /* the claims are not in memory yet: what stands at the foot waits for them, or it goes down under a finger */
+    assert(!/By company/.test(NextMoney.body(e.ctx)), r + ': the row is drawn while the claims are being read');
+    await new Promise((go) => setImmediate(go));
     const html = NextMoney.body(e.ctx);
     assert(/By company/.test(html), r + ' Money body lacks the row');
     assert(/data-act="slot"/.test(html));
-  });
+  }
   assert(!/By company/.test(NextMoney.body(env('store').ctx)));
 });
 
