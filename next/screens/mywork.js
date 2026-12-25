@@ -130,6 +130,15 @@ var NextMyWork = (function (root) {
     return '';
   }
 
+  /* Sent back and not closed since: the badge, and under the fault who says what is not right. */
+  function backBadge(c) { return J().sentBack(c) ? K().badge(tt('rwBadge'), 'orange') : ''; }
+  function backWhy(c, users) {
+    var last = J().sentBack(c) && J().lastRework(c);
+    if (!last) return '';
+    var by = nameOf(users, last.by);
+    return (by ? by + ': ' : '') + (last.reason || '');
+  }
+
   function heroBody(c, kind, ctx, users, buses, now) {
     var j = J(), reg = regOf(buses, c.busId);
     var others = j.crew(c).filter(function (m) { return String(m.userId) !== String(ctx.user.id); }).map(function (m) { return nameOf(users, m.userId) || m.userId; });
@@ -139,10 +148,11 @@ var NextMyWork = (function (root) {
     if (others.length) meta.push(tt('flMWith', [others.join(', ')]));
     var tag = kind === 'working' ? 'flMWorking' : kind === 'finished' ? 'flMFinished' : 'flMUpNext';
     var h = '<div class="fl-hero-head"><span class="fl-hero-tag fl-hero-tag-' + kind + '">' + esc(tt(tag)) + '</span>' +
-      (kind === 'upnext' && c.priority === 'high' ? K().badge(tt('flMHigh'), 'red') : '') + '</div>' +
+      (kind === 'upnext' && c.priority === 'high' ? K().badge(tt('flMHigh'), 'red') : '') + backBadge(c) + '</div>' +
       '<button type="button" class="fl-hero-open" data-act="flHeroOpen" data-args="' + esc(c.id) + '">' +
       '<span class="fl-hero-bus">' + esc(reg) + '</span>' +
       '<span class="fl-hero-fault">' + esc(c.problem || tt('flMNoFault')) + '</span>' +
+      (backWhy(c, users) ? '<span class="fl-hero-meta"><span>' + esc(backWhy(c, users)) + '</span></span>' : '') +
       (meta.length ? '<span class="fl-hero-meta">' + meta.map(function (m) { return '<span>' + esc(m) + '</span>'; }).join('') + '</span>' : '') + '</button>';
     if (kind === 'upnext') {
       h += '<button type="button" class="k-btn k-btn-primary fl-hero-go" data-act="flStart" data-args="' + esc(c.id) + '"><span>' + esc(busy[c.id] ? tt('flMSaving') : tt('flMStart')) + '</span></button>';
@@ -176,7 +186,10 @@ var NextMyWork = (function (root) {
     var right = trailing !== undefined ? trailing : (age === null ? '' : j.ageText(Math.max(now - age, 0)));
     return '<button type="button" class="fl-mrow k-press' + (dim ? ' fl-mrow-done' : '') + '" data-act="flOpen" data-args="' + esc(c.id) + '">' +
       '<span class="fl-mrow-t"><span class="fl-mrow-bus">' + esc(regOf(buses, c.busId)) + '</span>' +
-      '<span class="fl-mrow-fault">' + esc(c.problem || tt('flMNoFault')) + '</span></span>' +
+      '<span class="fl-mrow-fault">' + esc(c.problem || tt('flMNoFault')) + '</span>' +
+      /* the badge and the words under the bus, on as many lines as they take: beside the age they cut each other off */
+      (backWhy(c, users) ? '<span class="fl-mrow-fault sh-wrap">' + esc(backWhy(c, users)) + '</span>' : '') +
+      (backBadge(c) ? '<span class="fl-badges">' + backBadge(c) + '</span>' : '') + '</span>' +
       (right ? '<span class="fl-mrow-r">' + right + '</span>' : '') + '<span class="k-chev">' + ic('chevron', 14) + '</span></button>';
   }
 
