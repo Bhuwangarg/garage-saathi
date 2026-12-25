@@ -642,6 +642,21 @@ test('the bus sheet\'s jobs are headed History and the Fuel list Fill history, i
   });
 });
 
+/* saathi-next-follow-up-ui.md section 4. The group itself is test_next_challan.js; here: who the bus sheet draws it to */
+test('the bus sheet has Challans for who may see them, checked or not, and "Check now" for the owner alone', () => {
+  const cache = fixture();
+  const was = global.S.cache;
+  global.NextChallan = require(path.join(NEXT, 'sheets', 'challan.js'));
+  global.S.cache = cache;
+  try {
+    ['owner', 'supervisor', 'office', 'crewmanager'].forEach((role) => {
+      const body = reg.sheets.bus({ id: 'b1' }, ctxOf(role, cache)).body;
+      assert.strictEqual(/>Challans</.test(body), role === 'owner' || role === 'supervisor', role);
+      assert.strictEqual(/data-control="bus-challan-check"/.test(body), role === 'owner', role);
+    });
+  } finally { delete global.NextChallan; global.S.cache = was; }
+});
+
 test('the person sheet hides papers from a login without manageDrivers, and draws no NaN', () => {
   const cache = fixture();
   const c = ctxOf('office', cache);

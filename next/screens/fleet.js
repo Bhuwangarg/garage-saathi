@@ -1362,15 +1362,8 @@ var NextFleet = (function (root) {
     /* and beside it the bus's breakdowns (next/sheets/breakdown.js), '' for a login that may not log one */
     var broke = root.NextBreakdown && root.NextBreakdown.busGroup ? root.NextBreakdown.busGroup(ctx, bus) : '';
 
-    var chal = '';
-    if (ctx.can('challans') && list(cache.challans)) {
-      var reg = normReg(bus.regNo);
-      list(cache.challans).forEach(function (c) {
-        if (live(c) && normReg(c.rc) === reg && c.pendingCount > 0) {
-          chal = K.group({ head: W.t('n4FlChallans'), rows: [K.row({ title: W.t('n4FlChallanLine', [c.pendingCount, isNum(c.pendingFine) ? u.rupees(c.pendingFine) : '—']) })] });
-        }
-      });
-    }
+    /* what the last check found, when, and the owner's "Check now" (next/sheets/challan.js) */
+    var chal = root.NextChallan ? root.NextChallan.group(ctx, bus) : '';
     var btn = ctx.can('addJob') ? '<div class="n4-bus-act" data-control="bus-newjob">' + K.button({ label: W.t('n4FlNewJob'), act: 'n4NewJob', args: id }) + '</div>' : '';
     var foot = slotGroup('busFoot', ctx, bus);      // small rules R4: the owner's last group, set apart from the button
     return {
@@ -1378,6 +1371,7 @@ var NextFleet = (function (root) {
       body: head + tiles + slotGroup('busTop', ctx, bus) + crewRowsH + papersH + hist + broke + chal + btn + (foot ? '<div class="sh-gap"></div>' + foot : ''),
       onOpen: function (h) {
         if (root.NextBreakdown && root.NextBreakdown.wireBus) root.NextBreakdown.wireBus(h, ctx, bus);
+        if (root.NextChallan) root.NextChallan.wire(h, ctx, bus);
         if (typeof App !== 'undefined' && App.slotRows) K.on(h.el, 'slot', App.slotOpen(ctx));
         K.on(h.el, 'n4Person', function (b) { ctx.open('person', { id: String(b.args) }, b); });
         K.on(h.el, 'n4Job', function (b) { ctx.open('job', { id: String(b.args) }, b); });
@@ -1705,7 +1699,7 @@ var NextFleet = (function (root) {
     /* the crew manager's Diesel tab: the Fuel segment on its own (saathi-next-diesel-ui.md) */
     App.screen('diesel', { word: 'fuel', icon: 'fuel', render: drawSolo('fuel', 'fuel'), controls: { addFuel: { id: 'fleet-fuel', where: 'screen' } } });
     App.screen('reviews', { word: 'reviews', icon: 'star', render: drawSolo('reviews', 'reviews'), controls: { crewReviews: { id: 'fleet-reviews', where: 'screen' } } });
-    App.defineSheet('bus', busSpec, { addJob: { id: 'bus-newjob', where: 'sheet:bus' } });
+    App.defineSheet('bus', busSpec, { addJob: { id: 'bus-newjob', where: 'sheet:bus' }, checkChallans: { id: 'bus-challan-check', where: 'sheet:bus' } });
     /* UX F14: the person sheet's own groups, by the capability each is behind (the ids are on the groups' sections) */
     App.defineSheet('person', personSpec, {
       manageDrivers: { id: 'person-docs', where: 'sheet:person' },
