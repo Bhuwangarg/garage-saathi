@@ -29,7 +29,7 @@
  *      so does the next save of it after an answer was lost, and one made after an answer that was long on its way
  *   9  a change the server refuses: what somebody else changed on the record is on the phone under it, also when their
  *      copy had come down while the change was still on its way, and was left for the push; a refused setting of the
- *      garage says which one it was
+ *      garage says which one it was; a part that was deleted stays so
  *  10  a bus's papers are one field and many things: two people who put two different ones right both keep what they
  *      typed, whoever is sent last, with an answer lost in between, and from a page of the version before; the same for
  *      a crew member's, which are a map by kind, also one too big to be kept by its words
@@ -638,6 +638,30 @@ CASES.push(['9e a refused setting says which one it was', async () => {
   const part = m1.Sync.refused().find((r) => r.key === 'parts|p1');
   check('of any other record its key says enough', !!part && part.fields === null, J(m1.Sync.refused()));
   await w.close();
+}]);
+
+/* A part is judged by its stamp. One the office had deleted was back in stock with the next thing a phone saved about it. */
+const PART_GONE = 'this part was deleted, so the change to it was not saved';
+CASES.push(['9f a part that was deleted stays so when a phone that has not heard of it changes it', async () => {
+  for (const later of [false, true]) {
+    const when = later ? 'changed after it was deleted: ' : 'changed before it was deleted: ';
+    const [w, sup, own] = await garage('u-sup', 'u-own');
+    sup.online = false;
+    if (later) await saveSent(w, own, 'parts', 'p1', { _deleted: true });
+    await w.run(2000);
+    await sup.save('parts', 'p1', { rack: 'B2' });
+    await w.run(2000);
+    if (!later) await saveSent(w, own, 'parts', 'p1', { _deleted: true });
+    sup.online = true; sup.fire('online');
+    await w.settle();
+    await holds(w, when + 'it stays deleted, on its old shelf', 'parts', 'p1', { _deleted: true, rack: 'A1' });
+    check(when + 'its person was told why', J(sup.told) === J([PART_GONE]) && Object.keys(sup.refused()).join() === 'parts|p1', J([sup.told, sup.refused()]));
+    await sup.Sync.discard('parts|p1');
+    await w.settle();
+    const now = await K.differs(sup, 'parts', 'p1');
+    check(when + 'the change dropped, the phone has no such part either', !now.length && !sup.waiting().length && !Object.keys(sup.refused()).length, now.join(', '));
+    await w.close();
+  }
 }]);
 
 const PAPERS = [{ type: 'Insurance', number: 'P-1', expiry: 1 }, { type: 'Fitness', number: 'F-1', expiry: 1 }, { type: 'Permit', number: 'R-1', expiry: 1 }];

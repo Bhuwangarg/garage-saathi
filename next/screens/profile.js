@@ -92,7 +92,8 @@ var Profile = (function (root) {
     pfMineShown: { en: 'It opens with your change in it. Put it right and save, or drop it.', hi: 'यह आपके बदलाव के साथ खुलेगा। ठीक करके दर्ज कीजिए, या बदलाव हटाइए।' },
     pfWhyDecidedOld: { en: 'This check changed after you decided. Look at it again, then decide.', hi: 'आपके फ़ैसले के बाद यह जाँच बदल गई है। इसे दोबारा देखें, फिर फ़ैसला करें।' },
     pfWhyFillGone: { en: 'This fill was removed meanwhile, so your change to it was not saved.', hi: 'यह फ़िल इस बीच हटा दी गई, इसलिए आपका बदलाव सेव नहीं हुआ।' },
-    pfWhyPartGone: { en: 'This part was deleted meanwhile, so your change to it was not saved.', hi: 'यह पुर्ज़ा इस बीच हटा दिया गया, इसलिए आपका बदलाव सेव नहीं हुआ।' },
+    pfWhyPartGone: { en: 'This part was deleted meanwhile, so the part was not changed. A stock entry made for it is kept.',
+      hi: 'यह पुर्ज़ा इस बीच हटा दिया गया, इसलिए पुर्ज़े में बदलाव नहीं हुआ। इसकी स्टॉक एंट्री रखी गई है।' },
     /* a record's kind: v2's words where it had one (v2/screens/me.js meRec...), then the words the screens use */
     pfRecJob: { en: 'Job card', hi: 'जॉब कार्ड' },
     pfRecBus: { en: 'Bus', hi: 'बस' },
