@@ -10,8 +10,8 @@
  *          were; a tap opens Not sent, which names the check in words and shows the whole reason.
  *          F1 waits: it is still up after 4 s.
  *   F5     a mechanic starts a card the supervisor has taken them off: their screen has no bar at the foot. Send again,
- *          refused again, is said again; dropped in another tab, the step goes back to the list; and signing out takes it
- *          down.
+ *          refused again: it is back in the open list, with no note over it, and said again when the list is closed;
+ *          dropped in another tab, the step goes back to the list; and signing out takes the note down.
  *   F6     where the note sits and how long it stays, asked of the kit itself: over the tab bar, beside a toast, clear of
  *          the field and of the phone's keyboard; its X; its time, which does not run while the page is hidden.
  *   K1-K3  the step of a refused change: each kind of record opens in its own sheet with its id, from a phone that has
@@ -277,7 +277,7 @@ async function listNames(t, at, id, record, why) {
 
 /* ================================================================= F5: a mechanic, whose screen has no bar */
 
-check('F5, mechanic, phone 360x640: a card started after the supervisor took them off it is said to be refused, with its bus and fault; refused again after Send again it is said again; dropped in another tab, its step goes back to the list; and signing out takes the note down', 'u-m3', PHONE, 'en', async (t) => {
+check('F5, mechanic, phone 360x640: a card started after the supervisor took them off it is said to be refused, with its bus and fault; refused again after Send again it is back in the open list, and said again when the list is closed; dropped in another tab, its step goes back to the list; and signing out takes the note down', 'u-m3', PHONE, 'en', async (t) => {
   const p = t.p, start = '#screen [data-act="flStart"][data-args="' + CARD + '"]', record = SAY.en.job + REG.mechanic + ' · Test fault: horn is weak';
   await p.waitForSelector(start);
   await signal(p, false);
@@ -300,17 +300,32 @@ check('F5, mechanic, phone 360x640: a card started after the supervisor took the
   must(await p.$(LIST.phone + ' [data-act="pfOpenIt"]') && await p.$(LIST.phone + ' [data-act="pfDropMine"]'), 'the step lacks a button');
   must(await whole(p), 'a button of the step is off the screen or its words are cut');
   await shot(p, 'mechanic-step');
-  /* Send again sends it as it is, so the server refuses it again: said again, and the list, open all the while, has it back */
-  await p.click(LIST.phone + ' [data-act="pfAgain"]');
-  await waitFor(p, () => !Sync.refused().length, null, 2000, 'Send again did not take it off the list');
-  await saysRefused(t, 'jobcards|' + CARD, record);
+  /* Send again sends it as it is, so the server refuses it again: the list, open all the while, has it back, and no note
+     lies over it */
+  const again = async () => {
+    await p.click(LIST.phone + ' [data-act="pfAgain"]');
+    await waitFor(p, () => !Sync.refused().length, null, 2000, 'Send again did not take it off the list');
+  };
+  await again();
+  await waitFor(p, (k) => Sync.refused().some((r) => r.key === k), 'jobcards|' + CARD, 30000, 'sent again, and the server took it, or never answered');
   await listNames(t, 'phone', CARD, record, why);
-  await rests(p);
-  const w = await place(p);
-  must(w.seen, 'the note cannot be seen over the list: ' + json(w));
+  await p.waitForTimeout(500);
+  must(!(await lines(p)), 'the open list has it back, and a note over it says it once more: ' + json(await lines(p)));
   await shot(p, 'mechanic-again');
+  /* sent again, and the list left before the server answers: said again */
+  await signal(p, false);
+  await p.click(LIST.phone + ' [data-act="pfFix"]');
+  await p.waitForSelector(LIST.phone + ' [data-act="pfAgain"]');
+  await again();
+  await p.click(LIST.phone + ' .k-close');
+  await waitFor(p, (s) => !document.querySelector(s), LIST.phone, 5000, 'the list did not close');
+  await signal(p, true);
+  await saysRefused(t, 'jobcards|' + CARD, record);
+  await rests(p);
+  wellPlaced(await place(p));
+  await p.click('.k-note-b');
+  await listNames(t, 'phone', CARD, record, why);
   /* a second tab of the same phone drops it while its step is open in the first */
-  await p.click('.k-note-x');
   await p.click(LIST.phone + ' [data-act="pfFix"]');
   await p.waitForSelector(LIST.phone + ' [data-act="pfDropMine"]');
   const other = await t.ctx.newPage();
