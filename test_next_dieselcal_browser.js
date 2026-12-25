@@ -692,9 +692,9 @@ check('the whole job: the crew manager and a supervisor put one bus\'s month rig
       one(CM, /0404 → XX00 CC 0405/, 'the bus');
       one(SUP, new RegExp('\\b15 ' + PM.toLocaleDateString('en-GB', { month: 'short' }).slice(0, 3) + '.*→ 16 '), 'the day');
       one(CM, /added a diesel fill/, 'the added fill');
-      one(CM, /deleted a diesel fill/, 'the first removal');
-      one(SUP, /restored a diesel fill/, 'the putting back');
-      one(SUP, /deleted a diesel fill/, 'the second removal');
+      one(CM, /removed a diesel fill/, 'the first removal');
+      one(SUP, /put back a diesel fill/, 'the putting back');
+      one(SUP, /removed a diesel fill/, 'the second removal');
       must(lines.length === 7, 'the log has ' + lines.length + ' lines for seven changes: ' + json(lines));
       must(!own.errors.length, 'page errors: ' + own.errors.join(' | '));
     } finally { await own.ctx.close().catch(() => {}); }

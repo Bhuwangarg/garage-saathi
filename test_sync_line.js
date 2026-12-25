@@ -441,16 +441,20 @@ test('L11 a page that keeps coming is let finish, however long it takes, and arr
 });
 
 test('L12 the signal is back after an hour without it: what was saved goes in seconds, also when a request of before is still out, and when the first one fails', async () => {
-  for (const [what, most] of [['nothing is out', 2], ['a request of before is still out', 6], ['the first one fails', 9]]) {
+  const OUT = 'a request of before is still out', FLAPS = OUT + ' and the signal comes and goes';
+  for (const [what, most] of [['nothing is out', 2], [OUT, 6], [FLAPS, 6], ['the first one fails', 9]]) {
     const h = load({ how: () => 'hang' });
     await h.backlog(saves(1, 500));
     await h.clock.advance(3600000);
     const out = () => h.server.asked.some((a) => a.held === null);
-    if (!(await h.clock.advance(900000, () => out() === (what === 'a request of before is still out')))) throw new Error(what + ': the case did not start');
+    if (!(await h.clock.advance(900000, () => out() === (what.indexOf(OUT) === 0)))) throw new Error(what + ': the case did not start');
     h.line.how = () => '';
     h.line.off = what === 'the first one fails';
     await h.signal();
     if (h.line.off) { await h.clock.advance(1000); h.line.off = false; }
+    const back = h.t0;
+    for (let i = 0; what === FLAPS && i < 30 && !(await h.clock.advance(1000, () => !h.owed())); i++) await h.signal();
+    h.t0 = back;
     const s = await h.gone(1200000);
     h.clock.stop();
     if (s === null || s > most) throw new Error(what + ': ' + (s === null ? 'still waiting after twenty minutes' : 'it went after ' + s.toFixed(0) + ' s'));
@@ -528,7 +532,9 @@ const MUTANTS = [
   ['a request of before counts as a failure of the line that is back',
    "if (failKind === 'offline' && begun !== lineUps) pullAfter = true;", "if (false) pullAfter = true;", /^L12/],
   ['a request of before is waited for to its end',
-   "    if (wire && wire.again) wire.again(LINE_BACK_MS);\n", "", /^L12/],
+   "    if (wire && wire.soon) wire.soon(LINE_BACK_MS);\n", "", /^L12/],
+  ['a signal that comes and goes puts off the end of a request of before',
+   "if (!last) { again(wait); last = true; }", "again(wait);", /^L12/],
   ['a push that did not go ends the round',
    "catch (e) { if (!mayPull(e)) throw e; unsent = e; }", "catch (e) { throw e; }", /^L13/],
   ['a page is asked for whatever became of the push',

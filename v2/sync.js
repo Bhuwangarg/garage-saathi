@@ -328,12 +328,14 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   const PUSH_TIMEOUT_MS = 15000;
   const LINE_BACK_MS = 4000;              // what is still out when the signal comes back (onOnline)
   function boundRequest(ms) {
-    if (typeof AbortController === 'undefined') return { signal: undefined, clear: function () {}, again: function () {} };
+    if (typeof AbortController === 'undefined') return { signal: undefined, clear: function () {}, again: function () {}, soon: function () {} };
     const c = new AbortController();
-    let id = 0;
-    const again = function (wait) { clearTimeout(id); id = setTimeout(function () { c.abort(); }, wait); };
+    let id = 0, last = false;
+    const again = function (wait) { last = false; clearTimeout(id); id = setTimeout(function () { c.abort(); }, wait); };
+    /* The last wait there is, given once: a signal that comes and goes would put the end off each time (onOnline). */
+    const soon = function (wait) { if (!last) { again(wait); last = true; } };
     again(ms);
-    return { signal: c.signal, clear: function () { clearTimeout(id); }, stop: function () { c.abort(); }, again };
+    return { signal: c.signal, clear: function () { clearTimeout(id); }, stop: function () { c.abort(); }, again, soon };
   }
   /* AN ANSWER THAT STOPS HALF WAY (22 Dec 2026). A push's limit was taken off when the headers came, and the roster had
    * none: an answer that stopped after its first bytes held the sync, or the sign-in screen's names, for as long as the
@@ -2259,7 +2261,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     /* A request that is still out went over the line that was lost, and its limit is up to a minute away, with everything
      * else waiting behind it. It has a moment to be heard of; a page that is coming has its own time again with the next
      * piece (readAnswer). The server takes a push that comes twice as one. */
-    if (wire && wire.again) wire.again(LINE_BACK_MS);
+    if (wire && wire.soon) wire.soon(LINE_BACK_MS);
     photoNotes.forEach((n) => { n.after = 0; });
     tick();
   }
