@@ -335,6 +335,8 @@ test('count: v2\'s audit, corrected parts and one ledger row per correction, sho
   assert.strictEqual(got.corrected, 2);
   assert.deepStrictEqual(got.ledger.map((l) => l.type), ['out', 'in']);
   assert.strictEqual(got.mismatches, 2);
+  /* the line of a shelf count says what was counted: the server sets the book by it (small rules R6a) */
+  assert.deepStrictEqual(got.ledger.map((l) => [l.partId, l.counted]), [['p1', 5], ['p3', 4]]);
 });
 /* A date that is no date (a bill saved without one, or with text in it) reached W.t('kitMon' + NaN), an unregistered word,
    and the throw took the whole sheet with it (client sweep, L1). It draws no date instead, as Kit.ago does. */

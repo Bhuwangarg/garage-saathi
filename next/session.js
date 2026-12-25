@@ -84,12 +84,36 @@ var Session = (function (root) {
     }, true);
   }
 
+  /* A LIST DOES NOT MOVE UNDER A HAND ON ITS WAY (small rules R6c). A press that has begun is held (kit.js afterPress);
+     between two presses, while somebody scrolls or brings a finger or the mouse to a row, what a pull brought moved the
+     rows all the same, and the row under it was another. So what arrives waits until the page has had no pointermove,
+     scroll or wheel for STILL_MS, and at most HELD_MS. On a page nobody touches nothing is later for it. */
+  var STILL_MS = 600, HELD_MS = 3000;
+  var movedAt = 0, held = null;          // held: the timer of what has arrived and waits for a still hand
+  if (root && root.document && typeof root.document.addEventListener === 'function') {
+    ['pointermove', 'scroll', 'wheel'].forEach(function (name) {
+      root.document.addEventListener(name, function () { movedAt = Date.now(); }, { capture: true, passive: true });
+    });
+  }
+  function whenStill(since) {
+    var wait = Math.min(movedAt + STILL_MS, since + HELD_MS) - Date.now();
+    held = wait > 0 ? setTimeout(function () { whenStill(since); }, wait) : null;
+    if (held === null) redraw();
+  }
+
   var redrawTimer = null, routeChanged = false;
-  /* opts.route: the person moved (sign-in, sign-out, a tab). Anything else is a BACKGROUND redraw, and a background
+  /* opts.arrived: what a pull brought, which waits for a still hand (above). Any other redraw asked for meanwhile, a
+     save or a tab, draws at once and takes it with it.
+     opts.route: the person moved (sign-in, sign-out, a tab). Anything else is a BACKGROUND redraw, and a background
      redraw never lands under a field that has the cursor, nor under a finger: a colleague's change that arrives while a
      row is being pressed is drawn once that press has had its click (kit.js afterPress). */
   function redraw(opts) {
     if (opts && opts.route) routeChanged = true;
+    if (opts && opts.arrived) {
+      if (!redrawTimer && held === null) whenStill(Date.now());
+      return;
+    }
+    if (held !== null) { clearTimeout(held); held = null; }
     if (redrawTimer) return;
     redrawTimer = setTimeout(function () {
       redrawTimer = null;
@@ -132,7 +156,7 @@ var Session = (function (root) {
       var names = Object.keys(now);
       var moved = names.length !== Object.keys(before).length;
       for (var j = 0; !moved && j < names.length; j++) moved = now[names[j]] !== before[names[j]];
-      if (moved) redraw();
+      if (moved) redraw({ arrived: true });
     });
   }
 

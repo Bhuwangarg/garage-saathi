@@ -1673,7 +1673,7 @@
         + '<button type="button" class="btn" data-act="stHandBill">' + esc(say('stHandBill')) + '</button>';
     } else {
       read = '<span data-receive-read>' + readHtml(m) + '</span>'
-        + draftHtml(r.draft, rowsOf(m, 'parts'), rowsOf(m, 'vendors'), rowsOf(m, 'purchases'));
+        + draftHtml(r.draft, rowsOf(m, 'parts'), rowsOf(m, 'vendors'), rowsOf(m, 'purchases'), can(m.role, 'markPaid'));
     }
     return '<div class="st-sheet" data-sheet="receive">' + head + '<div data-receive-photo>' + grid + '</div>' + read
       + '<button type="button" class="btn btn-primary st-wide" data-act="stReceiveSave"'
@@ -1867,7 +1867,8 @@
     return matched + (unmatched ? '<p class="st-step-h">' + esc(say('stUnmatched')) + '</p>' + unmatched : '');
   }
 
-  function draftHtml(d, parts, vendors, purchases) {
+  /* `mayPay`: Unpaid or Paid is the owner's and the supervisor's to say; a storekeeper's bill starts unpaid. */
+  function draftHtml(d, parts, vendors, purchases, mayPay) {
     var list = '<datalist id="st-vendors">', i;
     for (i = 0; i < arr(vendors).length; i++) {
       if (vendors[i] && !vendors[i]._deleted && vendors[i].name) list += '<option value="' + esc(vendors[i].name) + '">';
@@ -1885,10 +1886,10 @@
       + '<label class="num"><span class="num-l">' + esc(say('stAmount')) + '</span>'
       + '<input class="field num-in" type="text" inputmode="decimal" autocomplete="off"'
       + ' data-kind="money" data-field="stBillAmount" value="' + esc(String(d.total == null ? '' : d.total)) + '"></label>'
-      + '<label class="num"><span class="num-l">' + esc(say('stPayment')) + '</span>'
+      + (mayPay ? '<label class="num"><span class="num-l">' + esc(say('stPayment')) + '</span>'
       + '<select class="select" data-field="stBillPaid">'
       + '<option value="pending"' + (d.paid === 'paid' ? '' : ' selected') + '>' + esc(say('stUnpaid')) + '</option>'
-      + '<option value="paid"' + (d.paid === 'paid' ? ' selected' : '') + '>' + esc(say('stPaid')) + '</option></select></label>'
+      + '<option value="paid"' + (d.paid === 'paid' ? ' selected' : '') + '>' + esc(say('stPaid')) + '</option></select></label>' : '')
       + '<p class="st-step-h">' + esc(say('stLinesHead')) + '</p>'
       + '<div class="st-lines" data-receive-lines>' + linesHtml(d, parts) + '</div>'
       + '<button type="button" class="btn" data-act="stLineAdd">' + draw('add', 20) + ' ' + esc(say('stLineAdd')) + '</button>'
@@ -1908,11 +1909,11 @@
     var photos = typeof root.photoGrid === 'function'
       ? root.photoGrid(b.billPhoto ? [{ url: b.billPhoto }] : [], { capture: false }) : '';
     var paid = b.paymentStatus === 'paid';
-    var mark = (!paid && can(m.role, 'bills'))
+    var mark = (!paid && can(m.role, 'markPaid'))
       ? '<button type="button" class="btn st-wide" data-act="stMarkPaid" data-bill="' + esc(b.id) + '">'
         + esc(say('stMarkPaid')) + '</button>' : '';
-    // For the store role every field but the three payment ones is locked after
-    // entry (02 §4.4), and the reason is in words rather than a dead control.
+    // A saved bill's fields are locked: the owner and the supervisors may mark it
+    // paid and nothing else here, and the reason is in words, not a dead control.
     var locked = '<p class="st-sub">' + esc(say('stBillLocked')) + '</p>';
     return '<div class="st-sheet st-bill">' + photos
       + drow('stSupplier', String(b.supplier || ''))
@@ -2570,7 +2571,8 @@
         id: 'l-' + now.toString(36) + '-' + i.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
         partId: p.id, type: variance < 0 ? 'out' : 'in', qty: Math.abs(variance), jobId: null,
         reason: recordValue(variance < 0 ? 'stRecShortfall' : 'stRecSurplus'),
-        by: who && who.id ? who.id : null, at: now
+        by: who && who.id ? who.id : null, at: now,
+        counted: counted        // what was on the shelf: the server sets the book by it, whenever the line arrives
       });
     }
     /* Short and found are two numbers, never one net figure: a shelf that is
@@ -2627,7 +2629,7 @@
   async function markPaid(el) {
     var id = el && el.getAttribute('data-bill');
     var m = state();
-    if (!can(m.role, 'bills') || !id || !root.DB) return;
+    if (!can(m.role, 'markPaid') || !id || !root.DB) return;
     var b = byId(rowsOf(m, 'purchases'), id);
     if (!b) return;
     /* Round 9, item 9: one question first, naming the supplier and the amount; Cancel writes nothing and leaves the
@@ -2641,7 +2643,7 @@
     if (!yes) return;
     var now = Date.now(), next = {}, k;
     for (k in b) if (Object.prototype.hasOwnProperty.call(b, k)) next[k] = b[k];
-    // The only three fields a non-manager may change after entry (02 §4.4).
+    // The only fields marking a bill paid changes (02 §4.4).
     next.paymentStatus = 'paid';
     next.paidAt = now;
     next.paidBy = m.user && m.user.id ? m.user.id : null;
@@ -2913,6 +2915,7 @@
     }
     receive.working = true;
     if (el && 'textContent' in el) { el.textContent = say('stSaving'); el.setAttribute('aria-disabled', 'true'); }
+    if (!can(m.role, 'markPaid')) receive.draft.paid = 'pending';      // the choice is not theirs, whatever the draft holds
     var w = receiveWrites(receive.draft, rowsOf(m, 'parts'), rowsOf(m, 'vendors'), m.user, Date.now());
     var photo = arr(receive.photos)[0] || '';
     if (photo) w.purchase.billPhoto = photo;

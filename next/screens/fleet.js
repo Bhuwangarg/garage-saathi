@@ -1345,9 +1345,10 @@ var NextFleet = (function (root) {
       });
     }
     var btn = ctx.can('addJob') ? '<div class="n4-bus-act" data-control="bus-newjob">' + K.button({ label: W.t('n4FlNewJob'), act: 'n4NewJob', args: id }) + '</div>' : '';
+    var foot = slotGroup('busFoot', ctx, bus);      // small rules R4: the owner's last group, set apart from the button
     return {
       name: 'bus', title: String(bus.regNo || bus.id), detent: 'large',
-      body: head + tiles + slotGroup('busTop', ctx, bus) + crewRowsH + papersH + hist + broke + chal + btn,
+      body: head + tiles + slotGroup('busTop', ctx, bus) + crewRowsH + papersH + hist + broke + chal + btn + (foot ? '<div class="sh-gap"></div>' + foot : ''),
       onOpen: function (h) {
         if (root.NextBreakdown && root.NextBreakdown.wireBus) root.NextBreakdown.wireBus(h, ctx, bus);
         if (typeof App !== 'undefined' && App.slotRows) K.on(h.el, 'slot', App.slotOpen(ctx));
