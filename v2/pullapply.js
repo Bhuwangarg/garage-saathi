@@ -75,9 +75,25 @@
    * Returns { names: the fields to put back, left: the ones not, moved, refused, landed, done }. */
   const GATE_STEPS = ['status', 'decision'];
   const GATE_MOVED = 'this check changed after you decided: look at it again, then decide';
+
+  /* A JOB SENT BACK SINCE (contract 4.4, `jobcards`; _times_back in sync_server.py). A start, a finish, a closing and a sign-off are
+   * each of one repair, and how often a copy says the job was sent back says of which. On one sent back more often than
+   * the copy here none of them goes back, nor a sending back of the closing before. A closing that waited here for its
+   * photos was put on the job that had been sent back meanwhile, count and all, so the server took it for the closing of a
+   * repair nobody had done. Nobody is told in words: the job says who sent it back, when and why. */
+  const JOB_STEPS = ['status', 'closedAt', 'closedBy', 'verifiedAt', 'verifiedBy', 'startAt', 'completeAt', 'outAt', 'reworks', 'reworkCount'];
+  const timesBack = function (card) { return Math.max(Number(card.reworkCount) || 0, Array.isArray(card.reworks) ? card.reworks.length : 0); };
+
   function gateSteps(store, copy, local, names, base, who) {
     const all = Array.isArray(names) ? names : [];
     const out = { names: all, left: [], moved: false, refused: '', landed: false, done: false };
+    if (store === 'jobcards' && copy && local && timesBack(copy) > timesBack(local)) {
+      out.moved = true;
+      out.left = JOB_STEPS;
+      out.names = all.filter(function (f) { return JOB_STEPS.indexOf(f) < 0; });
+      out.done = !out.names.some(function (f) { return !sameVal(local[f], copy[f]); });
+      return out;
+    }
     if (store !== 'gatechecks' || !copy || !local || !base) return out;
     if (base.status === undefined && all.indexOf('status') < 0) return out;
     const from = base.status === undefined ? 'open' : base.status;
@@ -145,7 +161,7 @@
    * opts.refused:   (key) => boolean, whether the server has turned that record down and its
    *                 author has not yet sent it again: insuranceSave() below is then done with.
    * opts.by:        (key) => the id of the person whose change that is. With it, what
-   *                 of a gate check may be put back is gateSteps' to say. Without it
+   *                 of a gate check, or of a job, may be put back is gateSteps' to say. Without it
    *                 every named field is, as before: a sync.js that hands none in
    *                 would tell nobody of the decision left out.
    *
@@ -168,7 +184,7 @@
    *               nothing left to send once their copy is written. gateSteps says
    *               which is which. All of them are winners, and in merges too; what
    *               becomes of the key instead is v2/sync.js noteSteps'.
-   *   left      - { key: [field names] }, a gate check's steps that were not put
+   *   left      - { key: [field names] }, a gate check's or a job's steps that were not put
    *               back: this device's word on them is given up, so a later push
    *               names them only if they are changed again (DB.rebase).
    *
@@ -359,7 +375,7 @@
    *
    * `fields` is what DB.touchedMany() named: every top-level field this device
    * altered, measured against the whole copy its change started from (v2/db.js),
-   * less a gate check's steps where the check has moved on (gateSteps).
+   * less a gate check's steps where the check has moved on, and a job's where it was sent back since (gateSteps).
    * Every one is put back on top of the server's copy, whatever kind of field it
    * is, because the key kept here pushes the row as it then stands, naming those
    * same fields: one left at the server's value would go back to the server as

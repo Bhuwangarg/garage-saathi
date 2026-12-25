@@ -2350,7 +2350,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * DB.touched() names, measured against the copy the change started from, and a
    * field the change took off taken off again -- the same fields a pull puts back,
    * v2/pullapply.js keepPending, less a gate check's steps where the check has moved
-   * on, gateSteps), and stamp it above the stored row. A field left
+   * on, and a job's where it was sent back since, gateSteps), and stamp it above the stored row. A field left
    * at the server's value here would go home as this device's change on the next
    * push, and the change itself would be gone with nobody told (this lane's probe,
    * 18 Dec: labour hours saved with a note). The `+1` is load-bearing -- step 6
