@@ -424,6 +424,8 @@ const login = async (p, id, fails) => {
   await p.evaluate((no) => window.__hold(Sync, 'registerRoster', no ? { then: (yes, not) => not(new Error('told to')) } : { pins: {} }), !!fails);
   await press(p, 'mouse', '[data-control="person-makepin"]');
   await until(() => p.evaluate(() => window.__asked > 0), 5000);
+  /* the login's own record was written first, and the sheet is drawn for that: a moment later on a busy machine */
+  await until(() => p.evaluate(() => !document.querySelector('[data-control="person-makepin"]')), 5000);
   return '[data-control="person-docs"] [data-act="slot"]';
 };
 const SAVED = { ok: true, body: { reg: 'XX00PR0001', regText: 'XX00 PR 0001', source: 'office' } };
