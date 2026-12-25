@@ -7,13 +7,14 @@
  *   busPaper    from a paper row on the bus sheet (the host draws the row)    cap addBus
  *   busGps      "Link GPS" on the bus sheet (slot busTop), only while the bus matches no tracker   cap addBus
  *   busService  "Log service" on the bus sheet (slot busTop)                  cap logService
- *   fuelEdit    "Edit this fill" on the fill sheet (slot fillActions)         cap editFuelFill
+ *   fuelEdit    "Edit this fill" on the fill sheet (slot fillActions), and     cap editFuelFill
+ *               the diesel calendar's correction, as a page (args.page)
  * plus "Last seen" (slot busTop, cap liveMap, a row that opens nothing) and "Log diesel" (slot counterMore, cap addFuel,
  * which opens fleet.js's fuelEntry). The pump and place fields of the fill form are drawn by fleet.js's entrySpec from
  * fillExtra() below, so the new-fill form and fuelEdit draw and read them the same way.
  *
  * WHERE THE LOGIC IS. Everything a sheet decides or writes is a plain function that takes ctx and returns a promise
- * (doAddBus, doSavePaper, doRemovePaper, doSaveGps, doSaveService, doEditFill) so test_next_s1.js drives it in node
+ * (doAddBus, doSavePaper, doRemovePaper, doSaveGps, doSaveService, doEditFill, doRemoveFill) so test_next_s1.js drives it in node
  * with no DOM; the sheet functions only read the form, call one of those and say what happened. Ported from
  * v2/screens/buses.js (createBus, duplicateOf, serviceCard, stampService, paperDocsSaved, paperDocsRemoved, lastSeen)
  * and v2/screens/fuel.js (parseLatLng, knownPumps, writeFill). v2/ is not edited.
@@ -87,7 +88,7 @@ var NextBusAdmin = (function (root) {
     baServiceSaved: { en: 'Service saved. The other manager checks it.', hi: 'सर्विस सहेजी गई। दूसरे मैनेजर जाँचेंगे।' },
     baEditFill: { en: 'Edit this fill', hi: 'यह फ़िल बदलें' },
     baSaveChange: { en: 'Save the change', hi: 'बदलाव सहेजें' },
-    baFixed: { en: 'Fill corrected', hi: 'फ़िल ठीक हो गया' },
+    baFixed: { en: 'Fill corrected', hi: 'फ़िल ठीक हो गई' },
     baPump: { en: 'Pump', hi: 'पंप' },
     baPumpPh: { en: 'HP pump, Ajmer Road', hi: 'HP पंप, अजमेर रोड' },
     baWhere: { en: 'Where (optional)', hi: 'कहाँ (ज़रूरी नहीं)' },
@@ -97,7 +98,7 @@ var NextBusAdmin = (function (root) {
     baPlace: { en: 'Place read: {0}', hi: 'जगह: {0}' },
     baNoPlace: { en: 'Could not read a place from this', hi: 'इससे जगह नहीं पढ़ी जा सकी' },
     baGeoOff: { en: 'Location is off on this phone', hi: 'इस फ़ोन पर लोकेशन बंद है' },
-    baNoEdit: { en: 'A saved fill cannot be changed. Add a correcting fill if it is wrong.', hi: 'सहेजा फ़िल बदला नहीं जा सकता। ग़लत हो तो सुधार वाला फ़िल जोड़ें।' },
+    baNoEdit: { en: 'A saved fill cannot be changed. Ask the crew manager or a supervisor to correct it.', hi: 'सहेजी गई फ़िल बदली नहीं जा सकती। ठीक करवाने के लिए क्रू मैनेजर या सुपरवाइज़र से कहें।' },
     baLogDiesel: { en: 'Log diesel', hi: 'डीज़ल दर्ज करें' },
     /* The sheet's own states (UI 3.3, 3.4): the words the table above does not give. Hindi is the author's draft. */
     baSaving: { en: 'Saving', hi: 'सहेज रहे हैं' },
@@ -107,6 +108,47 @@ var NextBusAdmin = (function (root) {
     baNoOpen: { en: 'You cannot open this', hi: 'आप इसे नहीं खोल सकते' },
     baNoOpenSub: { en: 'Ask the owner if you need it.', hi: 'ज़रूरत हो तो मालिक से पूछें।' },
     baGone: { en: 'This is not on the register any more', hi: 'यह अब रजिस्टर में नहीं है' }
+  });
+
+  /* The correction form's words of the diesel calendar (saathi-next-diesel-calendar-ui.md 13.1, prefix dc), as written
+     there. Registering one a second time with the same words is allowed (words.js), so the calendar's file may too. */
+  W.register({
+    dcSearch: { en: 'Bus number', hi: 'बस नंबर' },
+    dcWas: { en: 'Was {0}', hi: 'पहले {0}' },
+    dcBackFix: { en: 'Back to the fill', hi: 'फ़िल पर वापस' },
+    dcKm: { en: 'Km reading', hi: 'किमी रीडिंग' },
+    dcBefore: { en: 'Fill before', hi: 'पहले की फ़िल' },
+    dcAfter: { en: 'Fill after', hi: 'बाद की फ़िल' },
+    dcNone: { en: 'None', hi: 'कोई नहीं' },
+    dcTrips: { en: 'Trips this changes', hi: 'इससे बदलने वाले ट्रिप' },
+    dcThisTrip: { en: 'This fill\'s trip', hi: 'इस फ़िल का ट्रिप' },
+    dcTripOf: { en: '{0} trip', hi: '{0} का ट्रिप' },
+    dcTripOn: { en: '{0} trip on {1}', hi: '{1} पर {0} का ट्रिप' },
+    dcNowV: { en: 'Now', hi: 'अभी' },
+    dcThenV: { en: 'After the change', hi: 'बदलाव के बाद' },
+    dcNoTrip: { en: 'No trip', hi: 'कोई ट्रिप नहीं' },
+    dcNoReading: { en: 'no reading', hi: 'रीडिंग नहीं' },
+    dcChanged: { en: 'Changed {0} by {1}', hi: '{0} {1} ने बदली' },
+    dcRefused: { en: 'Not accepted by the server: {0}', hi: 'सर्वर ने नहीं ली: {0}' },
+    dcSendAgain: { en: 'Send again', hi: 'फिर से भेजें' },
+    dcDiscard: { en: 'Discard my change', hi: 'मेरा बदलाव छोड़ें' },
+    dcDiscarded: { en: 'Change discarded', hi: 'बदलाव छोड़ दिया' },
+    dcSomeone: { en: 'Someone', hi: 'किसी' },
+    dcStale: { en: '{0} changed this fill {1}. It now says {2}.', hi: '{0} ने यह फ़िल {1} बदली। अब इसमें है: {2}।' },
+    dcSaveOver: { en: 'Save over it', hi: 'उसके ऊपर सहेजें' },
+    dcGone: { en: '{0} removed this fill {1}. Your change was not saved.', hi: '{0} ने यह फ़िल {1} हटा दी। आपका बदलाव सहेजा नहीं गया।' },
+    dcMoved: { en: 'Fill moved to {0}', hi: 'फ़िल {0} में चली गई' },
+    dcRemove: { en: 'Remove this fill', hi: 'यह फ़िल हटाएँ' },
+    dcRemoveQ: { en: 'Remove this fill?', hi: 'यह फ़िल हटाएँ?' },
+    dcRemoveWhat: { en: '{0}, {1}: {2} L at {3} km.', hi: '{0}, {1}: {3} किमी पर {2} ली।' },
+    dcRemoveWhatNo: { en: '{0}, {1}: {2} L, no reading.', hi: '{0}, {1}: {2} ली, रीडिंग नहीं।' },
+    dcRemoveFx: { en: 'It leaves this bus\'s figures, Money and the company bill.', hi: 'यह इस बस के हिसाब, पैसा और कंपनी के बिल से हट जाएगी।' },
+    dcRemoveNext: { en: 'The {0} trip becomes {1} km on {2} L.', hi: '{0} का ट्रिप {2} ली पर {1} किमी हो जाएगा।' },
+    dcRemoveNoNext: { en: 'The {0} trip will have no km/l.', hi: '{0} के ट्रिप का किमी/ली नहीं बनेगा।' },
+    dcRemoveBack: { en: 'You can put it back.', hi: 'आप इसे वापस ला सकते हैं।' },
+    dcKeep: { en: 'Keep it', hi: 'रहने दें' },
+    dcRemoved: { en: 'Fill removed', hi: 'फ़िल हटा दी गई' },
+    dcBill: { en: 'This changes {0}\'s bill for {1}. The office tells them.', hi: 'इससे {0} का {1} का बिल बदलेगा। ऑफ़िस उन्हें बताएगा।' }
   });
 
   var DAY = 86400000;
@@ -908,10 +950,10 @@ var NextBusAdmin = (function (root) {
     return api;
   }
 
-  /* The highest reading a correction must not go below: other live fills of this bus that are not later than this one.
-     (v2 skips the lower-reading check on an edit altogether; UX F4 asks that a lower reading saved meanwhile still blocks, and
-     a later fill's higher reading is no reason to refuse a fix to an earlier fill.) Diesel is asked a reading on every bus
-     (owner, 7 Dec); an AdBlue fill on a bus marked broken has no floor. */
+  /* AdBlue's floor, as it has been: the highest reading a correction must not go below, of the other live fills of this
+     bus that are not later than this one. (v2 skips the lower-reading check on an edit altogether; UX F4 asks that a
+     lower reading saved meanwhile still blocks, and a later fill's higher reading is no reason to refuse a fix to an
+     earlier fill.) An AdBlue fill on a bus marked broken has no floor. Diesel is weighed against its neighbours instead. */
   function floorFor(bus, fills, rec, kind) {
     if (!bus || (kind === 'def' && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus))) return null;
     var best = null, i;
@@ -937,111 +979,526 @@ var NextBusAdmin = (function (root) {
     return best;
   }
 
-  /* o: { kind, id, vals: {litres, cost, odometer, full}, extra: {pump, place} }  -> { ok, reason? }
-     Re-reads the fills and the bus first, so a reading saved meanwhile still blocks (UX section 6). */
+  /* ----- what a correction changes (diesel calendar, UI 7) --------------------------------------------------- */
+
+  function num(v) { return isNum(v) ? String(Math.round(v * 100) / 100) : ''; }
+  /* a typed box as a number: '' when empty, the text itself when it is not a number */
+  function typedNum(x) {
+    var t = String(x == null ? '' : x).replace(/[,\s\u20B9]/g, '');
+    return t === '' ? '' : /^(\d+\.?\d*|\.\d+)$/.test(t) ? Number(t) : t;
+  }
+  function placeText(r) { return r.place || (isNum(r.lat) && isNum(r.lng) ? r.lat + ', ' + r.lng : ''); }
+
+  /* A fill as its form opens with it: what the person's changes are told against. A fill that holds a reading opens with
+     it, even marked "Odometer not working": that mark was put back over readings typed in corrections before 18 Dec, and
+     v2 keeps it when it saves a reading into such a fill. Drawn ticked, the form hid the reading and its next Save wrote
+     0 over it. Every other screen reads the reading. */
+  function opened(r) {
+    return {
+      busId: String(r.busId), day: isNum(r.at) ? ymd(r.at) : '', litres: num(r.litres), cost: num(r.cost),
+      odometer: reading(r.odometer) !== null ? String(r.odometer) : '',
+      noKm: r.noKm === true && reading(r.odometer) === null, full: r.full !== false,
+      pump: spaced(r.pump), place: placeText(r)
+    };
+  }
+  /* which boxes the person changed. One the form did not offer (undefined) they did not. */
+  function changes(was, v) {
+    var t = {};
+    function set(k, same) { t[k] = v[k] !== undefined && !same(v[k], was[k]); }
+    function text_(a, b) { return String(a).replace(/[\r\n]/g, '') === String(b).replace(/[\r\n]/g, ''); }
+    function figure(a, b) { return typedNum(a) === typedNum(b); }
+    set('busId', text_); set('day', text_); set('place', text_);
+    set('litres', figure); set('cost', figure); set('odometer', figure);
+    set('noKm', function (a, b) { return !a === !b; });
+    set('full', function (a, b) { return !a === !b; });
+    set('pump', function (a, b) { return spaced(a) === spaced(b); });
+    return t;
+  }
+
+  /* The fill before and the fill after a place in time: the nearest on each side that holds a reading (D7). Not the
+     highest before nor the lowest after: one typo far back would be what every later fill is told it is below. */
+  function neighbours(others, busId, at) {
+    var before = null, after = null, i;
+    for (i = 0; i < others.length; i++) {
+      var f = others[i];
+      if (!live(f) || String(f.busId) !== String(busId) || reading(f.odometer) === null || !isNum(f.at)) continue;
+      if (f.at <= at) { if (!before || f.at > before.at) before = f; }
+      else if (!after || f.at < after.at) after = f;
+    }
+    return { before: before, after: after };
+  }
+
+  /* the first day of the log: the 1st of the month of the first diesel fill (D8) -> ms, or null with no fill */
+  function firstDay(fills) {
+    var min = null, i;
+    for (i = 0; i < fills.length; i++) if (live(fills[i]) && isNum(fills[i].at) && (min === null || fills[i].at < min)) min = fills[i].at;
+    if (min === null) return null;
+    var d = new Date(min);
+    return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  }
+
+  /* validateFill, with the second tap: a reading out of order passes only once the person has been told of the very
+     reading it is out of order with (allow.lower / allow.higher hold that reading; true is any). */
+  function judge(v, c, allow) {
+    var NF = root.NextFleet, r = NF.validateFill(v, c);
+    if (isNum(r.lower) && (allow.lower === true || allow.lower === r.lower)) { c.allowLower = true; r = NF.validateFill(v, c); }
+    if (isNum(r.higher) && (allow.higher === true || allow.higher === r.higher)) { c.allowHigher = true; r = NF.validateFill(v, c); }
+    if (!r.ok && isNum(r.lower)) r.again = r.again || W.t('n4FlAgainLower');     // with c.lastAt it names the day
+    else if (!r.ok && isNum(r.higher)) r.again = W.t('n4FlAgainHigher', [group(r.higher), isNum(c.nextAt) ? NF.dayShort(c.nextAt) : '-']);
+    return r;
+  }
+
+  /* The record `rec` with what the person changed (`v` against `was`) laid on it, weighed. The one rule for the live
+     hint, the panels and the Save.
+     -> { t: what changed, e: the values as they would be saved, r: validateFill's answer, at: where the fill would go,
+          nb: its neighbours there, bus, broken } */
+  function weigh(ctx, kind, rec, was, v, allow) {
+    var NF = root.NextFleet, t = changes(was, v), now = opened(rec), e = {}, k;
+    for (k in now) e[k] = t[k] ? v[k] : now[k];
+    var bus = busById(ctx, e.busId), busId = bus ? bus.id : rec.busId;
+    var broken = kind === 'def' && !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
+    var fills = rowsOf(ctx, kind), others = fills.filter(function (f) { return String(f.id) !== String(rec.id); });
+    var km = e.noKm ? null : typedNum(e.odometer);
+    km = isNum(km) && km > 0 ? km : null;
+    var moved = t.day || t.busId;
+    /* placed again only when its day or bus changed; a day with no reading is looked at from its end */
+    var at = moved ? NF.placeAt({ id: busId }, others, e.day, ctx.now(), km) : rec.at;
+    var from = moved && km === null && localMidnight(e.day) !== null ? localMidnight(e.day) + DAY - 1 : at;
+    var first = kind === 'fuel' ? firstDay(fills) : null;
+    var nb = kind === 'fuel' ? neighbours(others, busId, from) : null;
+    var c = { now: ctx.now(), anyPast: true, minDay: first, broken: broken };
+    /* the reading is weighed only when the reading, the date or the bus changed: a litres fix meets no old warning */
+    if ((moved || t.odometer || t.noKm) && !e.noKm) {
+      if (!nb) c.last = floorFor(bus, fills, rec, kind);
+      else {
+        if (nb.before) { c.last = nb.before.odometer; c.lastAt = nb.before.at; }
+        if (nb.after) { c.next = nb.after.odometer; c.nextAt = nb.after.at; }
+      }
+    }
+    var r = kind === 'fuel' && !e.day ? { ok: false, reason: W.t('dcDateMin', [Kt().day(first === null ? ctx.now() : first, true)]) }
+      : judge({ busId: e.busId, kind: kind, litres: e.litres, cost: e.cost, odometer: e.odometer, noKm: kind === 'fuel' && e.noKm, day: kind === 'fuel' ? e.day : '' }, c, allow);
+    return { t: t, e: e, r: r, at: at, nb: nb, bus: bus, broken: broken };
+  }
+
+  /* o: { kind, id, vals: {litres, cost, odometer, noKm, full, day, busId, allowLower, allowHigher}, extra: {pump, place},
+          was, seen, early }
+       vals   what the form holds; a box it does not offer is left out
+       was    opened() of the record the form was opened with; without it, of the record as it stands
+       seen   the updatedAt the person has been shown; a record that has another is not written (D13)
+       early  run as soon as the record is on the device (app.js ctx.write)
+     -> { ok: true, rec } or { ok: false, why: 'gone' | 'stale' | 'order' | 'invalid', reason?, again?, lower?, higher?, rec? }
+     The fill is read again just before the write, and only what the person changed is set on it, so what somebody else
+     corrected meanwhile stands. `by` is never written; `loggedAt` only once, for a fill that has none and moves. */
   function doEditFill(ctx, o) {
-    var D = root.DB, NF = root.NextFleet, kind = o.kind === 'def' ? 'def' : 'fuel';
+    var D = root.DB, kind = o.kind === 'def' ? 'def' : 'fuel';
     return Promise.resolve(ctx.load([kind, 'buses'])).then(function () {
       return Promise.resolve(D.get(kind, o.id));
     }).then(function (rec) {
-      if (!rec) throw new Error('gone');
-      var bus = busById(ctx, rec.busId), broken = kind === 'def' && !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
-      var v = { busId: rec.busId, kind: kind, litres: o.vals.litres, cost: o.vals.cost, odometer: o.vals.odometer, noKm: kind === 'fuel' && o.vals.noKm === true };
-      var r = NF.validateFill(v, { last: floorFor(bus, rowsOf(ctx, kind), rec, kind), broken: broken, allowLower: o.vals.allowLower === true });
-      if (!r.ok) return { ok: false, reason: r.reason };
-      rec.litres = r.litres;
-      rec.cost = r.cost;
-      /* a bus marked broken since this fill was made: the field was not offered, so it was not blank; keep what it holds */
-      if (!broken) rec.odometer = r.odo === null ? 0 : r.odo;
-      /* What a correction takes away is written as false, '' or null, never deleted: the server puts back every field an
-         edit leaves out (sync_server.py _merge_stale_fields), so a tick taken off came back on the next sync, and the
-         next correction of a fill whose "Odometer not working" came back saved its reading as 0. */
-      rec.odoBelowLast = isNum(r.belowLast) ? r.belowLast : null;
-      /* the original app's "Filled to full" is back (owner, 14 Dec), so a fill saved as a part fill by mistake can be put
-         right; written true or false as a new fill writes it (fleet.js entrySpec), which v2 reads too (`full === true`) */
-      if (kind === 'fuel') { rec.full = o.vals.full !== false; rec.noKm = v.noKm; applyFill(rec, o.extra || {}, true); }
-      return ctx.write(kind, rec).then(function () { return { ok: true, rec: rec }; });
+      if (!live(rec)) return removedRec(kind, o.id).then(function (tomb) { return { ok: false, why: 'gone', rec: tomb }; });
+      if (o.seen !== undefined && rec.updatedAt !== o.seen) return { ok: false, why: 'stale', rec: rec };
+      var v = copyOf(o.vals), x = o.extra || {};
+      if (kind === 'fuel') { v.pump = x.pump; v.place = x.place; }
+      var j = weigh(ctx, kind, rec, o.was || opened(rec), v, { lower: o.vals.allowLower, higher: o.vals.allowHigher });
+      var r = j.r, t = j.t, e = j.e;
+      if (!r.ok) return { ok: false, why: r.again ? 'order' : 'invalid', reason: r.reason, again: r.again, lower: r.lower, higher: r.higher };
+      var oldAt = rec.at;
+      /* What a correction takes away is written as false, '', 0 or null, never deleted: the server puts back every field
+         an edit leaves out (sync_server.py _merge_stale_fields), so a tick taken off came back on the next sync. */
+      if (t.litres) rec.litres = r.litres;
+      if (t.cost) rec.cost = r.cost;
+      if (t.noKm && e.noKm) { rec.noKm = true; rec.odometer = 0; }
+      else {
+        if (t.noKm) rec.noKm = false;
+        /* a bus marked broken: an AdBlue fill's reading was not offered, so it was not blank; it keeps what it holds */
+        if (t.odometer && !j.broken) rec.odometer = r.odo === null ? 0 : r.odo;
+      }
+      /* a reading under "Odometer not working" (see opened): the form showed it unticked, and it is saved so */
+      if (kind === 'fuel' && rec.noKm === true && reading(rec.odometer) !== null) rec.noKm = false;
+      if (kind === 'fuel') {
+        if (t.full) rec.full = !!e.full;
+        var ex = applyFill({}, { pump: e.pump, place: e.place }, true);
+        if (t.pump) rec.pump = ex.pump || '';
+        /* a place that says no position takes the old position with it */
+        if (t.place) { rec.place = ex.place || ''; rec.lat = isNum(ex.lat) ? ex.lat : null; rec.lng = isNum(ex.lng) ? ex.lng : null; }
+      }
+      if (t.busId || t.day) {
+        if (t.busId && j.bus) rec.busId = j.bus.id;
+        rec.at = j.at;
+        if (rec.at !== oldAt && !isNum(rec.loggedAt) && isNum(oldAt)) rec.loggedAt = oldAt;
+      }
+      /* this fill's own "saved after a warning" marks follow this Save (D19) */
+      if (t.odometer || t.noKm || t.day || t.busId) {
+        rec.odoBelowLast = isNum(r.belowLast) ? r.belowLast : null;
+        if (kind === 'fuel') rec.odoAboveNext = isNum(r.aboveNext) ? r.aboveNext : null;
+      }
+      return ctx.write(kind, rec, o.early ? { early: o.early } : undefined).then(function () { return { ok: true, rec: rec }; });
     });
   }
 
-  function editSpec(args, ctx) {
-    var K = Kt();
-    if (!ctx.can('editFuelFill')) return lockedSpec(W.t('baEditFill'));
-    var kind = args && args.kind === 'def' ? 'def' : 'fuel', id = args && args.id;
-    var r = null;
-    rowsOf(ctx, kind).forEach(function (x) { if (String(x.id) === String(id)) r = x; });
-    if (!r) return goneSpec(W.t('baEditFill'));
-    var bus = busById(ctx, r.busId), reg = bus ? String(bus.regNo || bus.id) : String(r.busId || '');
-    var broken = kind === 'def' && !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
-    /* A fill that holds a reading opens with it, even marked "Odometer not working": that mark was put back over readings
-       typed in corrections before 18 Dec (see doEditFill), and v2 keeps it when it saves a reading into such a fill. Drawn
-       ticked, the form hid the reading and its next Save wrote 0 over it. Every other screen reads the reading. */
-    var form = { busy: false, noKm: kind === 'fuel' && r.noKm === true && reading(r.odometer) === null, full: r.full !== false };
-    var fx = kind === 'fuel' ? fillExtra({ pumps: knownPumps(rowsOf(ctx, 'fuel')), pump: r.pump, place: r.place || (isNum(r.lat) && isNum(r.lng) ? r.lat + ', ' + r.lng : '') }) : null;
+  /* what is left of a removed fill: who removed it, and when */
+  function removedRec(store, id) {
+    var D = root.DB;
+    return Promise.resolve(D._rawGet ? D._rawGet(store, id) : null).then(null, function () { return null; });
+  }
+  /* -> { ok: true, rec: the removed record } or { ok: false, why: 'gone', rec } when it was already removed */
+  function doRemoveFill(ctx, o) {
+    var D = root.DB;
+    return Promise.resolve(ctx.load(['fuel'])).then(function () { return D.get('fuel', o.id); }).then(function (rec) {
+      if (!live(rec)) return removedRec('fuel', o.id).then(function (tomb) { return { ok: false, why: 'gone', rec: tomb }; });
+      return Promise.resolve(D.softDel('fuel', o.id)).then(function (tomb) { return { ok: true, rec: tomb }; });
+    });
+  }
+
+  /* ----- what the form says (UI 7.2, 7.3, 8.1) --------------------------------------------------------------- */
+
+  function regOf(ctx, id) { var b = busById(ctx, id); return b ? String(b.regNo || b.id) : String(id || ''); }
+  function litres1(l) { return W.t('n4FlLitresV', [isNum(l) ? group(Math.round(l * 10) / 10) : '-']); }
+  function monthWords(ms) {
+    try { return new Date(ms).toLocaleDateString(W.lang() === 'hi' ? 'hi-IN' : 'en-IN', { month: 'long', year: 'numeric' }); }
+    catch (e) { return ymd(ms).slice(0, 7); }
+  }
+  /* A change to a month before this one changes what that month's company was billed, and the office tells them: one
+     sentence for each company and month among `list` ([{ busId, at }]: the fill before the change and after it). */
+  function billLines(ctx, list) {
+    var now = new Date(ctx.now()), start = new Date(now.getFullYear(), now.getMonth(), 1).getTime(), seen = {}, out = [];
+    (list || []).forEach(function (x) {
+      if (!x || !isNum(x.at) || x.at >= start) return;
+      var b = busById(ctx, x.busId), company = spaced(b && b.company), month = monthWords(x.at), key = company.toLowerCase() + '|' + month;
+      if (!company || seen[key]) return;
+      seen[key] = true;
+      out.push(W.t('dcBill', [company, month]));
+    });
+    return out;
+  }
+  function billLine(ctx, list) { return billLines(ctx, list).map(function (s) { return '<p class="k-foot">' + esc(s) + '</p>'; }).join(''); }
+
+  /* who last wrote a record: this person while the change still waits on this device, else the server's `_by` */
+  function whoLast(ctx, store, rec) {
+    var S = root.Sync, ids = [], id;
+    try { ids = (S && S.pendingIds && S.pendingIds(store)) || []; } catch (e) { ids = []; }
+    id = rec && ids.indexOf(String(rec.id)) >= 0 ? ctx.user && ctx.user.id : rec && rec._by;
+    return id ? root.NextFleet.whoName(cacheNow(), id) : W.t('dcSomeone');
+  }
+  function agoOf(ctx, rec) { return rec && isNum(rec.updatedAt) ? Kt().ago(rec.updatedAt, ctx.now()) : ''; }
+  function goneText(ctx, tomb) {
+    return W.t('dcGone', [whoLast(ctx, 'fuel', tomb), agoOf(ctx, tomb)]).replace(/ +/g, ' ').replace(/ ([.\u0964])/g, '$1');
+  }
+  /* what a fill that somebody else changed says now; the bus too when it is not the one the form opened with */
+  function staleText(ctx, store, rec, was) {
+    var says = [litres1(rec.litres), isNum(rec.cost) ? root.NextToday.util.rupees(rec.cost) : '-',
+      reading(rec.odometer) !== null ? group(rec.odometer) + ' km' : W.t('dcNoReading'), root.NextFleet.dayShort(rec.at)];
+    if (String(rec.busId) !== was.busId) says.push(regOf(ctx, rec.busId));
+    return W.t('dcStale', [whoLast(ctx, store, rec), agoOf(ctx, rec), says.join(' \u00B7 ')]);
+  }
+
+  function fpRow(label, value, red) {
+    return '<div class="n4-fp-r"><span>' + esc(label) + '</span><b' + (red ? ' class="n4-fp-red"' : '') + '>' + esc(value) + '</b></div>';
+  }
+  function neighbourHtml(nb, km) {
+    function says(f) { return f ? root.NextFleet.dayShort(f.at) + ' \u00B7 ' + group(f.odometer) + ' km' : W.t('dcNone'); }
+    return fpRow(W.t('dcBefore'), says(nb.before), isNum(km) && !!nb.before && km < nb.before.odometer) +
+      fpRow(W.t('dcAfter'), says(nb.after), isNum(km) && !!nb.after && km > nb.after.odometer);
+  }
+
+  /* a trip's figure, or why it has none */
+  function tripText(t) {
     var NF = root.NextFleet;
-    function num(v) { return isNum(v) ? String(Math.round(v * 100) / 100) : ''; }
-    function html() {
-      return pendingBadge(kind, r.id) +
-        K.group({ rows: [K.row({ title: W.t('n4FlBusField'), right: { text: reg } })] }) +
-        '<div class="sh-gap"></div>' +
-        '<div class="k-group">' +
-        K.field({ id: 'n4-lit', label: W.t('n4FlLitres'), inputmode: 'decimal', value: num(r.litres) }) +
-        K.field({ id: 'n4-amt', label: W.t('n4FlAmount'), inputmode: 'decimal', value: num(r.cost) }) +
-        (broken || form.noKm ? '' : K.field({ id: 'n4-odo', label: W.t(kind === 'def' ? 'n4FlOdoField' : 'n4FlKmField'), inputmode: 'numeric', value: reading(r.odometer) !== null ? String(r.odometer) : '' })) + '</div>' +
-        (!broken && !form.noKm ? '<p class="k-foot" id="n4-lastkm"></p><div id="n4-lowerbox"></div>' : '') +
-        (kind === 'fuel' && NF && NF.noKmBox ? NF.noKmBox(form.noKm) : '') +
-        (broken ? '<p class="k-foot">' + esc(W.t('n4FlOdoBroken')) + '</p>' : '') +
-        (kind === 'fuel' ? '<div class="sh-gap"></div>' + fx.html() : '') +
-        (kind === 'fuel' && NF && NF.fullBox ? NF.fullBox(form.full) : '');
+    if (!t) return W.t('dcNoTrip');
+    return t.kmpl !== null ? W.t('n4FlTripKm', [group(t.km)]) + ' \u00B7 ' + NF.kmplText(t.kmpl) : NF.tripWhy(t);
+  }
+  /* The trips that read differently with `next` in the place of `rec`, oldest first, at most three */
+  function tripsHtml(ctx, rec, next) {
+    var NF = root.NextFleet, all = rowsOf(ctx, 'fuel').filter(function (f) { return f.busId === rec.busId || f.busId === next.busId; });
+    var a = NF.trips(all).byFill;
+    var b = NF.trips(all.filter(function (f) { return f.id !== rec.id; }).concat([next])).byFill;
+    var ids = {}, list = [];
+    Object.keys(a).concat(Object.keys(b)).forEach(function (id) {
+      if (ids[id]) return;
+      ids[id] = true;
+      var was = a[id], then = b[id];
+      if (tripText(was) !== tripText(then)) list.push({ id: id, was: was, then: then, t: then || was });
+    });
+    if (!list.length) return '';
+    list.sort(function (x, y) { return x.t.at - y.t.at; });
+    return '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('dcTrips')) + '</h2></div><div class="n4-fpanel" id="dc-trips">' +
+      list.slice(0, 3).map(function (x) {
+        var day = NF.dayShort(x.t.at);
+        var name = x.id === String(rec.id) ? W.t('dcThisTrip') : x.t.busId === rec.busId ? W.t('dcTripOf', [day]) : W.t('dcTripOn', [day, regOf(ctx, x.t.busId)]);
+        var bad = !!x.then && x.then.kmpl === null && (x.then.why === 'back' || x.then.why === 'same' || x.then.why === 'odd');
+        return '<p class="ba-tt">' + esc(name) + '</p>' + fpRow(W.t('dcNowV'), tripText(x.was)) + fpRow(W.t('dcThenV'), tripText(x.then), bad);
+      }).join('') + '</div>';
+  }
+
+  /* the Remove question, as one paragraph (8.1) */
+  function removeText(ctx, rec) {
+    var NF = root.NextFleet, km = reading(rec.odometer), reg = regOf(ctx, rec.busId), day = NF.dayShort(rec.at);
+    var l = isNum(rec.litres) ? group(Math.round(rec.litres * 10) / 10) : '-';
+    var say = [km !== null ? W.t('dcRemoveWhat', [reg, day, l, group(km)]) : W.t('dcRemoveWhatNo', [reg, day, l]),
+      NF.loggedText(cacheNow(), rec, ctx.now()) + (W.lang() === 'hi' ? '\u0964' : '.'), W.t('dcRemoveFx')];
+    var mine = rowsOf(ctx, 'fuel').filter(function (f) { return f.busId === rec.busId; }), next = null;
+    mine.forEach(function (f) { if (f.id !== rec.id && reading(f.odometer) !== null && f.at > rec.at && (!next || f.at < next.at)) next = f; });
+    if (next) {
+      var was = NF.trips(mine).byFill[next.id], then = NF.trips(mine.filter(function (f) { return f.id !== rec.id; })).byFill[next.id];
+      if (then && tripText(was) !== tripText(then)) {
+        say.push(then.kmpl !== null ? W.t('dcRemoveNext', [NF.dayShort(next.at), group(then.km), group(Math.round(then.litres * 10) / 10)])
+          : W.t('dcRemoveNoNext', [NF.dayShort(next.at)]));
+      }
     }
+    return say.concat([W.t('dcRemoveBack')], billLines(ctx, [{ busId: rec.busId, at: rec.at }])).join(' ');
+  }
+
+  function refusedFor(store, id) {
+    var S = root.Sync, list = [], i;
+    try { list = (S && S.refused && S.refused()) || []; } catch (e) { list = []; }
+    for (i = 0; i < list.length; i++) if (list[i].store === store && String(list[i].id) === String(id)) return list[i];
+    return null;
+  }
+  /* the server's reason, in the words Not sent gives it where it has any (screens/profile.js WHY) */
+  var WHY = { 'stale-unresolved': 'pfWhyStale', 'this fill was removed, so the change to it was not saved': 'pfWhyFillGone' };
+  function whyText(reason) { var id = WHY.hasOwnProperty(reason) ? WHY[reason] : null; return id && W.all()[id] ? W.t(id) : String(reason); }
+  function refusedHtml(x) {
+    return !x ? '' : '<div class="ba-refused"><p class="sh-err">' + esc(W.t('dcRefused', [whyText(x.reason)])) + '</p><div class="pf-pills">' +
+      '<button type="button" class="pf-pill" data-act="dcSend">' + esc(W.t('dcSendAgain')) + '</button>' +
+      '<button type="button" class="pf-pill pf-pill-red" data-act="dcDrop">' + esc(W.t('dcDiscard')) + '</button></div></div>';
+  }
+
+  /* ----- the fill sheet under the form --------------------------------------------------------------------- */
+
+  /* The fill sheet (fleet.js fillSpec) kept the old figures after a correction, and now a fill can move to another day or
+     bus (D17). It is wrapped here: drawn again from the cache whenever the app draws (`fresh`) and each time the desk
+     shows it again, and closed by the form that removed its fill. */
+  var fillUp = null;                     // the fill sheet opened last: { key, h }
+  function keepFill(sheets) {
+    var make = sheets.fuelFill;
+    if (!make) return;
+    sheets.fuelFill = function (args, ctx) {
+      var spec = make(args, ctx), open = spec.onOpen, key = String(args && args.key);
+      spec.fresh = function (h) { h.renew(make(args, ctx).body); };
+      spec.onOpen = function (h) { fillUp = { key: key, h: h }; spec.fresh(h); if (open) open(h); };
+      return spec;
+    };
+  }
+
+  /* ----- the form ------------------------------------------------------------------------------------------- */
+
+  /* args: { kind, id, page, onDone }. `page`: drawn in the place of the sheet on top (the diesel calendar). onDone is told
+     { kind: 'saved' | 'removed', rec } as soon as the change is on the device, or { kind: 'discarded' }. */
+  function editSpec(args, ctx) {
+    var K = Kt(), asPage = !!(args && args.page);
+    function placed(spec) { spec.page = asPage; return spec; }
+    if (!ctx.can('editFuelFill')) return placed(lockedSpec(W.t('baEditFill')));
+    var kind = args && args.kind === 'def' ? 'def' : 'fuel', id = args && args.id, diesel = kind === 'fuel';
+    function cached() { var rows = rowsOf(ctx, kind); for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(id)) return rows[i]; return null; }
+    var r = cached();
+    if (!r) return placed(goneSpec(W.t('baEditFill')));
+    var NF = root.NextFleet, was = opened(r), v = opened(r);
+    var fx = diesel ? fillExtra({ pumps: knownPumps(rowsOf(ctx, 'fuel')), pump: r.pump, place: placeText(r) }) : null;
+    /* allow: the neighbour readings a second tap may go past; sig: what they were given for */
+    var form = { busy: false, picking: false, gone: '', stale: '', warned: '', allow: {}, sig: '', seen: r.updatedAt, tomb: null };
+    function brokenNow() { var b = busById(ctx, v.busId); return !diesel && !!(b && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(b)); }
+    function done(x) { if (args && typeof args.onDone === 'function') args.onDone(x); }
+    /* the fill sheet this form was opened from has no fill to show any more */
+    function closeFill() { if (!asPage && fillUp && fillUp.key === kind + ':' + id) fillUp.h.close(); }
+
+    function html() {
+      var rec = cached() || r;
+      var lit = K.field({ id: 'n4-lit', label: W.t('n4FlLitres'), inputmode: 'decimal', value: v.litres }) +
+        K.field({ id: 'n4-amt', label: W.t('n4FlAmount'), inputmode: 'decimal', value: v.cost });
+      if (!diesel) {
+        var broken = brokenNow();
+        return pendingBadge(kind, id) +
+          K.group({ rows: [K.row({ title: W.t('n4FlBusField'), right: { text: regOf(ctx, v.busId) } })] }) +
+          '<div class="sh-gap"></div><div class="k-group">' + lit +
+          (broken ? '' : K.field({ id: 'n4-odo', label: W.t('n4FlOdoField'), inputmode: 'numeric', value: v.odometer })) + '</div>' +
+          (broken ? '<p class="k-foot">' + esc(W.t('n4FlOdoBroken')) + '</p>' : '<p class="k-foot" id="n4-lastkm"></p>');
+      }
+      var min = firstDay(rowsOf(ctx, 'fuel')), now = ctx.now(), since = NF.loggedAt(rec);
+      var changed = isNum(rec.updatedAt) && isNum(since) && rec.updatedAt > since + 600000;
+      var no = refusedFor(kind, id), more = root.App && root.App.slotGroup ? root.App.slotGroup('fuelEditMore', ctx, { kind: kind, id: id, rec: rec }) : '';
+      /* a change the server refused is not waiting to go: it is said as refused, and not as "Not sent yet" too */
+      return (no ? refusedHtml(no) : pendingBadge(kind, id)) +
+        '<div class="k-group">' +
+        K.field({ id: 'n4-day', label: W.t('n4FlFillDate'), type: 'date', value: v.day, min: min === null ? '' : ymd(min), max: ymd(now) }) +
+        K.row({ act: 'dcPickBus', title: W.t('n4FlBusField'), right: { text: regOf(ctx, v.busId) }, sub: v.busId !== was.busId ? W.t('dcWas', [regOf(ctx, was.busId)]) : '', chevron: true }) +
+        '</div><div class="sh-gap"></div><div class="k-group">' + lit + '</div>' +
+        '<div class="n4-fpanel" id="dc-nb"></div>' +
+        (v.noKm ? '' : '<div class="k-group ba-km">' + K.field({ id: 'n4-odo', label: W.t('dcKm'), inputmode: 'numeric', value: v.odometer }) + '</div>') +
+        NF.noKmBox(v.noKm) + NF.fullBox(v.full) +
+        '<div id="dc-tripsbox"></div>' +
+        '<div class="sh-gap"></div>' + fx.html() +
+        '<p class="sh-fact">' + esc(NF.loggedText(cacheNow(), rec, now)) + '</p>' +
+        (changed ? '<p class="sh-fact">' + esc(W.t('dcChanged', [agoOf(ctx, rec), whoLast(ctx, kind, rec)])) + '</p>' : '') +
+        (more ? '<div class="sh-gap"></div>' + more : '') +
+        '<div class="sh-gap"></div>' +
+        K.group({ rows: [K.row({ act: 'dcRemove', control: 'fuel-remove', title: { html: '<span class="fl-danger">' + esc(W.t('dcRemove')) + '</span>' } })] });
+    }
+
     return {
-      name: 'fuelEdit', title: W.t('baEditFill'), sub: W.t(kind === 'def' ? 'n4FlAdblue' : 'n4FlDiesel'), detent: 'large', body: html(),
-      actions: [primary(W.t('baSaveChange'), '')],
+      name: 'fuelEdit', title: W.t('baEditFill'), sub: W.t(diesel ? 'n4FlDiesel' : 'n4FlAdblue'), detent: 'large', page: asPage, body: html(),
+      actions: ['<div class="ba-bill" id="ba-bill">' + billLine(ctx, [{ busId: r.busId, at: r.at }]) + '</div>' + primary(W.t('baSaveChange'), '')],
+      /* it was removed elsewhere and the person has read so: the screen under this one is told as they leave */
+      onClose: function () { if (form.tomb) { done({ kind: 'removed', rec: form.tomb }); closeFill(); } },
       onOpen: function (h) {
         var el = h.el;
-        function v(i) { var n = el.querySelector('#' + i); return n ? n.value : ''; }
-        function vals() { return { litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), noKm: form.noKm, full: form.full, allowLower: !!form.allowLower }; }
+        function node(i) { return el.querySelector('#' + i); }
+        /* what the boxes hold, kept over a redraw and the bus list; a box that is not drawn keeps what it held */
+        function read() {
+          [['n4-day', 'day'], ['n4-lit', 'litres'], ['n4-amt', 'cost'], ['n4-odo', 'odometer']].forEach(function (p) { var n = node(p[0]); if (n) v[p[1]] = n.value; });
+          if (fx && node('ba-pump')) { fx.read(el); var x = fx.value(); v.pump = x.pump; v.place = x.place; }
+        }
+        /* what Save hands on: only the boxes the form offers */
+        function vals() {
+          var o = { litres: v.litres, cost: v.cost, odometer: (diesel ? v.noKm : brokenNow()) ? undefined : v.odometer, allowLower: form.allow.lower, allowHigher: form.allow.higher };
+          if (diesel) { o.noKm = v.noKm; o.full = v.full; o.day = v.day; o.busId = v.busId; o.pump = v.pump; o.place = v.place; }
+          return o;
+        }
+        function label() { setLabel(el, W.t(form.stale ? 'dcSaveOver' : 'baSaveChange')); }
+        /* the footer: the hint, red when nothing more can be saved; a reading out of order leaves Save to be tapped */
+        function foot(need, can) {
+          var b = primaryOf(el), hint = el.querySelector('.k-sheet-act .k-hint');
+          if (!hint && b) { hint = root.document.createElement('p'); hint.className = 'k-hint'; hint.setAttribute('aria-live', 'polite'); b.parentNode.appendChild(hint); }
+          if (b) b.setAttribute('aria-disabled', can && !form.busy ? 'false' : 'true');
+          if (hint) { hint.textContent = form.busy ? '' : need; hint.classList.toggle('k-hint-err', !!form.gone && !form.busy); }
+        }
         function check() {
-          var cur = busById(ctx, r.busId), fills = rowsOf(ctx, kind);
-          var vv = { busId: r.busId, kind: kind, litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), noKm: form.noKm };
-          var res = NF.validateFill(vv, { last: floorFor(cur, fills, r, kind), broken: broken });
-          /* the reading before this fill, said under the field, and the box that saves one lower than it (owner, 11 Dec) */
-          var lk = el.querySelector('#n4-lastkm');
-          if (lk && NF.lastKmText) lk.textContent = NF.lastKmText(lastBefore(cur, fills, r), !!cur);
-          var lb = el.querySelector('#n4-lowerbox');
-          if (lb && NF.lowerBox) {
-            if (isNum(res.lower)) { if (form.lowerFor !== res.lower) { form.lowerFor = res.lower; form.allowLower = false; lb.innerHTML = NF.lowerBox(res.lower, false); } }
-            else if (!form.allowLower && lb.innerHTML) { lb.innerHTML = ''; form.lowerFor = null; }
+          if (form.picking) return null;
+          read();
+          if (form.gone) { foot(form.gone, false); return null; }
+          var rec = cached() || r, j = weigh(ctx, kind, rec, was, vals(), form.allow);
+          var sig = [j.e.odometer, j.e.day, j.e.busId, j.e.noKm].join('|');
+          if (sig !== form.sig) {
+            /* another reading, date or bus: the second tap is taken away (the fill form's rule) */
+            var armed = form.allow.lower !== undefined || form.allow.higher !== undefined;
+            form.sig = sig; form.allow = {}; form.warned = '';
+            if (armed) j = weigh(ctx, kind, rec, was, vals(), form.allow);
           }
-          if (form.allowLower && isNum(form.lowerFor)) res = NF.validateFill(vv, { last: floorFor(cur, fills, r, kind), broken: broken, allowLower: true });
-          paint(el, res.ok ? null : res.reason, form.busy);
+          var res = j.r;
+          if (diesel) {
+            var km = j.e.noKm ? null : typedNum(j.e.odometer), lit = typedNum(j.e.litres);
+            K.renew(node('dc-nb'), neighbourHtml(j.nb, km));
+            var next = copyOf(rec);
+            if (j.t.litres && isNum(lit)) next.litres = lit;
+            if (j.t.odometer || j.t.noKm) next.odometer = isNum(km) ? km : 0;
+            if (j.t.full) next.full = !!j.e.full;
+            if (j.t.busId && j.bus) next.busId = j.bus.id;
+            if (isNum(j.at)) next.at = j.at;
+            K.renew(node('dc-tripsbox'), tripsHtml(ctx, rec, next));
+            K.renew(node('ba-bill'), billLine(ctx, [{ busId: rec.busId, at: rec.at }, { busId: next.busId, at: next.at }]));
+          } else {
+            var lk = node('n4-lastkm'), bus = busById(ctx, rec.busId);
+            if (lk && NF.lastKmText) lk.textContent = NF.lastKmText(lastBefore(bus, rowsOf(ctx, kind), rec), !!bus);
+            K.renew(node('ba-bill'), billLine(ctx, [{ busId: rec.busId, at: rec.at }]));
+          }
+          foot(res.ok ? form.warned || form.stale : res.reason, res.ok || !!res.again);
           return res;
         }
-        function redraw() {
-          var keep = vals();
-          form.lowerFor = null; form.allowLower = false;
-          if (fx) fx.read(el);
-          h.update(html());
-          [['n4-lit', 'litres'], ['n4-amt', 'cost'], ['n4-odo', 'odometer']].forEach(function (p) { var n = el.querySelector('#' + p[0]); if (n) n.value = keep[p[1]]; });
+        function draw() { h.update(html()); check(); }
+        /* the bus is chosen in place (7.2): a picker would be a third sheet */
+        function pickBus() {
+          if (form.busy || form.gone) return;
+          read();
+          form.picking = true;
+          var body = el.querySelector('.k-sheet-body'), top = body.scrollTop, act = el.querySelector('.k-sheet-act');
+          var items = rowsOf(ctx, 'buses').slice().sort(function (a, b) { return String(a.regNo || a.id).localeCompare(String(b.regNo || b.id), undefined, { numeric: true }); })
+            .map(function (b) { return { id: String(b.id), title: String(b.regNo || b.id), sub: String(b.model || '') }; });
+          function back() {
+            form.picking = false;
+            act.hidden = false;
+            draw();
+            body.scrollTop = top;
+          }
+          act.hidden = true;
+          root.NextJob.pickInto(h, {
+            items: items, placeholder: W.t('dcSearch'), cap: 200, backLabel: W.t('dcBackFix'), back: back,
+            pick: function (it) { if (String(it.id) !== v.busId) h.dirty(true); v.busId = String(it.id); back(); }
+          });
+          body.scrollTop = 0;
+        }
+        /* as soon as the fill is on the device: the form goes, the screen under it shows the new figures */
+        function saved(rec) {
+          h.close();
+          done({ kind: 'saved', rec: rec });
+          toastSaved(String(rec.busId) !== was.busId ? W.t('dcMoved', [regOf(ctx, rec.busId)]) : W.t('baFixed'));
+        }
+        function idle() { form.busy = false; label(); }
+        function gone(tomb) {
+          form.gone = goneText(ctx, tomb);
+          form.tomb = tomb || { id: id, busId: r.busId, at: r.at, _deleted: true };
+          idle();
           check();
         }
-        el.addEventListener('input', check);
+        function save(b) {
+          if (form.busy || form.gone) return;
+          var res = check();
+          if (!res) return;
+          if (!res.ok && res.again) {
+            /* the first tap on a reading out of order writes nothing; the second saves it */
+            if (isNum(res.lower)) form.allow.lower = res.lower; else form.allow.higher = res.higher;
+            form.warned = res.again;
+            K.toast(res.again);
+            check();
+            return;
+          }
+          if (!res.ok) { K.shake(b.el || primaryOf(el)); return; }
+          var values = vals(), extra = fx ? fx.value() : {};
+          form.busy = true; foot('', false); setLabel(el, W.t('baSaving'));
+          doEditFill(ctx, { kind: kind, id: id, vals: values, extra: extra, was: was, seen: form.seen, early: saved }).then(function (out) {
+            if (out.ok) return;
+            if (out.why === 'gone') { gone(out.rec); return; }
+            idle();
+            if (out.why === 'stale') { form.seen = out.rec.updatedAt; form.stale = staleText(ctx, kind, out.rec, was); label(); check(); return; }
+            if (out.why === 'order') {
+              if (isNum(out.lower)) form.allow.lower = out.lower; else form.allow.higher = out.higher;
+              form.warned = out.again;
+              K.toast(out.again);
+            }
+            check();
+          }).then(null, function () { idle(); check(); K.toast(W.t('baNotSaved')); });
+        }
+        function remove() {
+          if (form.busy || form.gone) return;
+          K.dialog({ title: W.t('dcRemoveQ'), body: removeText(ctx, cached() || r), ok: W.t('baRemoveOk'), cancel: W.t('dcKeep'), danger: true }).then(function (yes) {
+            if (!yes || form.busy) return null;
+            form.busy = true; foot('', false);
+            return doRemoveFill(ctx, { id: id }).then(function (out) {
+              if (!out.ok) { gone(out.rec); return null; }
+              h.close();
+              done({ kind: 'removed', rec: out.rec });
+              closeFill();
+              toastSaved(W.t('dcRemoved'));
+              return Promise.resolve(ctx.load(['fuel'])).then(function () { ctx.redraw(); }).then(null, function (e) { if (typeof console !== 'undefined') console.error('[next] after a removal', e); });
+            });
+          }).then(null, function () { idle(); check(); K.toast(W.t('baNotSaved')); });
+        }
+        el.addEventListener('input', function () { check(); });
         el.addEventListener('change', function (ev) {
-          if (ev.target && ev.target.id === 'n4-nokm') { form.noKm = !!ev.target.checked; redraw(); }
-          if (ev.target && ev.target.id === 'n4-lowerok') { form.allowLower = !!ev.target.checked; check(); }
-          if (ev.target && ev.target.id === 'n4-full') { form.full = !!ev.target.checked; }
+          if (form.picking || !ev.target) return;
+          if (ev.target.id === 'n4-nokm') { read(); v.noKm = !!ev.target.checked; draw(); }
+          else if (ev.target.id === 'n4-full') { v.full = !!ev.target.checked; check(); }
+          else if (ev.target.id === 'n4-day') check();
         });
         if (fx) fx.wire(el, check);
-        K.on(el, 'baSave', function (b) {
-          if (form.busy) return;
-          if (!check().ok) { K.shake(b.el || primaryOf(el)); return; }
-          if (fx) fx.read(el);
-          form.busy = true; check(); setLabel(el, W.t('baSaving'));
-          doEditFill(ctx, { kind: kind, id: r.id, vals: vals(), extra: fx ? fx.value() : {} }).then(function (res) {
-            if (!res.ok) { form.busy = false; setLabel(el, W.t('baSaveChange')); paint(el, res.reason, false); return; }
-            toastSaved(W.t('baFixed'));
-            h.close();
-          }).then(null, function () { form.busy = false; setLabel(el, W.t('baSaveChange')); check(); K.toast(W.t('baNotSaved')); });
+        K.on(el, 'baSave', save);
+        K.on(el, 'dcPickBus', pickBus);
+        K.on(el, 'dcRemove', remove);
+        K.on(el, 'slot', function (b) { if (root.App) root.App.slotOpen(ctx)(b); });
+        K.on(el, 'dcSend', function () {
+          var x = refusedFor(kind, id);
+          if (x && root.Sync.retry(x.key)) K.toast(W.t('pfSentAgain'));
+          read(); draw();
+        });
+        K.on(el, 'dcDrop', function () {
+          var x = refusedFor(kind, id);
+          if (!x || form.busy) return;
+          K.dialog({ title: W.t('pfDiscardTitle'), body: W.t('pfDiscardMsg'), ok: W.t('pfDiscard'), danger: true }).then(function (yes) {
+            if (!yes) return null;
+            return Promise.resolve(root.Sync.discard(x.key)).then(function (ok) {
+              if (!ok) { K.toast(W.t('baNotSaved')); return; }
+              K.toast(W.t('dcDiscarded'));
+              h.close();
+              done({ kind: 'discarded' });
+            });
+          }).then(null, function () { K.toast(W.t('baNotSaved')); });
         });
         check();
       }
@@ -1069,6 +1526,7 @@ var NextBusAdmin = (function (root) {
       cap: 'editFuelFill', title: function () { return W.t('baEditFill'); }, icon: 'fuel', sheet: 'fuelEdit', order: 10, control: 'fuel-edit',
       args: function (ctx, rec) { return { kind: rec.kind, id: rec.id }; }
     });
+    keepFill(App.registry().sheets);
     App.slot('counterMore', { cap: 'addFuel', title: function () { return W.t('baLogDiesel'); }, icon: 'fuel', sheet: 'fuelEntry', order: 10, control: 'counter-diesel' });
   }
 
@@ -1079,6 +1537,7 @@ var NextBusAdmin = (function (root) {
     doSaveGps: doSaveGps,
     serviceCard: serviceCard, serviceNeed: serviceNeed, checkReading: checkReading, doSaveService: doSaveService,
     knownPumps: knownPumps, parsePlace: parsePlace, applyFill: applyFill, fillExtra: fillExtra, floorFor: floorFor, doEditFill: doEditFill,
+    doRemoveFill: doRemoveFill, billLine: billLine,
     lockedSpec: lockedSpec, goneSpec: goneSpec, pendingBadge: pendingBadge,
     sheets: { busAdd: addSpec, busPaper: paperSpec, busGps: gpsSpec, busService: serviceSpec, fuelEdit: editSpec }
   };
