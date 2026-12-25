@@ -822,7 +822,7 @@ test('a card sent back is no older in the queue than the day it was sent back, a
   /* under "Next" the row says it too */
   const two = Object.assign({}, CACHE, { jobcards: [jobcards[0], Object.assign(sentCard(), { id: 'j9', priority: 'medium' })] });
   const rows = draw('mywork', ctxFor('mechanic', null, two, 'u-m1'), two);
-  assert.ok(/fl-mrow[\s\S]*Vajid: clutch still slips[\s\S]*Sent back/.test(rows), 'the row under Next');
+  assert.ok(/fl-mrow-fault sh-wrap">Vajid: clutch still slips<[\s\S]*Sent back/.test(rows), 'the row under Next, the reason on as many lines as it takes');
   /* closed again, nothing says it on a list */
   const again = withCard(Object.assign(sentCard(), { status: 'done', closedAt: NOW - HR }));
   assert.ok(!has(draw('yard', ctxFor('supervisor', null, again, 'u-sup'), again), '>Sent back<'));

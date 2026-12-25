@@ -187,8 +187,10 @@ var NextMyWork = (function (root) {
     return '<button type="button" class="fl-mrow k-press' + (dim ? ' fl-mrow-done' : '') + '" data-act="flOpen" data-args="' + esc(c.id) + '">' +
       '<span class="fl-mrow-t"><span class="fl-mrow-bus">' + esc(regOf(buses, c.busId)) + '</span>' +
       '<span class="fl-mrow-fault">' + esc(c.problem || tt('flMNoFault')) + '</span>' +
-      (backWhy(c, users) ? '<span class="fl-mrow-fault">' + esc(backWhy(c, users)) + '</span>' : '') + '</span>' +
-      backBadge(c) + (right ? '<span class="fl-mrow-r">' + right + '</span>' : '') + '<span class="k-chev">' + ic('chevron', 14) + '</span></button>';
+      /* the badge and the words under the bus, on as many lines as they take: beside the age they cut each other off */
+      (backWhy(c, users) ? '<span class="fl-mrow-fault sh-wrap">' + esc(backWhy(c, users)) + '</span>' : '') +
+      (backBadge(c) ? '<span class="fl-badges">' + backBadge(c) + '</span>' : '') + '</span>' +
+      (right ? '<span class="fl-mrow-r">' + right + '</span>' : '') + '<span class="k-chev">' + ic('chevron', 14) + '</span></button>';
   }
 
   function nextHtml(st, users, buses, now, coming) {
