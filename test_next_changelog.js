@@ -212,6 +212,11 @@ test('every store that is logged has a word of its own, in both languages', () =
   assert.deepStrictEqual(bad, []);
 });
 
+test('a picture deleted for good: who, and that it was one; never the name of its file', () => {
+  const o = { store: 'uploads', recId: 'ab12-t.jpg', action: 'delete', about: {}, fields: { photo: ['/uploads/ab12-t.jpg', null] } };
+  has(row(o), 'Test Vajid deleted a stored photo or paper'); hasNot(row(o, true), 'ab12');
+});
+
 test('a line shows everything it is about, by name, and never the record\'s id', () => {
   const bad = [];
   LOGGED.forEach((s) => {

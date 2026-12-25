@@ -2192,6 +2192,8 @@ APPEND_ONLY_FOR_STAFF = ("audits", "fuel", "def")
 FILL_EDITORS = {"fuel": ("crewmanager",), "def": ("crewmanager",)}
 # What somebody is told who corrected a fill that was removed meanwhile (next/screens/profile.js WHY has its words).
 FILL_GONE = "this fill was removed, so the change to it was not saved"
+# And who changed a part that was deleted meanwhile. No app deletes one: that is done by hand, for a part entered twice.
+PART_GONE = "this part was deleted, so the change to it was not saved"
 # What marking a supplier's bill as paid changes, and nothing else does.
 PURCHASE_STAFF_FIELDS = ("paymentStatus", "paidAt", "paidBy")
 # Who marks a supplier's bill as paid, and who puts a bus's own reading right that was typed too high (owner, 22 Dec).
@@ -2711,6 +2713,8 @@ def _guard_undelete(store, rid, data, actor, existing, c):
         return None
     if not isinstance(existing, dict) or not existing.get("_deleted"):
         return None
+    if store == "parts" and data.get("_deleted") is not False:      # a phone that has not heard of it: the part was back in stock
+        return PART_GONE
     # Copies: a rule may stamp the body it is shown, and the stored copy is still to be merged.
     was = json.loads(json.dumps(existing))
     was.pop("_deleted", None)
@@ -9594,14 +9598,15 @@ def _claim_photo_get(url, timeout):
     return got if got else claim_mail._http_get(url, timeout)
 
 
-def delete_uploads(urls):
+def delete_uploads(urls, actor=None):
     """Remove uploaded images for good: a replaced document photo, a removed
-    document, a crew member removed from the register.
+    document, a crew member removed from the register. How many there were.
 
     Nothing ever deleted an upload, so an Aadhaar or licence photo stayed
     reachable at its link after the person and their record were gone. Only
-    names this server generated are touched."""
-    removed = 0
+    names this server generated are touched. The change log says who did it, one
+    line for each: a picture is no record, and it cannot be had back."""
+    gone = []
     for url in urls or []:
         if not isinstance(url, str):
             continue
@@ -9611,7 +9616,7 @@ def delete_uploads(urls):
         if _USE_R2 and R2_PUBLIC_URL and url.startswith(R2_PUBLIC_URL.rstrip("/") + "/"):
             try:
                 _r2_client().delete_object(Bucket=R2_BUCKET, Key=name)
-                removed += 1
+                gone.append(name)
             except Exception as e:
                 print("R2 delete failed:", _redact(e))
             continue
@@ -9620,10 +9625,16 @@ def delete_uploads(urls):
             if os.path.isfile(fp):
                 try:
                     os.remove(fp)
-                    removed += 1
+                    gone.append(name)
                 except OSError:
                     pass
-    return removed
+    if actor and gone:
+        with _lock:
+            c = db()
+            _write_log(c, [_log_line(actor, "uploads", name, "delete", {}, {"photo": ["/uploads/" + name, None]}) for name in gone])
+            c.commit()
+            c.close()
+    return len(gone)
 
 
 def save_upload(data_url, host, proto="http"):
@@ -11697,7 +11708,7 @@ class Handler(BaseHTTPRequestHandler):
             if me["role"] not in ("owner", "supervisor", "crewmanager"):
                 return self._send(403, {"error": "forbidden"})
             urls = self._body().get("urls") or []
-            return self._send(200, {"ok": True, "removed": delete_uploads(urls[:200])})
+            return self._send(200, {"ok": True, "removed": delete_uploads(urls[:200], me)})
 
         if u.path == "/upload":
             _me = self._auth_user()

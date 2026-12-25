@@ -6,6 +6,7 @@ R2   a person changes their own PIN with the one they use now; a wrong one count
 R3   a report its driver took back is answered all the same by a job card made from it on a phone that had not heard.
 R4   a bus's own reading is put down by the owner alone, who says which number was wrong.
 R6b  the same new supplier typed on two phones is one supplier, and its bills go with it.
+     And a part deleted by hand stays deleted when a phone that has not heard of it writes it (25 Dec).
 
 Drives push() against a throwaway SQLite file and, where a sign-in is part of it, a real server on loopback on a
 port the OS picks. PINs are made up for the run and never printed.
@@ -434,6 +435,35 @@ r = push(STORE, rec("purchases", bill("g-4", supplier="Test Glass", vendorId="v-
 check("a supplier that was deleted, none, or one nobody has: the bill keeps what it says", landed(r) and [of("g-%d" % i) for i in (4, 5, 6, 7)] == ["v-r", None, 7, "v-nobody"], r)
 r = push(OWNER, rec("vendors", dict(row("vendors", "v-j")[0], sameAs="v-zz", name="Test Hoses", _deleted=False)))
 check("a phone does not say what a supplier was folded into", landed(r) and "sameAs" not in row("vendors", "v-j")[0], r)
+
+print("\nA part that was deleted, and a phone that has not heard of it")
+PART_GONE = "this part was deleted, so the change to it was not saved"
+
+
+def part(rid, **more):
+    d = dict({"id": rid, "name": "Test belt", "partNo": "SR-" + rid, "unit": "pc", "qty": 10, "minQty": 2, "unitCost": 500, "rack": "A1"}, **more)
+    assert landed(push(OWNER, rec("parts", d)))
+    return row("parts", rid)
+
+
+held = part("p-gone")
+check("the owner deletes it", landed(push(OWNER, rec("parts", dict(held[0], _deleted=True)))) and row("parts", "p-gone")[0]["_deleted"] is True)
+was = row("parts", "p-gone")
+r = push(STORE, rec("parts", dict(held[0], rack="B2")))
+check("another shelf typed on a phone that still has it: not taken, and said", why(r) == [PART_GONE] and row("parts", "p-gone") == was, r)
+at = stamp()
+r = push(STORE, rec("parts", dict(held[0], minQty=5, levelAt=at), upd=at, lines=1))
+check("a reorder level, the same", why(r) == [PART_GONE] and row("parts", "p-gone") == was, r)
+at = stamp()
+r = push(STORE, rec("ledger", {"id": "l-gone", "partId": "p-gone", "type": "out", "qty": 2, "at": at, "by": STORE["id"]}, upd=at, lines=1),
+         rec("parts", dict(held[0], qty=8), upd=at, lines=1))
+check("two handed out: the entry is kept, the part stays deleted", why(r) == [PART_GONE] and r["applied"] == 1 and row("parts", "p-gone") == was
+      and row("ledger", "l-gone")[0]["qty"] == 2, r)
+r = push(OWNER, rec("parts", dict(held[0], rack="B2")))
+check("nor does the owner's own phone bring it back unheard", why(r) == [PART_GONE] and row("parts", "p-gone") == was, r)
+r = push(OWNER, rec("parts", dict(was[0], _deleted=False)))
+check("one who says so does", landed(r) and not row("parts", "p-gone")[0].get("_deleted") and row("parts", "p-gone")[0]["rack"] == "A1", r)
+check("and then it is a part again", landed(push(STORE, rec("parts", dict(row("parts", "p-gone")[0], rack="C3")))) and row("parts", "p-gone")[0]["rack"] == "C3")
 
 print("\nR3. A report that was taken back, and a job card made from it on a phone that had not heard")
 DRIVER = {"id": "u-dr", "role": "driver", "name": "Test Driver"}

@@ -6,6 +6,7 @@ new value. Replays, refusals and stamp-only writes leave none. Only the owner re
 
 Run: python3 test_changelog.py
 """
+import base64
 import json
 import os
 import secrets
@@ -17,6 +18,7 @@ import urllib.error
 
 _tmp = tempfile.mkdtemp(prefix="gs-changelog-")
 os.environ["DB_PATH"] = os.path.join(_tmp, "test.db")
+os.environ["UPLOADS_DIR"] = os.path.join(_tmp, "uploads")
 for _k in ("TURSO_URL", "TURSO_DATABASE_URL", "DATABASE_URL"):
     os.environ.pop(_k, None)
 
@@ -376,6 +378,22 @@ c = S.db()
 kept = " ".join(str(r[0]) for r in c.execute("SELECT fields FROM changelog WHERE store='users'").fetchall())
 c.close()
 check("no PIN is in the log", kept and not any(x in kept for x in (p1, p2, p3, given["pins"]["u-drv-new"])))
+# A picture deleted for good: no record, so nothing else would say who did it (25 Dec 2026).
+SHOT = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + b"0" * 40).decode()
+shots = [S.save_upload(SHOT, "127.0.0.1")["url"] for _ in range(2)]
+names = [u.rsplit("/", 1)[-1] for u in shots]
+try:
+    post("/upload/delete", {"urls": shots}, tok["store"])
+    check("the storekeeper may not delete a picture", False)
+except urllib.error.HTTPError as e:
+    check("the storekeeper may not delete a picture, and nothing is written of the try", e.code == 403 and not log(store="uploads"))
+got = post("/upload/delete", {"urls": shots + [shots[0], "https://elsewhere.example/a.jpg"]}, tok["supervisor"])
+rows = log(store="uploads")
+check("two pictures deleted: two lines, each with who did it and which one", got == {"ok": True, "removed": 2}
+      and sorted(x["recId"] for x in rows) == sorted(names)
+      and all((x["action"], x["byRole"], x["fields"]) == ("delete", "supervisor", {"photo": ["/uploads/" + x["recId"], None]}) for x in rows))
+check("deleted again: nothing was there, and nothing more is said", post("/upload/delete", {"urls": shots}, tok["owner"])["removed"] == 0
+      and len(log(store="uploads")) == 2)
 st, body, _ = get(base, "/pull?since=0", tok["owner"])
 check("/pull never carries the change log",
       st == 200 and not any((r.get("store") == "changelog") for r in (body.get("records") or [])))

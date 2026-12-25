@@ -64,7 +64,7 @@ var NextChangelog = (function (root) {
     policies: ['the insurance of a bus', 'बस का बीमा'], crewnotes: ['a note about a person', 'व्यक्ति पर नोट'],
     attendance: ['attendance', 'हाज़िरी'], dutylog: ['a seat on the duty board', 'ड्यूटी बोर्ड की सीट'], nightlist: ['the list of a night', 'एक रात की सूची'],
     ledger: ['a stock entry', 'स्टॉक एंट्री'], audits: ['a stock count', 'स्टॉक की गिनती'], routes: ['a route', 'रूट'],
-    meta: ['the garage\'s settings', 'गैराज की सेटिंग'], inbox: ['an Inbox row', 'इनबॉक्स की लाइन'], users: ['a login', 'लॉगिन'], rbalias: ['a name on redBus', 'redBus पर नाम'],
+    meta: ['the garage\'s settings', 'गैराज की सेटिंग'], inbox: ['an Inbox row', 'इनबॉक्स की लाइन'], users: ['a login', 'लॉगिन'], uploads: ['a stored photo or paper', 'रखी हुई फ़ोटो या काग़ज़'], rbalias: ['a name on redBus', 'redBus पर नाम'],
     triplog: ['a trip entry', 'ट्रिप एंट्री'], other: ['something else', 'कुछ और']
   };
   /* A value the app writes in one word of its own: English, Hindi. Any other of these is drawn in plain letters. */
