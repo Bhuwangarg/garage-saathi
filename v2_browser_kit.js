@@ -760,7 +760,8 @@ srv.serve_forever()
     const inNow = 'typeof S !== "undefined" && S && S.user && S.user.id === ' + JSON.stringify(uid);
     const roleSel = '[data-role="' + role + '"]', nameSel = '[data-login="' + uid + '"]';
     const look = '(function(){ if (' + inNow + ') return "in"; if (document.querySelector(\'[data-k="1"]\')) return "pad";'
-      + ' if (document.querySelector(' + JSON.stringify(nameSel) + ')) return "name"; if (document.querySelector(' + JSON.stringify(roleSel) + ')) return "role"; return ""; })()';
+      + ' if (document.querySelector(' + JSON.stringify(nameSel) + ')) return "name"; if (document.querySelector(' + JSON.stringify(roleSel) + ')) return "role";'
+      + ' if (document.querySelector("[data-loginback]")) return "names of others"; return ""; })()';
     const until = async (want, ms) => {
       const end = Date.now() + ms;
       let st = '';
@@ -806,6 +807,9 @@ srv.serve_forever()
       }
       if (st === 'in') return i;
       RETRIES.push('[' + t.tag + '] the old app\'s sign-in, try ' + i + ': the screen showed "' + (st || 'none of the role, the name or the pad') + '"' + await why(load0));
+      /* The role list grows as the names arrive, and a press made as it did opened the role above (GitHub, 25 Dec 2026:
+       * the supervisor's row pressed, the storekeepers' names shown, three times over). Back, as a person goes. */
+      if (st === 'names of others') await t.press('[data-loginback]', 'Back to the roles of the old app');
     }
     fail('[' + t.tag + '] three tries did not ' + (upTo === 'name' ? 'show ' + uid + ' on the old app\'s name list' : 'sign ' + uid + ' in to the old app') + '; the last showed "' + (st || 'none of the role, the name or the pad') + '"' + await t.state(t0, null));
   }

@@ -2116,7 +2116,7 @@
     var A = attention(), u = root && root.S && root.S.user, extra = [];
     // Only for a login that sees "What needs you": another login's screens read their own stores, as they should.
     try { if (A && typeof A.stores === 'function' && u && can(u.role, 'viewAttention')) extra = A.stores({ id: u.id, role: u.role }) || []; } catch (e) { extra = []; }
-    return c.load(SIG_STORES.concat(extra)).then(function () { loadLatch = false; reread(); },
+    return c.load(SIG_STORES.concat(extra)).then(function () { loadLatch = false; if (c.landed) c.landed(reread); else reread(); },
                                                  function () { loadLatch = false; });
   }
 

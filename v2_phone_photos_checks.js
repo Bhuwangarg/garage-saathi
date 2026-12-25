@@ -386,7 +386,7 @@ const fourOnServer = (id) => () => {
 /* 25 Dec 2026. The photo before is on its way up and the card is drawn again when it has gone: between a press and its
  * lift that took the button from under the finger, and no camera opened (check 1 red once in twenty runs on a busy
  * machine; its press said "pointerdown Take photo, drawn, pointerup", and no click). Red on 163f60c, every time. */
-pcheck('Take photo held down while the card is to be drawn again: the drawing waits for the press, and the camera opens', async () => {
+pcheck('Take photo held down while the card is to be drawn again: the drawing waits for the press, the camera opens, and the card stays as high when the photo has gone up', async () => {
   const t = await sup();
   await openCard(t, 'j-p-lost1');
   const button = 'document.querySelector(\'.jc-photos input[name="before"]\').closest("label")';
@@ -405,11 +405,22 @@ pcheck('Take photo held down while the card is to be drawn again: the drawing wa
   while (!t.chooser && Date.now() < end) await sleep(50);
   assert(under, 'the card was drawn again under the finger');
   assert(t.chooser, 'the press opened no camera');
-  const n0 = await tiles(t, 0);                                // and what waited is drawn, with the photo from that camera
-  await t.send('DOM.setFileInputFiles', { files: [K.pic()], backendNodeId: t.chooser.backendNodeId });
-  t.chooser = null;
-  await t.waitFor('!window.__held.isConnected && document.querySelectorAll(".jc-photos .photos")[0].querySelectorAll("button.photo").length === ' + (n0 + 1), 10000,
-    'the card drawn again with the photo');
+  /* What waited is drawn, with the photo from that camera. And the card does not move when the photo has gone up: the word
+   * "Sending" had a line of its own over the picture, and with it went 22 px of the card, from under a finger that was
+   * about to press what stands below (the same check, red in 2 runs of 54 with the press on the heading "After"). */
+  const n0 = await tiles(t, 0), grid = 'document.querySelectorAll(".jc-photos .photos")[0]', high = grid + '.getBoundingClientRect().height';
+  let going;
+  await t.dropUploads(true);                                   // on its way for as long as it takes to look
+  try {
+    await t.send('DOM.setFileInputFiles', { files: [K.pic()], backendNodeId: t.chooser.backendNodeId });
+    t.chooser = null;
+    await t.waitFor('!window.__held.isConnected && ' + grid + '.querySelectorAll("button.photo").length === ' + (n0 + 1)
+      + ' && /Sending/.test(' + grid + '.innerText)', 10000, 'the card drawn again with the photo on its way');
+    going = await t.eval(high);
+  } finally { await t.dropUploads(false); }
+  await t.waitFor('!/Sending/.test(' + grid + '.innerText)', 30000, 'the photo gone up');
+  const gone = await t.eval(high);
+  assert(going === gone, 'the photos are ' + going + ' px high with one on its way and ' + gone + ' once it has gone');
 });
 
 pcheck('a card closed on a weak signal while its photos wait: nobody is told the server refused it, a part asked for meanwhile reaches the server, and once the photos have gone the card is closed there by itself, each photo once', async () => {

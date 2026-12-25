@@ -124,7 +124,9 @@
     if (p.failed) {
       return '<span class="badge badge-bad">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phNotSent')) + '</span>';
     }
-    if (p.pending) return '<span class="photo-note">' + esc(say('phSending')) + '</span>';
+    // Over the foot of its picture (ui/components.css): a line of its own went when the photo had gone up, and the tile
+    // got shorter by it, so everything below on the card moved under a finger about to press.
+    if (p.pending) return '<span class="photo-note photo-sending">' + esc(say('phSending')) + '</span>';
     /* Round 7 returned (the audit's note of 29 Nov): "On this phone only" in a 56 px tile was one word to a line above
      * the picture. On the tile it is now the mark alone, over the picture's corner (localMark), and the words read here,
      * before the picture, for a reader; the grid says them once in full, under the tiles (photoGrid). */

@@ -1767,6 +1767,23 @@
   line-height: 0;
 }
 
+/* A photo on its way up says so over the foot of its picture, within the picture's own edge: a tile is as high while it
+ * is sent as once it has gone, and what stands below it stays where it is (25 Dec 2026: the card moved by 22 px a grid
+ * at that moment, and a press made just then landed beside the button). */
+[data-v2] .photo-sending {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  max-height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-top: 0;
+  border-radius: 8px;
+}
+
 [data-v2] .photos-local svg {
   color: var(--warn);
 }

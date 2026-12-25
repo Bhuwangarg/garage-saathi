@@ -269,15 +269,18 @@ async function walk(check, { person, s }, where, size, w) {
 
   /* ---- G2 again, with that form over the page */
   await p.clear('#co-company'); await p.type('#co-company', 'Half typed');
+  /* The model written here a moment ago (G4) has gone first: it is the same field, and still on its way it would come to
+     the server after the other person's and stand in its place, as it should (GitHub, 25 Dec 2026). */
+  await K.sent(p);
   await elsewhere(s, 'buses', bus, 'model', 'Under ' + w);
-  await until(() => p.evaluate((a) => S.cache.buses.filter((b) => b.id === a.id)[0].model === a.model, { id: bus, model: 'Under ' + w }), 15000);
+  const heard = await until(() => p.evaluate((a) => S.cache.buses.filter((b) => b.id === a.id)[0].model === a.model, { id: bus, model: 'Under ' + w }), 15000);
   await sleep(400);
   const typed = await value(p, '#co-company');
   await p.click(desk ? '.dk-detail [data-act="dkBack"]' : at('busCompany') + ' .k-close');
   await p.waitForSelector('.k-dialog [data-v="1"]', { timeout: 5000 }); await p.click('.k-dialog [data-v="1"]');
   await gone(p, 'busCompany');
   const under = await until(async () => (await flat(p, at('bus'))).indexOf('Under ' + w) >= 0, 1500);
-  check('G2 ' + where + ': ...with a form over the page, what is typed in the form stands, and the page under it has the change', typed === 'Half typed' && !!under, { typed, under: !!under });
+  check('G2 ' + where + ': ...with a form over the page, what is typed in the form stands, and the page under it has the change', typed === 'Half typed' && !!under, { typed, 'the change had come': !!heard, under: !!under });
 
   await shut(p, desk, 'bus');
   for (const row of FOLLOW(w, desk ? 2 : 1)) await follow(p, check, s, where, desk, w, row);
