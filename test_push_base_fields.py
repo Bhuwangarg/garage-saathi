@@ -22,8 +22,8 @@ What must hold, for each push:
   - push() answers it, applied or refused, and does not raise;
   - refused: the stored row is as it was;
   - applied: stamped above the stored row; the named field gone, or as stored where a rule, the sender's
-    redaction or a guard keeps it (who closed a card, a signed-off card's sign-off, a card's crew against a
-    mechanic, a departure against an old copy); every other field as stored, but what the server works out
+    redaction or a guard keeps it (who closed a card and when, a signed-off card's sign-off, a card's crew against
+    a mechanic, a departure against an old copy); every other field as stored, but what the server works out
     itself on a write it lets through (its stamps, a card's former crew once its crew is named, a check's
     failure record, when it was sent or released and its past decisions, a piece's refurbishment count);
     neither base nor touched in it.
@@ -350,9 +350,9 @@ def kept(store, field, actor, stored, old):
     """Whether the stored value of a field a write names and leaves out comes back: by a rule of 4.4 (a reading, a
     list, a map, read from the merge's own tables; a card's parts and a piece's history, which their guards keep),
     because the sender's role never receives it (no writer of these stores is sent a redacted copy today), by a
-    guard that keeps it whatever the body says (who closed a card, a signed-off card's sign-off, and a card's crew
-    against a mechanic, who does not set it), because it is the record's own key, which push() takes from the
-    envelope, because it is the server's own mark on a gate check, which the one who ran it cannot take off (when it
+    guard that keeps it whatever the body says (who closed a card, and when, for as long as it is closed; a signed-off
+    card's sign-off; and a card's crew against a mechanic, who does not set it), because it is the record's own key,
+    which push() takes from the envelope, because it is the server's own mark on a gate check, which the one who ran it cannot take off (when it
     was sent or released, the decisions before the last), because nobody takes off who logged a fill and when, or because a departure stands against an old copy, its
     status named or not (review of 18 Dec, R2-1)."""
     if field == KEY.get(store, "id") or (store == "drivers" and old and field == "status"
@@ -373,7 +373,8 @@ def kept(store, field, actor, stored, old):
             and field in S.claim_mail.DRAFT_FIELDS + S.claim_mail.TOLD_FIELDS):
         return True
     return store == "jobcards" and (
-        field == "closedBy" or field in ("verifiedBy", "verifiedAt") and stored.get("status") == "verified"
+        field == "closedBy" or field == "closedAt" and stored.get("status") in ("done", "verified")
+        or field in ("verifiedBy", "verifiedAt") and stored.get("status") == "verified"
         or field in FROM_THE_CREW and actor["role"] == "mechanic")
 
 

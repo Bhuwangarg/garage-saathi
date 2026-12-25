@@ -397,7 +397,7 @@ def main():
     check("a re-approved note comes back with its new decidedAt",
           done[0] == 200 and [n["decidedAt"] for n in again] == [9000])
     check("it comes back with the line the manager edited, not the one Claude wrote",
-          bool(again) and again[0]["hi"] == dict(first_try, good="EDITED-SENTINEL")
+          bool(again) and again[0]["hi"] == dict(covered, good="EDITED-SENTINEL")
           and first_try["good"] not in json.dumps(notes_since(), ensure_ascii=False))
     check("a re-approved note is still one note",
           [n["id"] for n in notes_since()] == ["co-2026-10-19-d1", "co-2026-10-26-d1"])
