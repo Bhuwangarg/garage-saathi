@@ -237,9 +237,12 @@ Words only: no state, field or server rule. An older phone shows the old word un
   down 200 ms later. It must open the row that was under the finger. If it is green on today's code, nothing is built.
 - **Where.** `next/session.js`: `refresh()`, which draws what a pull brought, asks `redraw({ arrived: true })`. That draw waits
   until no `pointermove`, `scroll` or `wheel` has come for 600 ms, at most 3 seconds, then goes through `Kit.afterPress` as
-  today. Any other redraw asked for meanwhile, a save or a tab, draws at once and takes this one with it.
+  today. Any other redraw asked for meanwhile, a save or a tab, draws at once and takes this one with it. Since 25 December
+  what sync has to say asks the same way: the signal gone or back, a change refused, a photo that could not be sent. It drew
+  at once, and the moment the signal is back is the one in which the most arrives: that went with it, under a moving finger.
 - **Who, words, fields, server.** Everyone; none. On a page nobody touches nothing is later than today. An older phone: as today.
-- **Tests.** The check above (red: the wait taken out); a still page draws at once (red: the wait made unconditional).
+- **Tests.** The check above (red: the wait taken out), once more with the signal going in that moment (red: the status drawn
+  at once); a still page draws at once (red: the wait made unconditional).
 
 ### 6.4 R6e. A refused change
 

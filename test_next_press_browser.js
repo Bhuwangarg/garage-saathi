@@ -22,8 +22,8 @@
  *       desk: the second does nothing to what stands in that place by then. Taken are a tap on another place, one half a
  *       second later, one after Escape, and one on the close button of the sheet below.
  *   R6c (small rules) the Inbox is being scrolled, a report arrives and the finger comes down 200 ms later: the row under
- *       the finger opens, also where the page is told late that it is being scrolled. A page nobody touches draws what
- *       arrived at once, and one scrolled without a stop within 3 s.
+ *       the finger opens, also where the signal goes in that moment, and where the page is told late that it is being
+ *       scrolled. A page nobody touches draws what arrived at once, and one scrolled without a stop within 3 s.
  *   R6d the Inbox opened for the first time, before all of it has been read: its list does not move when the counts come.
  *
  * The people work side by side, each on a device of their own, so the run is as long as the longest of them.
@@ -737,35 +737,42 @@ async function inbox(say, { person, s }) {
   /* a hand that goes on scrolling, a pixel to and fro; and when a report that was sent for is here, and when it is drawn */
   const scrolling = async () => { await p.evaluate(() => { let d = 1; window.__roll = setInterval(() => { document.querySelector('.fr-screen').scrollTop += d; d = -d; }, 80); return true; }); await sleep(300); };
   const stopped = () => p.evaluate(() => { clearInterval(window.__roll); return true; });
-  const fetch = async (id) => {
+  const fetch = async (id, cut) => {
     await s.py('S.report("' + id + '")');
-    await p.evaluate((x) => {
-      const w = window.__t = { came: 0, drawn: 0 }, row = '[data-act="n4Item"][data-args="unsafe:' + x + '"]';
+    await p.evaluate((a) => {
+      const w = window.__t = { came: 0, drawn: 0, off: !a.cut }, row = '[data-act="n4Item"][data-args="unsafe:' + a.id + '"]', real = window.fetch;
+      window.__back = () => { window.fetch = real; window.dispatchEvent(new Event('online')); };
       const look = setInterval(() => {
-        if (!w.came && (S.cache.driverreports || []).some((r) => r.id === x)) w.came = performance.now();
-        if (w.came && !w.drawn && document.querySelector(row)) { w.drawn = performance.now(); clearInterval(look); }
+        if (!w.came && (S.cache.driverreports || []).some((r) => r.id === a.id)) { w.came = performance.now(); if (a.cut) window.fetch = () => Promise.reject(new TypeError('Failed to fetch')); }
+        if (w.came && !w.off) { if (Sync.info().status === 'offline') w.off = true; else Sync.tick(); }      // its next question gets no answer, and it says so
+        if (w.came && !w.drawn && document.querySelector(row)) w.drawn = performance.now();
+        if (w.drawn && w.off) clearInterval(look);
       }, 10);
       Sync.tick();
       return true;
-    }, id);
+    }, { id, cut: !!cut });
   };
-  const came = () => until(() => p.evaluate(() => !!window.__t.came), 8000);
-  const took = async () => { await until(() => p.evaluate(() => !!window.__t.drawn), 8000); return p.evaluate(() => (window.__t.drawn ? Math.round(window.__t.drawn - window.__t.came) : -1)); };
+  const came = () => until(() => p.evaluate(() => !!window.__t.came && window.__t.off), 20000);
+  const took = async () => { await until(() => p.evaluate(() => !!window.__t.drawn), 20000); return p.evaluate(() => (window.__t.drawn ? Math.round(window.__t.drawn - window.__t.came) : -1)); };
 
   const aimed = () => p.evaluate(() => { const r = document.elementFromPoint(120, 380).closest('[data-act="n4Item"]'), b = r.getBoundingClientRect(); window.__hit = []; return { x: 120, y: b.top + b.height / 2, id: r.getAttribute('data-args'), scrolled: document.querySelector('.fr-screen').scrollTop }; });
   const tap = async (aim) => { await sleep(200); await HAND.finger.down(p, aim); await sleep(60); await HAND.finger.up(p); return until(() => p.$('.k-sheet[data-sheet="inboxItem"]'), 3000); };
-  /* The finger comes down while the page still waits for it (session.js STILL_MS, 600). One that this machine brought down
-     later than that is another finger: the page may have moved by then, and it comes again. */
-  for (let n = 1; ; n++) {
+  /* The finger comes down while the page still waits for it (session.js STILL_MS, 600, and HELD_MS, 3000). One that this
+     machine brought down later than that is another finger: the page may have moved by then, and it comes again.
+     The second time the signal goes as the report is there. What the status draws took the report with it (25 Dec 2026). */
+  for (const cut of [false, true]) for (let n = 1; ; n++) {
     const aim = await aimed();
     await scrolling();
-    await fetch('r-moving-' + n);
+    await fetch((cut ? 'r-cut-' : 'r-moving-') + n, cut);
     const there = await came();
     await stopped();
-    const open = await tap(aim), hit = await p.evaluate(() => window.__hit), late = await p.evaluate(() => window.__down - window.__moved), drawn = await took();
+    const open = await tap(aim), hit = await p.evaluate(() => window.__hit), drawn = await took();
+    const late = await p.evaluate(() => Math.max(window.__down - window.__moved, window.__down - window.__t.came - 2400));
+    if (cut) await p.evaluate(() => { window.__back(); return true; });
     if (late > 550 && n < 5) { await shut(p); await sleep(900); continue; }
-    say('R6c a report arrives while the Inbox is scrolled and the finger comes down 200 ms later: the row under it opens', there && aim.scrolled > 0 && !!open && hit.join() === aim.id && drawn >= 0, { aim, hit, late, drawn, open: !!open });
+    say('R6c a report arrives while the Inbox is scrolled' + (cut ? ', the signal goes' : '') + ' and the finger comes down 200 ms later: the row under it opens', there && aim.scrolled > 0 && !!open && hit.join() === aim.id && drawn >= 0, { aim, hit, late, drawn, open: !!open });
     await shut(p);
+    if (cut) await until(() => p.evaluate(() => Sync.info().status === 'synced'), 20000);
     break;
   }
 

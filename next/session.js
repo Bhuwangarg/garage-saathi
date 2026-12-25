@@ -115,8 +115,9 @@ var Session = (function (root) {
   }
 
   var redrawTimer = null, routeChanged = false;
-  /* opts.arrived: what a pull brought, which waits for a still hand (above). Any other redraw asked for meanwhile, a
-     save or a tab, draws at once and takes it with it.
+  /* opts.arrived: what comes by itself, which waits for a still hand (above): what a pull brought, and what sync has to
+     say, the signal gone or back, a change refused. Any other redraw asked for meanwhile, a save or a tab, is the
+     person's own: it draws at once and takes it with it.
      opts.route: the person moved (sign-in, sign-out, a tab). Anything else is a BACKGROUND redraw, and a background
      redraw never lands under a field that has the cursor, nor under a finger: a colleague's change that arrives while a
      row is being pressed is drawn once that press has had its click (kit.js afterPress). */
@@ -269,15 +270,15 @@ var Session = (function (root) {
         statusChanged();
       },
       onApplied: function () { pageApplied(); },
-      onRefused: function (n, reasons) { if (S.user) profile('refusedNow', n, reasons); redraw(); },
-      onStoreFail: function () { redraw(); },
+      onRefused: function (n, reasons) { if (S.user) profile('refusedNow', n, reasons); redraw({ arrived: true }); },
+      onStoreFail: function () { redraw({ arrived: true }); },
       /* 'sent': the card in this device's database holds the photo's link now, and a screen draws from S.cache,
          which still holds the bytes, so a redraw alone would say "Sending" again: read first. 'refused' the same,
          then drawn whatever the read finds. */
       onPhotos: function (what) {
         if (what === 'sent') { refresh().catch(function () {}); return; }
-        if (what === 'refused') { refresh().catch(function () {}).then(function () { redraw(); }); return; }
-        redraw();
+        if (what === 'refused') { refresh().catch(function () {}).then(function () { redraw({ arrived: true }); }); return; }
+        redraw({ arrived: true });
       },
       onNoSession: function () { reconnect(); }
     });
@@ -305,7 +306,8 @@ var Session = (function (root) {
   /* The sync status changed -- twice every four seconds on a device that is merely online. Not a redraw each time
      (audit A4: a cursor gone from a search box after one letter). Answered only for what the person can see
      change: this tab's person is no longer the device's, the server refused the session, or one of the facts a
-     screen draws changed (the network went or came back, the first copy finished arriving). */
+     screen draws changed (the network went or came back, the first copy finished arriving). Drawn once the hand is
+     still: at once, it took what had just arrived with it, and the list moved under a finger (25 Dec 2026). */
   var lastSig = null;
   function statusChanged() {
     var s = sync(), i = {};
@@ -314,7 +316,7 @@ var Session = (function (root) {
     if (S.user && i.refused) { expireWhenFree(); return; }
     var r = replica();
     var sig = [i.status === 'offline' || !i.authed ? 'off' : 'on', r.complete ? 1 : 0, r.filling ? 1 : 0].join('|');
-    if (sig !== lastSig) { lastSig = sig; redraw(); }
+    if (sig !== lastSig) { lastSig = sig; redraw({ arrived: true }); }
   }
 
   /* ===== A session the server refused (v2/boot.js expireWhenFree, expire) ==================================== */
