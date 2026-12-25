@@ -10,8 +10,11 @@ earlier check.
 Nothing is decided from this: the office sees the flags beside the photos. Claude is told never to
 identify or describe people. Standard library only; the HTTP call is passed in.
 """
+import base64
 import hashlib
 import re
+
+import photo_store
 
 PROMPT_V = 1
 PHOTO_ITEMS = ("ac", "blankets", "cabin")
@@ -84,10 +87,23 @@ def duplicates(check, earlier):
 _DATA_URL = re.compile(r"^data:(image/(?:jpeg|png|webp|gif));base64,(.+)$", re.S)
 
 
+# How a picture of our own is read: (bytes, type) for its stored address, None for an address that is not ours. Set by
+# sync_server. The picture goes along as bytes: its address opens for nobody who is not signed in, Claude included.
+READ = None
+
+
 def image_block(photo):
     m = _DATA_URL.match(photo or "")
     if m:
         return {"type": "image", "source": {"type": "base64", "media_type": m[1], "data": m[2]}}
+    try:
+        got = READ(photo) if READ else None
+    except photo_store.NotThere:
+        return None                                # deleted since
+    if got:
+        raw, ctype = got
+        return {"type": "image", "source": {"type": "base64", "media_type": ctype, "data": base64.b64encode(raw).decode()}} \
+            if ctype.startswith("image/") else None
     if str(photo or "").startswith("https://"):
         return {"type": "image", "source": {"type": "url", "url": photo}}
     return None

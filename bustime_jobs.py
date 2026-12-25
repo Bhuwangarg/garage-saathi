@@ -35,10 +35,13 @@ REPORT_LATEST = "14:00"   # an overnight trip still running past this is mailed 
 # ---------------------------------------------------------------- recompute
 
 def trip_dates(now):
-    """Departure dates whose trips can still be running now: today and the two days before
-    (an overnight Jaipur -> Varanasi bus that left yesterday is still on the road)."""
-    d = dt.datetime.fromtimestamp(now / 1000, B.IST).date()
-    return [(d - dt.timedelta(days=k)).isoformat() for k in (2, 1, 0)]
+    """Departure dates whose trips can be on the road now, or about to leave: today and the two days before
+    (an overnight Jaipur -> Varanasi bus that left yesterday is still on the road), and from 9 PM tomorrow, because a
+    trip is worked out from 3 hours before its time (recompute). With today's date for the last one, a bus due out at
+    00:25 was not on Now at 23:50, so nobody could see that it had no bus, nor give it one."""
+    day = lambda ms: dt.datetime.fromtimestamp(ms / 1000, B.IST).date()
+    today, last = day(now), day(now + 3 * 60 * MIN)
+    return [(last - dt.timedelta(days=k)).isoformat() for k in range((last - today).days + 2, -1, -1)]
 
 
 def recompute(c, date, now, settings=Settings(), only_live=True, timetable=None):

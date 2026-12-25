@@ -101,7 +101,8 @@ Auth key: **S** = session bearer. **—** = none. **GPS** = `GPS_INGEST_TOKEN`.
 |---|---|---|---|---|---|---|---|---|
 | 1 ★ | GET | `/health` | — | anyone | — | `200 {ok,db,dbMode,dbOk,commit,build,schemaVersion,protocol,flags,rateLimit{},photos,r2{},gpsIngest,…}` | never non-200 — **the truth is in the body, not the status** | yes |
 | 2 | GET | `/` + static | — | anyone | — | the shell; `s-maxage=600`, `sw.js` `no-cache` | 404 | yes |
-| 3 | GET | `/uploads/<32hex>.(jpg\|png\|pdf)` | — | anyone | — | the file | 404 | yes; dead on Vercel (photos are on R2) |
+| 3 ★ | GET | `/photos/<32hex>.(jpg\|png\|pdf)`; `/uploads/<…>` the same (22 Dec 2026) | the picture pass, or S | anyone signed in | — | the file, `private, max-age=2592000, immutable`, no CORS header | 401 (a page that says to sign in, for a browser), 404, 502 when the photo store does not answer | yes |
+| 3b ★ | POST | `/photos/out` | — or S, also an ended one | anyone | — | `200 {ok}`; takes the pass away, `Clear-Site-Data: "cache"`. With a good session the pass is that person's; with one that has only run its hours nothing goes: `{ok, kept:true}` | — | yes |
 | 4 ★ | GET | `/roster` | — | anyone | — | `200 {users:[{id,name,role}]}` | — | yes |
 | 5 ★ | GET | `/my/coaching` | S | all 8 | — | `200 {notes:[{week,hi,en,at}]}` ≤6, newest first | 401, 429 | yes |
 | 6 ★ | GET | `/my/reviews` | S | all 8 | — | `200 {crewId,reviews:[…],days:90}` ≤300, no PNR/seat/time; `{crewId:null,reviews:[]}` if the login has no crew record | 401, 429 | yes |
@@ -1387,6 +1388,14 @@ rule 5). It goes to the owner in §9(g) as a separate production change.
 
 ## 12. `/uploads` is not in this cut — and what v2 needs from whoever fixes it
 
+**Fixed, 22 Dec 2026** (`saathi-next-photos-signed-in-ui.md`). A picture is asked of this server at `/photos/<name>`, and opens for
+whoever has the **picture pass**: the cookie `gs_photos`, `<login id>.<good until>.<signature>`, HttpOnly, good for 36 hours, given
+by `POST /auth/login` and by any `GET /pull` whose request has none, another login's, or one with less than a day left; taken
+away by a pull that is answered 401 and by `POST /photos/out`. A pull answered 401 because the login is gone or has another PIN also
+says `Clear-Site-Data: "cache"`: that phone drops the pictures it kept. It opens pictures and nothing else. The address stored in a
+record is as it was, so it survives the record (below), and the app turns it into the one it asks (`Kit.pic`). Nothing changed
+for `/upload`, `/upload/delete`, or a picture that travels inline. What was written in November:
+
 `LIVE-ISSUES.md` issue 7: `GET /uploads/<name>` needs no login, and neither does
 `GET /roster`. Fixing the first means either a service worker attaching a token to
 every `<img>`, or short-lived signed URLs — and a wrong move stops photographs
@@ -1467,6 +1476,7 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **A copy an earlier build left wrong is read again, once** (`v2ReadAgain`, one for each person's copy) — a phone whose clock ran ahead kept its own copy of a record over what others changed after it, and the server's pulls passed over records two containers wrote at once. Both are mended (§4.3, §2.2), and the copies already wrong stayed so. A page a tick behind the cursor, without the GPS events: at the fleet's size 21 pages for the owner and the supervisor, 9 for the store, 5 for a mechanic, 1 for a driver. No server change. | The sweep's lead (the whole app's review, `test_seam_data_upgrade.js` 7) |
 | 2026-12-22 | **§4.4, `parts`: `levelAt`; `trips`: a closed trip stays closed, and `closedBy`** — a level set on a phone that had not heard of the morning's issues put the count back to before them, and the difference stood as unexplained against whoever set it; expenses saved by a phone that had not heard of the close opened the trip again. | The parity build (saathi-next-parity-ui.md C14, C15; `test_level_and_close.js`, `test_level_and_close.py`) |
 | 2026-12-22 | **§2, `503` when the database has no connection free; §2.2, a value of the wrong kind** — a request holds a connection for as long as its transaction and not for as long as it lasts, and none while it queues to write. One write that stood still for 20 s took 89 of a test database's 100 connections with 100 phones asking, and 22 of their requests were answered 500; now it takes 8 and all are answered. A job card whose crew was not a list, or a piece whose history was not, raised, and everything else its phone had to send waited behind it for good. | The sweep's lead (the whole app's review, `test_pgconn.py`, `test_pg_live.py`, `test_odd_values.py`) |
+| 2026-12-22 | **§2 rows 3 and 3b, §12: pictures and papers open only for somebody signed in** — `/photos/<name>` with the picture pass that sign-in and the pull give; `/uploads/<name>` the same. | The owner's decision of 22 Dec (`test_photos_signed_in.py`) |
 | 2026-12-22 | **§4.7, a slow answer does not move the phone's clock** — an offset that fits between the question and the answer stays. One taken as of the answer's arrival stamped the next saves early by the time it was on its way, and a second save of a part was refused as older. No server change. | The sweep's lead (`test_sync_days.js`, day 1020 of fields one person changes) |
 | 2026-12-22 | **§4.4 `gatechecks`, a held check gone over again** — no server change: what `_guard_gatecheck` has asked for all along is written down. An answer changed on a held check is sent with `status: open`; both new apps sent it as `held` and had it refused, "invalid gate check status". | The sweep's lead (`test_next_gate.js` G4, `test_v2_gate.js`, `test_gatecheck.py`) |
 | 2026-12-22 | **§12, a picture on its way** — no server change. The queued pictures were uploaded inside the sync's own tick, before its push and its pull: one upload that got no answer stopped everything on that phone, the next person's sign-in too. They go beside it now; what each kind of record does meanwhile is written down. A bill goes with its picture inside only when the server says it cannot keep the picture, no longer whenever an upload failed. | The sweep's lead (`test_next_photo_line_browser.js`) |

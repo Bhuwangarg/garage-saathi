@@ -228,7 +228,7 @@ var Kit = (function () {
     var fs = size < 30 ? 11 : size < 40 ? 13 : size < 70 ? 14 : Math.round(size * 0.3);
     return '<span class="k-av"' + (has(o.id) ? ' data-id="' + esc(o.id) + '"' : '') +
       ' style="width:' + size + 'px;height:' + size + 'px;font-size:' + fs + 'px;background-color:' + c.bg + ';color:' + c.fg + '" aria-hidden="true">' +
-      esc(initials(o.name)) + (face(o.src) ? '<img class="k-av-img" src="' + esc(o.src) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') + '</span>';
+      esc(initials(o.name)) + (face(o.src) ? '<img class="k-av-img" src="' + pic(o.src) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') + '</span>';
   }
 
   /* A face photo over the initials (owner, 17 Dec: "the People section doesn't show the images of people"). A PDF is not
@@ -239,10 +239,41 @@ var Kit = (function () {
   }
   if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('error', function (e) {
-      var el = e.target;
-      if (el && el.tagName === 'IMG' && el.className === 'k-av-img' && el.parentNode) el.parentNode.removeChild(el);
+      var el = e.target, av = el && el.tagName === 'IMG' && el.className === 'k-av-img';
+      if (el && el.tagName === 'IMG' && toAskAgain(el)) { if (av) el.style.visibility = 'hidden'; return; }
+      if (av && el.parentNode) el.parentNode.removeChild(el);
     }, true);
     document.addEventListener('click', watchCamera, true);
+  }
+
+  /* THE ADDRESS A PICTURE IS ASKED AT, escaped, for `src`: every <img> of a record's picture takes it from here
+     (saathi-next-photos-signed-in-ui.md 3). An upload of ours, wherever its record says it lies -- the photo store's public
+     address, this server's disk -- is asked of the server itself, which opens it for somebody signed in. Anything else, a
+     picture still on this phone among them, is as it is. The record keeps the address it has. */
+  var UPLOAD = /^(?:https?:\/\/[^\/?#]+)?\/(?:[^?#]*\/)?([0-9a-f]{32}\.(?:jpg|png|pdf))$/;
+  function pic(src) {
+    var m = typeof src === 'string' ? UPLOAD.exec(src) : null;
+    return esc(m ? '/photos/' + m[1] : src);
+  }
+
+  /* One the server did not give is asked for once more after its next answer (session.js, picsAgain): a phone that was off
+     for two days has no pass for pictures until its first pull brings one, a moment after the first screen is drawn. */
+  var missed = [];
+  function toAskAgain(el) {
+    if (el.__kMissed || String(el.getAttribute('src')).indexOf('/photos/') !== 0) return false;
+    el.__kMissed = true;
+    missed = missed.filter(function (x) { return document.contains(x); });   // drawn over since, all through a day with no signal
+    missed.push(el);
+    return true;
+  }
+  function picsAgain() {
+    var list = missed;
+    missed = [];
+    list.forEach(function (el) {
+      if (!document.contains(el)) return;
+      el.style.visibility = '';
+      el.setAttribute('src', el.getAttribute('src'));
+    });
   }
 
   /* A PICTURE THAT COMES BACK TO A BOX NO LONGER ON THE PAGE (22 Dec 2026). The camera covers the page for as long as
@@ -1095,7 +1126,7 @@ var Kit = (function () {
   return {
     esc: esc, on: on, afterPress: afterPress, renew: renew, said: said, header: header, search: search, group: group, row: row, badge: badge,
     segmented: segmented, chips: chips, hero: hero, tile: tile, button: button, tabbar: tabbar,
-    avatar: avatar, avatarColour: avatarColour, initials: initials,
+    avatar: avatar, avatarColour: avatarColour, initials: initials, pic: pic, picsAgain: picsAgain,
     empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, setClock: setClock, otherYear: otherYear, field: field, photo: photo,
     dots: dots, keypad: keypad, shake: shake, picker: picker, sheet: sheet, dialog: dialog, toast: toast, note: note, typed: typed
   };

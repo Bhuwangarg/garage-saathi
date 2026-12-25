@@ -161,6 +161,26 @@ class Now(unittest.TestCase):
         self.assertEqual(t["state"], "late")
         self.assertGreaterEqual(t["delayMin"], 35)
 
+    def test_a_bus_leaving_just_after_midnight_is_there_before_midnight(self):
+        # Until the clock struck twelve nobody saw it, for its date is tomorrow's: a bus due out at 00:25 had no row at
+        # 23:50, so nobody could see that no bus was given to it, nor give it one.
+        c = fresh()
+        stops = [("A", 26.0, "00:25", 0), ("B", 26.5, "02:30", 0), ("C", 27.0, "05:00", 0)]
+        B.import_schedule(c, [{"service_id": "N1", "route": "Alpha → Charlie", "seq": i, "stop": n, "lat": la, "lng": 75.0, "time": t, "day": d,
+                               "kind": "dropping" if i == 2 else "boarding"} for i, (n, la, t, d) in enumerate(stops)],
+                          meta={"N1": {"origin": "Alpha", "dest": "Charlie", "start": "00:25"}})
+        dep = B.ist_ms(D1, "00:25")
+        B.add_pings(c, "RJ14PA1009", [(dep - k * MIN, 26.0, 75.0, 0) for k in range(60, 34, -2)])       # the one bus standing there
+        now = B.ist_ms(D0, "23:50")
+        J.tick(c, now, rows(), mailer=None)
+        t = next((t for t in J.now_board(c, now)["trips"] if t["serviceId"] == "N1"), None)
+        self.assertIsNotNone(t, "a trip that leaves in 35 minutes is not on Now")
+        self.assertEqual((t["date"], t["state"], t["reg"], t["source"]), (D1, "before", "RJ14PA1009", "gps"))
+        # more than an hour before it leaves it is only the next departure, as every other trip is
+        early = B.ist_ms(D0, "23:20")
+        self.assertNotIn("N1", [t["serviceId"] for t in J.now_board(c, early)["trips"]])
+        self.assertEqual(J.now_board(c, early)["nextDep"], dep)
+
     def test_finished_trips_leave_now(self):
         c = fresh()
         B.set_assignment(c, D0, "S1", "RJ14PA1001", "office")

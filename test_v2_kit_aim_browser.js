@@ -17,6 +17,9 @@
  *      as it is there, it is clicked once;
  *   3. a button that never stops moving: the press still happens (where it was last read; the settle gives up after
  *      1.5 s), so a press can never hang;
+ *   5. a sheet that has not begun to slide, because the machine has drawn no frame yet: the press waits for a frame.
+ *      Two CI runs on 22 Dec were red for it in test_v2_phone_photos_2_browser.js, "the close was never said": two
+ *      reads 150 ms apart agreed, no frame lay between them, and the sheet slid 48 px before the press came;
  *   4. broken once: this file run again with a copy of the kit that has the old aim (the point read when the press
  *      began, the cover check at the element's middle as it then was): check 1 goes red.
  * Run: node test_v2_kit_aim_browser.js     Exits non-zero on any failure. A browser: through tools/heavy.sh.
@@ -75,6 +78,18 @@ if (!ONE) {
     await sleep(200);
     const c = await clicks(t);
     assert(c.hits + c.other === 1, 'the press on a roaming button did not happen once: ' + JSON.stringify(c));
+  });
+
+  check('5. a sheet that has not begun to slide, because no frame has been drawn yet, is pressed where it comes to rest: clicked once', async () => {
+    const t = await page('<button id="b" style="position:fixed;left:200px;top:348px;width:160px;height:32px">Close this card</button>',
+      // Frames come 400 ms late, and the button is up where it belongs from the first of them; a pointer that gets there
+      // before it sees it go too.
+      ' var up = function () { b.style.top = "300px"; }; var late = function (f) { return setTimeout(function () { up(); f(performance.now()); }, 400); };'
+      + ' window.requestAnimationFrame = late; document.addEventListener("mousemove", up, true);');
+    await t.press('#b', 'the button of a sheet that waits for its first frame');
+    await sleep(300);
+    const c = await clicks(t);
+    assert(c.hits === 1 && c.other === 0, 'the press came before the first frame and missed: ' + c.hits + ' on it, ' + c.other + ' elsewhere');
   });
 
   check('4. broken once: the old aim (the point read when the press began, the cover check at the element\'s middle as it then was) -- check 1 goes red', async () => {

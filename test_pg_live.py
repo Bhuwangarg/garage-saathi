@@ -1228,21 +1228,33 @@ try:
     # role below stands for that key's.
     with psycopg.connect(url, autocommit=True) as c:
         web = "gs_web_%d" % os.getpid()
+        tables = [r[0] for r in c.execute("SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r'")]
         c.execute("CREATE ROLE %s" % web)
         try:
             c.execute("INSERT INTO changelog(id, at, store) VALUES ('cl-seen', 1, 'fuel')")
-            c.execute("GRANT SELECT ON changelog TO %s" % web)
+            c.execute("INSERT INTO bt_pings(reg, at, lat, lng) VALUES ('PGWEB1', 1, 26.9, 75.8)")
+            c.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO %s" % web)
+            count = lambda: {t: c.execute("SELECT count(*) FROM %s" % t).fetchone()[0] for t in tables}
+            there = count()
             c.execute("SET ROLE %s" % web)
-            seen = c.execute("SELECT count(*) FROM changelog").fetchone()[0]
+            seen = {t: n for t, n in count().items() if n}
+            changed = c.execute("UPDATE bt_pings SET lat=0").rowcount + c.execute("DELETE FROM users").rowcount
+            try:
+                c.execute("INSERT INTO bt_pings(reg, at, lat, lng) VALUES ('PGWEB1', 2, 0, 0)")
+                changed += 1
+            except psycopg.errors.InsufficientPrivilege:
+                pass
             c.execute("RESET ROLE")
-            there = c.execute("SELECT count(*) FROM changelog").fetchone()[0]
         finally:
             c.execute("RESET ROLE")
             c.execute("DROP OWNED BY %s" % web)
             c.execute("DROP ROLE %s" % web)
             c.execute("DELETE FROM changelog WHERE id = 'cl-seen'")
-    check("a database login that is not the server's own reads no line of it, even where it may read the table",
-          (seen, there) == (0, 1), "%s of %s" % (seen, there))
+            c.execute("DELETE FROM bt_pings WHERE reg = 'PGWEB1'")
+    check("a database login that is not the server's own reads and changes nothing in any of the server's %d tables, even "
+          "where it was given every right to them" % len(tables),
+          len(tables) >= 18 and there["changelog"] == 1 and there["users"] > 1 and there["bt_pings"] == 1 and not seen
+          and not changed, "%d tables; seen %s; changed %d" % (len(tables), seen, changed))
     for x in three[1:]:
         x.stop()
     srv = three[0]

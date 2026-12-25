@@ -128,6 +128,7 @@ var NextCrew = (function (root) {
       crDocFront: { en: 'Front', hi: 'आगे' },
       crDocBackSide: { en: 'Back', hi: 'पीछे' },
       crDocNoPhoto: { en: 'No photo of this document yet.', hi: 'इस कागज़ की फ़ोटो अभी नहीं है।' },
+      crDocPdf: { en: 'Open the PDF', hi: 'PDF खोलें' },
       crDocTapBig: { en: 'Tap the photo to see it bigger.', hi: 'बड़ा देखने के लिए फ़ोटो पर टैप करें।' },
       crDocValidTill: { en: 'Valid till', hi: 'कब तक मान्य' },
       crDocExpiredAgo: { en: 'Expired {0} days ago', hi: '{0} दिन पहले खत्म' },
@@ -217,6 +218,7 @@ var NextCrew = (function (root) {
   function t(id, a) { return W.t(id, a); }
   function K() { return Kit; }
   function esc(s) { return Kit.esc(s); }
+  function pic(s) { return Kit.pic(s); }                       // the address a record's picture is asked at
   function isNum(v) { return typeof v === 'number' && isFinite(v); }
   function live(r) { return !!r && !r._deleted; }
   function trim(s) { return String(s === null || s === undefined ? '' : s).replace(/^\s+|\s+$/g, ''); }
@@ -323,7 +325,7 @@ var NextCrew = (function (root) {
   /* The counter's photo slot, reused by class name (UI 3.1.5). `src` is the chosen photo, if any. */
   function slotHtml(id, label, src) {
     return '<div class="cr-slot-wrap"><label class="ct-slot' + (src ? ' ct-slot-has' : '') + '">' +
-      (src ? '<img class="ct-slot-img" alt="" src="' + esc(src) + '">' : root.Icon('camera', 28) + '<span class="ct-slot-t">' + esc(label) + '</span>') +
+      (src ? '<img class="ct-slot-img" alt="" src="' + pic(src) + '">' : root.Icon('camera', 28) + '<span class="ct-slot-t">' + esc(label) + '</span>') +
       '<input class="k-vh" id="' + esc(id) + '" type="file" accept="image/*" capture="environment"></label></div>';
   }
   /* A second photo can be chosen while the first is still being opened. The box it was chosen in is taken off the page when
@@ -341,7 +343,7 @@ var NextCrew = (function (root) {
         shown = mine;
         store.photo = data;
         slot.className = 'ct-slot ct-slot-has';
-        slot.innerHTML = '<img class="ct-slot-img" alt="" src="' + esc(data) + '"><input class="k-vh" id="' + id + '" type="file" accept="image/*" capture="environment">';
+        slot.innerHTML = '<img class="ct-slot-img" alt="" src="' + pic(data) + '"><input class="k-vh" id="' + id + '" type="file" accept="image/*" capture="environment">';
         el.dispatchEvent(new root.Event('input', { bubbles: true }));
         var s = root.Sync;
         if (s && typeof s.uploadPhoto === 'function') Promise.resolve(s.uploadPhoto(data)).then(function (url) { if (url && store.photo === data) store.photo = url; }, function () { /* the data URL stands */ });
@@ -883,7 +885,16 @@ var NextCrew = (function (root) {
     if (!src || typeof src !== 'string') return '';
     if (isPdf(src)) return '';
     return '<button type="button" class="cr-docimg" data-act="crDocBig" aria-expanded="false" aria-label="' + esc(caption) + '">' +
-      '<img src="' + esc(src) + '" alt="" referrerpolicy="no-referrer"><span class="cr-docimg-c">' + esc(caption) + '</span></button>';
+      '<img src="' + pic(src) + '" alt="" referrerpolicy="no-referrer"><span class="cr-docimg-c">' + esc(caption) + '</span></button>';
+  }
+
+  /* A paper that came as a PDF, as DigiLocker gives a licence: the older app took those, and the sheet said there was no
+     photo. A page cannot draw one, so the phone's own reader opens it. One that never left the phone it was added on is in
+     the record itself, and a browser goes to no such address: it is saved to the phone instead. */
+  function docPdf(src, caption) {
+    if (!src || typeof src !== 'string' || !isPdf(src)) return '';
+    return '<a class="k-row k-row-tap cr-pdf" target="_blank" rel="noopener" href="' + pic(src) + '"' + (/^data:/i.test(src) ? ' download="' + esc(caption) + '.pdf"' : '') + '>' +
+      '<span class="k-row-main"><span class="k-row-title">' + esc(t('crDocPdf')) + '</span></span><span class="k-row-r">' + esc(caption) + '</span></a>';
   }
 
   function docViewSpec(args, ctx) {
@@ -895,6 +906,7 @@ var NextCrew = (function (root) {
     if (!cur || (!cur.photo && !cur.number)) return docSpec(args, ctx);
     var now = ctx.now(), rws = [];
     var pics = docImg(cur.photo, t('crDocFront')) + docImg(cur.photoBack, t('crDocBackSide'));
+    var pdfs = docPdf(cur.photo, t('crDocFront')) + docPdf(cur.photoBack, t('crDocBackSide'));
     if (cur.number) rws.push(Kt.row({ title: t('crNumber'), right: { text: kind === 'aadhaar' ? maskAadhaar(cur.number) : String(cur.number) } }));
     var exp = def.exp && cur.expiry ? asDate(cur.expiry) : null;
     if (exp) {
@@ -909,8 +921,9 @@ var NextCrew = (function (root) {
     }
     /* the facts first (how long it is good for is what is asked most), then the pictures */
     var body = (rws.length ? Kt.group({ rows: rws }) : '') +
+      (pdfs ? Kt.group({ rows: [pdfs] }) : '') +
       (pics ? '<div class="cr-docimgs">' + pics + '</div><p class="k-foot">' + esc(t(online() ? 'crDocTapBig' : 'crDocOffline')) + '</p>'
-        : Kt.group({ rows: [Kt.row({ title: { html: '<span class="k-muted">' + esc(t('crDocNoPhoto')) + '</span>' } })] }));
+        : pdfs ? '' : Kt.group({ rows: [Kt.row({ title: { html: '<span class="k-muted">' + esc(t('crDocNoPhoto')) + '</span>' } })] }));
     return {
       name: 'crewDocView', title: t(def.word), sub: String(d.name || d.id), detent: 'large',
       body: body, actions: [Kt.button({ label: t('crDocUpdate'), act: 'crDocEdit', kind: 'secondary' })],

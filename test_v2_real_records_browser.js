@@ -69,6 +69,12 @@ for (const n of R.photos) {
   BASE_AFTER = BASE_AFTER.split(n).join(hex);
 }
 const PH = R.photos.map((n) => SERVED[n]);          // before 1, before 2, after 1, after 2
+/* An upload on this server's disk opens only for somebody signed in (22 Dec 2026), shown by a cookie of the host the app
+ * is on. Each device here is on a host of its own (<tag>.localhost) and v2_real_records.js names 127.0.0.1, which the
+ * cookie never reaches: the old app, which asks at the address the record holds, is given the address on its own host. */
+const HOSTED = 'PHOTO = lambda name: "http://127.0.0.1:%d/uploads/%s" % (port, name)';
+if (BASE_FIXTURE.indexOf(HOSTED) < 0) throw new Error('v2_real_records.js no longer writes its photo addresses as this file expects');
+BASE_FIXTURE = BASE_FIXTURE.replace(HOSTED, 'PHOTO = lambda name: "/uploads/%s" % name');
 
 /* THIS FILE'S OWN RECORDS (round 6, item 11): what makes each count on Today and Attention more than one, so a press can
  * show whether the rows it opens are the rows it counted. Everything invented, as in v2_real_records.js; beside each

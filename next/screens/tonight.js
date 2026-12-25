@@ -164,6 +164,7 @@ var NextTonight = (function (root) {
   function K() { return root.Kit; }
   function ic(n, s) { return root.Icon(n, s); }
   function esc(s) { return K().esc(s); }
+  function pic(s) { return K().pic(s); }                       // the address a record's picture is asked at
   function tt(id, a) { return W.t(id, a); }
   function NJ() { return root.NextJob || null; }
   function arr(v) { return Array.isArray(v) ? v : []; }
@@ -689,7 +690,7 @@ var NextTonight = (function (root) {
         (needPhoto || !fillable ? ' aria-disabled="true"' : '') + '>' + esc(tt('flGPass')) + '</button>' +
         '<button type="button" class="fl-ib' + (failed ? ' fl-ib-fail' : '') + '" data-act="gItem" data-args="' + spec.k + ':fail"' + dis + '>' + esc(tt('flGProblem')) + '</button></div>';
       if (spec.photo) {
-        h += '<div class="fl-thumbs">' + (it.photo ? '<img class="fl-thumb" src="' + esc(it.photo) + '" alt="">' : '') +
+        h += '<div class="fl-thumbs">' + (it.photo ? '<img class="fl-thumb" src="' + pic(it.photo) + '" alt="">' : '') +
           (fillable ? '<label class="fl-add" aria-label="' + esc(tt('kitTakePhoto')) + '">' + ic('camera', 22) + '<input class="k-vh" type="file" accept="image/*" capture="environment" data-gphoto="' + spec.k + '"></label>' : '') + '</div>';
         if (needPhoto && fillable) h += '<p class="fl-note">' + esc(tt('flGPhotoNeeded')) + '</p>';
         if (st.itemFail === spec.k) h += '<p class="fl-err">' + esc(tt('flGUpFail')) + '</p>';
@@ -737,7 +738,7 @@ var NextTonight = (function (root) {
           body += K1.group({ head: tt('flGWho'), rows: [r] });
         }
         body += '<section class="fl-block"><p class="fl-block-t">' + esc(tt('flGPhotoHead')) + '</p><div class="fl-thumbs">' +
-          (st.selfie ? '<img class="fl-thumb" src="' + esc(st.selfie) + '" alt="">' : '') +
+          (st.selfie ? '<img class="fl-thumb" src="' + pic(st.selfie) + '" alt="">' : '') +
           '<label class="fl-add" aria-label="' + esc(tt('kitTakePhoto')) + '">' + ic('camera', 22) + '<input class="k-vh" type="file" accept="image/*" capture="environment" data-gphoto="selfie"></label></div>' +
           (st.selfie ? '<button type="button" class="fl-tint" data-act="gAgain">' + ic('camera', 16) + '<span>' + esc(tt('flGAgain')) + '</span></button>' : '') + '</section>';
         var ready = !!st.selfie && !!st.driverId && !st.busy;

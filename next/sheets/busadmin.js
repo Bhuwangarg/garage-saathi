@@ -122,6 +122,7 @@ var NextBusAdmin = (function (root) {
 
   function Kt() { return root.Kit; }
   function esc(s) { return Kt().esc(s); }
+  function pic(s) { return Kt().pic(s); }                      // the address a record's picture is asked at
   function isNum(v) { return typeof v === 'number' && isFinite(v); }
   function live(r) { return !!r && !r._deleted; }
   function text(v) { var s = v == null ? '' : String(v).replace(/^\s+|\s+$/g, ''); return s === '' ? null : s; }
@@ -465,7 +466,7 @@ var NextBusAdmin = (function (root) {
 
   function slotHtml(has, src, label, key) {
     return '<label class="ct-slot' + (has ? ' ct-slot-has' : '') + '">' +
-      (has ? '<img class="ct-slot-img" alt="" src="' + esc(src) + '">' : root.Icon('camera', 28) + '<span class="ct-slot-t">' + esc(label) + '</span>') +
+      (has ? '<img class="ct-slot-img" alt="" src="' + pic(src) + '">' : root.Icon('camera', 28) + '<span class="ct-slot-t">' + esc(label) + '</span>') +
       '<input class="k-vh" type="file" accept="image/*" capture="environment" data-ba-photo="' + esc(key) + '"></label>';
   }
 
@@ -703,7 +704,7 @@ var NextBusAdmin = (function (root) {
       function cell(label, key) {
         var inp = '<input class="k-vh" type="file" accept="image/*" capture="environment" data-ba-photo="' + key + '">';
         return '<div><p class="fl-lab-t">' + esc(label) + '</p>' + (st[key]
-          ? '<label class="ba-ph"><img class="fl-thumb" alt="" src="' + esc(st[key]) + '">' + inp + '</label>'
+          ? '<label class="ba-ph"><img class="fl-thumb" alt="" src="' + pic(st[key]) + '">' + inp + '</label>'
           : '<label class="fl-add" aria-label="' + esc(tk) + '">' + root.Icon('camera', 22) + inp + '</label>') + '</div>';
       }
       if (asBill) return slotHtml(!!st.bill, st.bill, W.t('baBill'), 'bill');
