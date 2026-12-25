@@ -20,6 +20,8 @@
  *          list itself is the test's own (Sync.refused is replaced): the records are real ones on the phone.
  *   K4     what was refused of a bus's insurance because somebody else was first: one row for all of that bus, the whole
  *          sentence, no Send again, the policy to look at; and dropping it lets go of every part of it.
+ *   K5     with the list itself on the screen a refusal is a row there and no note over it; one that came while a step
+ *          stood there goes when the list is back; and two people changing one thing, which is no row, is still said.
  *
  * Run: node test_next_refused.js
  * Env: NEXTREF_PORT   the server's port (8981 unless said; scripts/run-tests.py hands it one of its own; never 8766 or
@@ -558,6 +560,33 @@ check('K4, owner, phone 360x640: what was refused of a bus\'s insurance is one r
   await p.click('.k-dialog [data-v="1"]');
   await waitFor(p, (s) => { const e = document.querySelector(s); return !!e && !e.querySelector('[data-act="pfFix"]') && !e.querySelector('[data-act="pfDropMine"]'); }, LIST.phone, 5000, 'the row is still there');
   must(json(await p.evaluate(() => window.__done)) === json(keys.map((k) => 'dropped ' + k)), 'dropped: ' + json(await p.evaluate(() => window.__done)));
+  noErrors(t);
+});
+
+/* The note belongs to somebody who has gone on to something else. Over the open list it lay on the rows that say the same,
+   and moving down from the step's buttons it took a tap that was meant for one (K2 above, 4 runs of 48 on a busy machine). */
+check('K5, owner, phone 360x640: with the list on the screen a refusal is a new row and no note; one that came over a step goes when the list is back; two people changing one thing is said over the list too', 'u-owner', PHONE, 'en', async (t) => {
+  const p = t.p, job = ['jobcards', RR.R.cards.open], crew = ['drivers', RR.R.crew.lic], bus = ['buses', RR.R.buses.b2];
+  const arrives = async (list, why) => { if (list) await refuse(p, list); await p.evaluate((w) => { Profile.refusedNow(1, [w]); return true; }, why || 'test: refused'); };
+  const rows = (n) => waitFor(p, (a) => document.querySelectorAll(a[0] + ' [data-act="pfFix"]').length === a[1], [LIST.phone, n], 4000, 'the list has not ' + n + ' rows');
+  const up = () => p.evaluate(() => { const n = document.querySelector('.k-note'); return n ? n.innerText : ''; });
+  await ownList(p);
+  await refuse(p, [job]);
+  await p.evaluate(() => { App.sheet('pfRefused'); return true; });
+  await rows(1);
+  await arrives([crew, job]);
+  await rows(2);
+  await p.waitForTimeout(500);
+  must(!(await up()), 'the open list has the new row, and a note over it says it once more: ' + json(await up()));
+  await p.click(row('phone', job[0], job[1]));
+  await p.waitForSelector(LIST.phone + ' [data-act="pfDropMine"]', { timeout: 5000 });
+  await arrives([bus, crew, job]);
+  await waitFor(p, () => !!document.querySelector('.k-note.in'), null, 3000, 'a step stands in the list\'s place, a refusal came, and nothing says so');
+  await p.click(LIST.phone + ' [data-act="stepBack"]');
+  await rows(3);
+  await waitFor(p, () => !document.querySelector('.k-note'), null, 1000, 'the list is back with the row, and the note about it still lies over it');
+  await arrives(null, 'stale-conflict (status)');
+  await waitFor(p, (s) => { const n = document.querySelector('.k-note.in'); return !!n && n.innerText.indexOf(s) >= 0; }, await p.evaluate(() => W.t('pfClash')), 3000, 'two people changed one thing, which is no row of the list, and nothing says so');
   noErrors(t);
 });
 
