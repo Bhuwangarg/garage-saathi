@@ -301,7 +301,10 @@ check('11: sent again at each open and at a change of language; a sign-out ends 
 check('12: a sign-out with no signal ends the browser\'s side', 'u-owner', {}, async (t) => {
   await switchOn(t, 'u-owner');
   await noSignal(t.p);
+  /* what me.js's sheets keep of this person's own pages goes too (next/sheets/mine.js, where it is in the app) */
+  await t.p.evaluate(() => { window.NextMine = { forget: () => { window.__forgot = true; } }; return true; });
   await signOut(t.p);
+  must(await t.p.evaluate(() => window.__forgot === true), 'the sign-out did not ask NextMine to forget');
   await waitFor(t.p, () => !localStorage.getItem('tSub') && !localStorage.getItem('alertsOn'), null, 8000, 'the browser keeps ' + json(await browserHas(t.p)));
 });
 
