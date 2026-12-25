@@ -35,9 +35,9 @@ const Sync = (function () {
                   // penalty, the geofence, the business name. They decide what a
                   // job COSTS, and they lived on one phone — every other device
                   // fell back to the built-in ₹250/hr and showed a different
-                  // labour cost, job total and ₹/km for the same card. Only the
-                  // `garage` row travels; `seeded` is this device's own business
-                  // (see markDirty).
+                  // labour cost, job total and ₹/km for the same card. The
+                  // `garage` row travels, and the Inbox rows put away (`away:`);
+                  // `seeded` is this device's own business (see markDirty).
                   'meta',
                   // Server-ingest only, like gpsevents: written by the /challans
                   // proxy, pulled by every device, never pushed. Without it here the
@@ -1794,6 +1794,45 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     return busAsk(PUSH_TIMEOUT_MS, (signal) => fetch(baseUrl() + path,
       { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body || {}), signal }));
   }
+  /* THE LATER PAGES' OWN QUESTIONS (saathi-next-follow-up-ui.md, F3 to F5). Asked as the bus questions are: the same
+   * answers, the same giving up on a server that never answers, never queued and never retried here. */
+  const noLine = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+  const CHALLAN_TIMEOUT_MS = 60000;             // the challan service itself is given 45 s
+  // A crew member's own reviews and notes. Asked each time a sheet is opened, kept by nobody here.
+  async function mine(path) {
+    if (path !== '/my/reviews' && path !== '/my/coaching') return { ok: false, kind: 'bad', status: 0 };
+    if (noLine()) return { ok: false, kind: 'offline', status: 0 };
+    return busAsk(PULL_TIMEOUT_MS, (signal) => {
+      const opts = { headers: authHeaders(), cache: 'no-store', signal };
+      if (path === '/my/coaching') return fetch(ownAnswer('/my/coaching'), opts);
+      return fetch(ownAnswer('/my/reviews'), opts);
+    });
+  }
+  /* One bus's challans, checked now. A check spends a paid credit, so only a tap asks. `again` is the `fetchedAt` the
+   * person was shown: with a younger result than a day the server pays for another only when that is the one it holds,
+   * so a press repeated after a lost answer is given the result that went through. */
+  async function challanCheck(rc, again) {
+    if (noLine()) return { ok: false, kind: 'offline', status: 0 };
+    return busAsk(CHALLAN_TIMEOUT_MS, (signal) => fetch(ownAnswer('/challans?rc_no=' + encodeURIComponent(rc) +
+      (again ? '&again=' + encodeURIComponent(again) : '')), { headers: authHeaders(), cache: 'no-store', signal }));
+  }
+  // Alerts on the phone: the server's public key, this phone switched on, and switched off.
+  async function alertKey() {
+    if (noLine()) return { ok: false, kind: 'offline', status: 0 };
+    return busAsk(PULL_TIMEOUT_MS, (signal) => fetch(ownAnswer('/push/vapid'),
+      { headers: authHeaders(), cache: 'no-store', signal }));
+  }
+  async function alertsOn(subscription, lang) {
+    if (noLine()) return { ok: false, kind: 'offline', status: 0 };
+    return busAsk(PUSH_TIMEOUT_MS, (signal) => fetch(baseUrl() + '/push/subscribe',
+      { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ subscription, lang }), signal }));
+  }
+  /* The session is read as this is called, before anything is waited for: a sign-out may call it and go on. */
+  async function alertsOff(endpoint) {
+    if (noLine()) return { ok: false, kind: 'offline', status: 0 };
+    return busAsk(PUSH_TIMEOUT_MS, (signal) => fetch(baseUrl() + '/push/unsubscribe',
+      { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ endpoint }), signal }));
+  }
   const aiCoaching = () => _post('/ai/coaching');
   const aiDigest = (now) => _post('/ai/digest', now ? { now: true } : {});
   const coachDecide = (id, decision, hi) => _post('/ai/coaching/decide', { id, decision, hi });
@@ -1997,7 +2036,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // The seed flag records that THIS device has loaded the bundled data. It
     // means nothing anywhere else, and syncing it would tell a fresh phone it
     // had already seeded.
-    if (store === 'meta' && id !== 'garage') return;
+    // Two kinds of its rows are everybody's: the garage's settings, and an Inbox row put away (`away:`), which a
+    // phone that kept it to itself would leave standing in everybody else's Inbox.
+    if (store === 'meta' && id !== 'garage' && String(id).indexOf('away:') !== 0) return;
     const key = store + '|' + id;
     /* The write landed in a copy that is not the open one any more: it was on its way into it when another person's
      * copy was opened (v2/db.js says which database it went to). It goes on THAT copy's list, where its row is --
@@ -3820,23 +3861,6 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     quarantine = {}; saveQuarantine(); saveOutbox(); kick();
   }
 
-  // Web-push: register this device's subscription, and fire a server test alert.
-  async function subscribePush(subscription, role) {
-    try {
-      const res = await fetch(baseUrl() + '/push/subscribe', {
-        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ subscription, role }),
-      });
-      return res.ok;
-    } catch (e) { return false; }
-  }
-  async function pushTest() {
-    try {
-      const res = await fetch(baseUrl() + '/push/test', { method: 'POST', headers: authHeaders() });
-      return res.ok ? await res.json() : null;
-    } catch (e) { return null; }
-  }
-
   return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, changePin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, insuranceActive, changelog, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, claimPreview, claimSend, busRead, busSave, fleet, latest, uploadPhoto,
            queuePhoto, uploadError, photoRefused, remove, clearQuarantine, settleOwn,
            // Each person's own copy (audit A3, round 2): the switch, the move from one shared copy, the cap, the
@@ -3846,7 +3870,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
            // are of one build (the frame says an update is arriving when they are not). And a tab follows the
            // device's sign-in (the return of 26 Nov, point 4).
            standDown, inStep, leftDevice, leave, setActorHere, personNames,
-           subscribePush, pushTest, flagOn, flagList,
+           mine, challanCheck, alertKey, alertsOn, alertsOff, flagOn, flagList,
            get status() { return status; } };
 })();
 

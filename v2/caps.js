@@ -202,6 +202,9 @@
     // Outstanding fines and court referrals are finance data, and each lookup
     // spends a billable credit — same gate the server applies.
     challans: ['owner', 'supervisor'],
+    // Asking the challan service now, on a bus's sheet: the lookup that is paid for is the owner's alone, and the
+    // server refuses it from anyone else. `challans` above stays for reading what came back. NEW, not v1's.
+    checkChallans: ['owner'],
     // Where the buses are is duty information, not money: the crew manager puts
     // people on those buses and needs to know which one is where. Its own
     // permission rather than widening `dashboard`, which also opens reports,
@@ -364,7 +367,7 @@
       // `assignDriver` is card 8's link to the Duty board (§1.9). Both were gated
       // correctly in the screen and absent here, so the "no capability is held
       // without a path" sweep could not see either one. Found by slice B.
-      gates: ['addBus', 'logService', 'challans', 'liveMap', 'addJob', 'assignDriver', 'insurance'],
+      gates: ['addBus', 'logService', 'challans', 'checkChallans', 'liveMap', 'addJob', 'assignDriver', 'insurance'],
     },
     /* Policies and Claims (insurance-tracker-ui.md section 1). CHANGED ON PURPOSE, insurance-tracker
      * (14 Dec 2026): two screens enter the rail directly after Buses, every later `order` moves down

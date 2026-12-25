@@ -252,6 +252,13 @@ roles.forEach((role) => {
   });
 });
 
+/* The follow-up, F4: reading the challans is two roles', paying for a new lookup is one's. The walk above is what asks
+   for its button (the bus sheet's `bus-challan-check`). */
+test('checking a bus\'s challans now is the owner\'s alone; reading them stays the owner\'s and the supervisor\'s', () => {
+  assert.deepStrictEqual(Caps.PERMS.checkChallans, ['owner']);
+  assert.deepStrictEqual(Caps.PERMS.challans, ['owner', 'supervisor']);
+});
+
 test('ALLOWLIST holds only real gaps (an entry for a cap that now has a control, or is not held, is stale)', () => {
   const real = {};
   roles.forEach((r) => gaps(r).forEach((c) => { real[r + ':' + c] = true; }));
