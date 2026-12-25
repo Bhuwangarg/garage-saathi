@@ -57,19 +57,7 @@ async function before() {
   const s2 = await K.makeUser('Test Store Two', 'store');
   [owner, sup, store, store2, m1] = all = ['owner', 'supervisor', 'store', 'second store', 'mechanic'].map((n) => K.device(n));
   const who = ['u-owner', 'u-sup', 'u-store', s2, 'u-m1'];
-  all.forEach(byLines);
   for (let i = 0; i < all.length; i++) { await all[i].open(); await all[i].signIn(who[i]); }
-}
-/* v2/sync.js says `"lines": 1` beside every part and stock line it sends. Put on here where it has not, so that this file
- * holds for the server beside a phone's side from before that. */
-function byLines(d) {
-  const fetch = d.fetch;
-  d.fetch = (page, url, req) => {
-    if (req.body == null || !/\/push$/.test(new URL(url, 'http://x/').pathname)) return fetch(page, url, req);
-    const b = JSON.parse(req.body);
-    b.records.forEach((r) => { if (r.store === 'parts' || r.store === 'ledger') r.lines = 1; });
-    return fetch(page, url, Object.assign({}, req, { body: JSON.stringify(b) }));
-  };
 }
 async function sync(...list) { for (const d of list) if (!await d.sync()) { const i = d.Sync.info(); throw new Error(d.name + ' did not finish syncing: ' + JSON.stringify([d.owes(), i.status, i.lastError])); } }
 const server = async (st, id) => (await K.row(st, id) || {}).data;
