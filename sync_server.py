@@ -7530,6 +7530,8 @@ def push(records, actor=None):
                         data[f] = existing[f]
                     else:
                         data.pop(f, None)
+                if m and upd > m["stamp"]:
+                    m["off"], owed[rid] = True, m       # its phone has the other level under a later stamp
             # A login keeps the role it was made with, and its roster record says that role (S2). A copy that
             # says another is put right here, for the reason the link above is: _guard_users used to do it,
             # which changed the payload, and a copy edited before the owner renamed the login then came in
