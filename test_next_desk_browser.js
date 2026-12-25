@@ -12,6 +12,9 @@
  * one typed in "Which buses run tonight?" the list, the sidebar and Back go without a question. Each check signs in on a
  * fresh tab.
  *
+ * And the desk with the keyboard alone (25 Dec 2026): what Tab has reached is pressed by Enter, also when a colleague's
+ * change has been drawn in between, and whatever row is chosen.
+ *
  * Run: node test_next_desk_browser.js
  * Env: NEXTDESK_PORT  the server's port (8977 unless said; scripts/run-tests.py hands it one of its own; never 8766 or
  *                     8800-8919). The fixture's old-style photo addresses carry it, so it is fixed before the server starts.
@@ -40,11 +43,11 @@ const json = (v) => JSON.stringify(v);
 
 let browser = null;
 const CHECKS = [];
-function check(name, fn) { CHECKS.push({ name, fn }); }
+function check(name, fn, size) { CHECKS.push({ name, fn, size }); }
 
 /* ---------- a signed-in tab ---------- */
-async function fresh(uid) {
-  const ctx = await browser.newContext({ viewport: DESK });
+async function fresh(uid, size) {
+  const ctx = await browser.newContext({ viewport: size || DESK });
   /* v2/sync.js talks to 8766 on a local host unless told otherwise (test_next_browser.js does the same) */
   await ctx.addInitScript((u) => { try { localStorage.setItem('v2SyncUrl', u); } catch (e) { /* none */ } }, ORIGIN);
   const p = await ctx.newPage();
@@ -64,7 +67,7 @@ async function fresh(uid) {
   for (const d of K.pinOf(uid)) await p.click('.si-pad [data-act="key"][data-args="' + d + '"]');
   await p.waitForSelector('#frame:not([hidden])', { timeout: 60000 });
   await p.waitForFunction(() => { try { const r = Session.replica(); return !!r && !r.filling; } catch (e) { return false; } }, null, { timeout: 90000 });
-  must(await p.evaluate(() => !!document.querySelector('.dk')), 'the supervisor at 1366x768 is not on the desk');
+  must(await p.evaluate(() => !!document.querySelector('.dk')) === !size, 'the supervisor at ' + (size ? size.width + ' wide is' : '1366x768 is not') + ' on the desk');
   /* gone if the page is left: Back past the app's first entry lands on about:blank, a new document */
   await p.evaluate(() => { window.__stay = 1; return true; });
   return { ctx, p, errors, dialogs };
@@ -290,6 +293,120 @@ check('F6, desk 1366x768: a tab whose person left the device in another tab relo
   must(back, 'the tab did not reload to the sign-in: ' + json(await desk(p).catch(() => 'unreadable')));
 });
 
+/* ================================================================= the keyboard alone, while others work */
+
+/* What a sync brings is drawn with new elements, and what Tab had reached went with the old ones: the focus fell to the
+   page, and Enter did nothing. (The small rules' walk h, which leaves the mouse alone, stopped there 3 times in 60 on a busy
+   machine, 25 Dec 2026.) So: Tab to a place, to a bus in the list and to a button of its page, each time a colleague's
+   change is drawn before Enter comes, and each time Enter does what it says. */
+async function reach(p, sel) {
+  for (let i = 0; i < 150; i++) {
+    await p.press('Tab');
+    if (await p.evaluate((s) => !!document.activeElement && document.activeElement.matches(s), sel)) return;
+  }
+  throw new Error('150 times Tab did not reach ' + sel);
+}
+const BUS = RR.R.buses.b2;
+let changes = 0;
+/* a colleague's phone: a new bus in the fleet, and another name for the model of the one that is looked at */
+async function colleague(p) {
+  const post = (where, body, token) => fetch(ORIGIN + where, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, token ? { Authorization: 'Bearer ' + token } : {}), body: json(body) }).then((r) => r.json());
+  const n = ++changes, at = Date.now() + 1, was = K.srvRec('buses', BUS);
+  const put = (id, data) => ({ store: 'buses', id, updatedAt: at, data: Object.assign({}, data, { id, updatedAt: at }) });
+  const said = await post('/push', { deviceId: 'desk-colleague', records: [put('b-kb-' + n, { regNo: 'XX00 KB 000' + n, model: 'Test Coach', status: 'active' }), put(BUS, Object.assign({}, was, { model: 'Test Model ' + n }))] },
+    (await post('/auth/login', { userId: 'u-sup', pin: K.pinOf('u-sup') })).token);
+  must(said.ok !== false && !(said.refused || []).length && K.srvRec('buses', 'b-kb-' + n), 'the server did not take the colleague\'s change: ' + json(said));
+  await p.evaluate(() => { Sync.tick(); return true; });
+}
+/* Tab, and Tab again, until `sel` is reached; then the change comes and is drawn, and only then Enter. `done` tells that
+   Enter did what it says. -> '' or what went wrong; the mouse then does it, for what comes after. */
+async function enterAfter(p, what, sel, done, arg) {
+  await reach(p, sel);
+  await p.evaluate((s) => { document.querySelector(s).__old = 1; return true; }, sel);
+  await colleague(p);
+  await waitFor(p, (s) => { const e = document.querySelector(s); return !!e && !e.__old; }, sel, 15000, what + ': the colleague\'s change was never drawn');
+  await p.press('Enter');
+  try { await waitFor(p, done, arg, 4000, ''); return ''; }
+  catch (e) {
+    const on = await p.evaluate(() => { const a = document.activeElement; return a ? a.tagName + '.' + a.className : 'nothing'; });
+    await p.click(sel);
+    await waitFor(p, done, arg, 8000, what + ' does not open with the mouse either');
+    return what + ': Enter did nothing; the focus is on ' + on;
+  }
+}
+const inPane = (n) => { const d = document.querySelector('.dk-detail .dk-d'); return !!d && d.getAttribute('data-sheet') === n; };
+const onTop = (n) => { const all = document.querySelectorAll('.k-sheet'), d = all[all.length - 1]; return !!d && d.getAttribute('data-sheet') === n; };
+
+check('Keyboard, desk 1366x768: what Tab has reached is still reached when a colleague\'s change has been drawn: a place, a bus in the list and a button of its page open on Enter; after a click on a place the arrows move in its list', async (t) => {
+  const p = t.p, wrong = [];
+  wrong.push(await enterAfter(p, 'Buses in the sidebar', '.dk-side [data-act="dkGo"][data-args="buses"]', () => { const o = document.querySelector('.dk-item.on'); return !!o && o.getAttribute('data-args') === 'buses' && !!document.querySelector('.dk-list [data-act="n4Bus"]'); }));
+  wrong.push(await enterAfter(p, 'a bus in the list', '.dk-list [data-act="n4Bus"][data-args="' + BUS + '"]', inPane, 'bus'));
+  wrong.push(await enterAfter(p, 'New job card on its page', '.dk-detail [data-act="n4NewJob"]', inPane, 'newJob'));
+  must(!wrong.join(''), wrong.filter(Boolean).join('\n'));
+
+  /* A click leaves a focus that nobody sees. It is not kept: with it on the place that was clicked, the arrows, which are
+     for the list, would do nothing. */
+  const people = '.dk-side [data-act="dkGo"][data-args="people"]', buses = '.dk-side [data-act="dkGo"][data-args="buses"]';
+  await p.click(people);
+  await p.waitForSelector('.dk-list [data-act="n4Person"]');
+  await p.evaluate((s) => { document.querySelector(s).__old = 1; return true; }, buses);
+  await colleague(p);
+  await waitFor(p, (s) => !document.querySelector(s).__old, buses, 15000, 'the colleague\'s change was never drawn');
+  await p.press('ArrowDown');
+  await waitFor(p, () => !!document.querySelector('.dk-list .dk-sel'), null, 4000, 'People was clicked, and Down chooses nothing in its list');
+  noErrors(t);
+});
+
+/* With a row chosen every Enter in the list led into the pane, also on another row and on the buttons over the list. */
+check('Keyboard, desk 1366x768: a place chosen with Enter leads into its list; the arrows choose a bus and Enter goes into its page; with a bus open Enter on another bus opens that one, and on Add bus the new bus', async (t) => {
+  const p = t.p;
+  const at = () => p.evaluate(() => { const a = document.activeElement; return { act: a.getAttribute('data-act'), args: a.getAttribute('data-args'), list: a.classList.contains('dk-list-body'), pane: !!a.closest('.dk-detail'), row: !!a.closest('.dk-list') && a.classList.contains('dk-sel') }; });
+  const chosen = async (n, why) => {
+    await waitFor(p, (i) => { const r = document.querySelectorAll('.dk-list [data-act="n4Bus"]'), d = document.querySelector('.dk-detail .dk-d'); return !!r[i] && r[i].classList.contains('dk-sel') && !!d && d.getAttribute('data-sheet') === 'bus'; }, n, 5000,
+      async () => why + ': ' + json(await desk(p)) + ', the focus ' + json(await at()));
+    return p.evaluate((i) => document.querySelectorAll('.dk-list [data-act="n4Bus"]')[i].getAttribute('data-args'), n);
+  };
+  await reach(p, '.dk-side [data-act="dkGo"][data-args="buses"]');
+  await p.press('Enter');
+  await waitFor(p, () => document.querySelectorAll('.dk-list [data-act="n4Bus"]').length > 3, null, 8000, 'Enter on Buses did not open them');
+  must((await at()).list, 'Buses was chosen with Enter, and the focus is not on its list: ' + json(await at()));
+  /* past what stands over the buses: On time, the map */
+  for (let i = 0; i < 6 && !(await p.evaluate(() => document.querySelector('.dk-list [data-act="n4Bus"]').classList.contains('dk-sel'))); i++) { await p.press('ArrowDown'); await sleep(250); }
+  await chosen(0, 'Down does not come to the first bus');
+  await p.press('ArrowDown');
+  await chosen(1, 'Down again does not choose the second');
+  await p.press('Enter');
+  must((await at()).pane, 'Enter on a chosen bus did not go into its page: ' + json(await at()));
+
+  await p.click('.dk-list [data-act="n4Bus"]');          // the first one open again, by the mouse
+  await chosen(0, 'a click does not open the first bus');
+  await p.press('Tab');
+  must((await at()).act === 'n4Bus' && !(await at()).row, 'Tab after a click on a bus is not on the next one: ' + json(await at()));
+  await p.press('Enter');
+  const second = await chosen(1, 'with a bus open, Enter on the next one does not open it');
+  must((await at()).args === second && (await at()).row, 'the focus left the bus that was opened: ' + json(await at()));
+  await p.press('ArrowDown');
+  const third = await chosen(2, 'Down from the bus that has the focus does not choose the next');
+  must((await at()).args === third, 'the arrows chose the next bus and left the focus behind: ' + json(await at()));
+  await p.press('Enter');
+  must((await at()).pane, 'Enter on the bus that is chosen and has the focus did not go into its page: ' + json(await at()));
+
+  await reach(p, '.dk-list [data-args*="busAdd"]');
+  await p.press('Enter');
+  await waitFor(p, () => { const d = document.querySelector('.dk-detail .dk-d'); return !!d && d.getAttribute('data-sheet') === 'busAdd'; }, null, 5000, async () => 'with a bus open, Enter on Add bus does not open it: ' + json(await desk(p)) + ', the focus ' + json(await at()));
+  noErrors(t);
+});
+
+/* The same in a window too narrow for the desk, where the app is drawn as on a phone: its tabs, its screen, its sheets. */
+check('Keyboard, a window of 1000x700: a tab, a bus on the screen and a button of its sheet open on Enter when a colleague\'s change has been drawn', async (t) => {
+  const p = t.p, wrong = [];
+  wrong.push(await enterAfter(p, 'the Fleet tab', '[data-act="tab"][data-args="fleet"]', () => !!document.querySelector('#screen [data-act="n4Bus"]')));
+  wrong.push(await enterAfter(p, 'a bus on the screen', '#screen [data-act="n4Bus"][data-args="' + BUS + '"]', onTop, 'bus'));
+  wrong.push(await enterAfter(p, 'New job card on its sheet', '.k-sheet [data-act="n4NewJob"]', onTop, 'newJob'));
+  must(!wrong.join(''), wrong.filter(Boolean).join('\n'));
+  noErrors(t);
+}, { width: 1000, height: 700 });
+
 /* ================================================================= the run */
 
 async function main() {
@@ -300,7 +417,7 @@ async function main() {
     for (const c of CHECKS.filter((x) => !process.env.NEXTDESK_ONLY || new RegExp(process.env.NEXTDESK_ONLY).test(x.name))) {
       let t = null;
       try {
-        t = await fresh('u-sup');
+        t = await fresh('u-sup', c.size);
         await c.fn(t);
         console.log('  ok  ' + c.name);
       } catch (e) {
