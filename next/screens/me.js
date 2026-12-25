@@ -383,9 +383,9 @@ var NextMe = (function (root) {
   /* The tick "not safe to drive": a row that is on or off, with a check mark when on. */
   function unsafeHtml(on) {
     var K = root.Kit;
-    return '<div class="k-group" id="me-unsafe">' + K.row({ act: 'meUnsafe', title: W.t('meUnsafe'), sub: W.t('meUnsafeSub'),
+    return '<div id="me-unsafe"><div class="ct-gap"></div><div class="k-group">' + K.row({ act: 'meUnsafe', title: W.t('meUnsafe'), sub: W.t('meUnsafeSub'),
       right: { html: on ? '<span class="ct-red">' + Icon('check', 20) + '</span>' : '' } })
-      .replace('<button ', '<button aria-pressed="' + !!on + '" ') + '</div>';
+      .replace('<button ', '<button aria-pressed="' + !!on + '" ') + '</div></div>';
   }
 
   function reportBody(st, ctx, cache) {

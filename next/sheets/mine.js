@@ -160,8 +160,8 @@ var NextMine = (function (root) {
     var trip = [from && to ? W.t('btLeg', [from, to]) : from || to, text(r.regNo)].filter(function (x) { return !!x; }).join(' · ');
     return '<div class="n4-card n4-rv"><div class="n4-rv-h">' + (typeof r.stars === 'number' ? starsHtml(r.stars) : '<span></span>') +
       '<span class="n4-rv-w">' + esc(dayText(r.date)) + '</span></div>' +
-      (trip ? '<p class="k-foot">' + esc(trip) + '</p>' : '') +
-      (said ? '<p class="n4-rv-t">\u201c' + esc(said) + '\u201d</p>' : '<p class="k-foot">' + esc(W.t('miNoWords')) + '</p>') + '</div>';
+      (trip ? '<div class="n4-rv-w">' + esc(trip) + '</div>' : '') +
+      (said ? '<p class="n4-rv-t">\u201c' + esc(said) + '\u201d</p>' : '<p class="n4-rv-t"><span class="k-muted">' + esc(W.t('miNoWords')) + '</span></p>') + '</div>';
   }
 
   function reviewsSpec(args, ctx) {
