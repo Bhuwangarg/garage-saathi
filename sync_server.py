@@ -2476,7 +2476,10 @@ def _crew_review_index(c):
            int(now_ms() // 86400000))
     if _CREW_RV_MEMO["key"] != key:
         rows = {st: [] for st in _CREW_RV_STORES}
-        for st, raw in c.execute("SELECT store, data FROM records WHERE store IN (%s)" % inlist).fetchall():
+        # Of the reviews, and of what Claude read in them, those of the days shown: they are most of what comes, and all of
+        # them came again after any save of a bus, a duty or a gate check. A review is written after its journey.
+        for st, raw in c.execute("SELECT store, data FROM records WHERE store IN (%s) AND (store NOT IN ('rbreviews','rbreviewai')"
+                                 " OR updatedAt>=?)" % inlist, (now_ms() - (CREW_REVIEW_DAYS + 1) * 86400000,)).fetchall():
             try:
                 d = json.loads(raw)
             except Exception:
