@@ -166,6 +166,7 @@ var NextCounter = (function (root) {
 
     ctFindBill: { en: 'Search supplier, item or bill number', hi: 'सप्लायर, सामान या बिल नंबर खोजें' },
     ctUnpaid: { en: 'Unpaid', hi: 'बाकी' },
+    ctPay: { en: 'Payment', hi: 'भुगतान' },
     ctPaid: { en: 'Paid', hi: 'चुकाया' },
     ctBillLine: { en: 'Bill {0} · {1}', hi: 'बिल {0} · {1}' },
     ctBillNoNumber: { en: 'No bill number · {0}', hi: 'बिल नंबर नहीं · {0}' },
@@ -1803,7 +1804,7 @@ var NextCounter = (function (root) {
     rows.push(r(W.t('ctBillNo'), word(b.billNo) || '–'));
     rows.push(r(W.t('ctDate'), dateName(b.at) || '–'));
     rows.push(r(W.t('ctTotal'), billSum(b)));
-    rows.push(K.row({ title: paid ? W.t('ctPaid') : W.t('ctUnpaid'), right: { html: K.badge(W.t(paid ? 'ctPaid' : 'ctUnpaid'), paid ? 'green' : 'orange') } }));
+    rows.push(K.row({ title: W.t('ctPay'), right: { html: K.badge(W.t(paid ? 'ctPaid' : 'ctUnpaid'), paid ? 'green' : 'orange') } }));
     return (b.billPhoto ? '<div class="ct-bill-photo"><img class="ct-bill-img" alt="" src="' + pic(b.billPhoto) + '"></div>' : '') +
       K.group({ rows: rows }) +
       (!paid && ctx.can('markPaid') ? '<div class="ct-more">' + K.button({ label: W.t('ctMarkPaid'), kind: 'secondary', act: 'ctMarkPaid', control: 'bill-markpaid' }) + '</div>' : '');
