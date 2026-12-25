@@ -69,6 +69,7 @@ global.NextMoney = M;
 const F = require(path.join(NEXT, 'screens', 'fleet.js'));
 global.NextFleet = F;
 
+global.NextChallan = require(path.join(NEXT, 'sheets', 'challan.js'));       // the plates Money matches by
 global.NextBreakdown = require(path.join(NEXT, 'sheets', 'breakdown.js'));      // the words of what failed (parity UI 11.4)
 
 const DAY = 86400000, HOUR = 3600000;
@@ -646,7 +647,6 @@ test('the bus sheet\'s jobs are headed History and the Fuel list Fill history, i
 test('the bus sheet has Challans for who may see them, checked or not, and "Check now" for the owner alone', () => {
   const cache = fixture();
   const was = global.S.cache;
-  global.NextChallan = require(path.join(NEXT, 'sheets', 'challan.js'));
   global.S.cache = cache;
   try {
     ['owner', 'supervisor', 'office', 'crewmanager'].forEach((role) => {
@@ -654,7 +654,7 @@ test('the bus sheet has Challans for who may see them, checked or not, and "Chec
       assert.strictEqual(/>Challans</.test(body), role === 'owner' || role === 'supervisor', role);
       assert.strictEqual(/data-control="bus-challan-check"/.test(body), role === 'owner', role);
     });
-  } finally { delete global.NextChallan; global.S.cache = was; }
+  } finally { global.S.cache = was; }
 });
 
 test('the person sheet hides papers from a login without manageDrivers, and draws no NaN', () => {
@@ -690,6 +690,18 @@ test('a licence expiry stored as milliseconds (the old app, crewDoc) shows Expir
   assert.ok(/Expired/.test(lic(String(NOW - 5 * DAY))), 'a past number as text is Expired');
   assert.ok(/Expired/.test(lic('2020-01-01')), 'a past date string is Expired');
   assert.ok(!/Expired/.test(lic(NOW + 300 * DAY)) && /300 days|in 300/i.test(lic(NOW + 300 * DAY)), 'a future number shows the days left');
+});
+
+test('Money\'s Challans finds the bus of a padded plate however the bus record writes it, and the row opens it', () => {
+  const cache = fixture();
+  cache.buses = cache.buses.concat([{ id: 'b-pad', regNo: 'MP44ZD471', status: 'active' }]);
+  cache.challans = [{ id: 'MP44ZD0471', rc: 'MP44ZD0471', pendingCount: 1, pendingFine: 500 }];
+  const was = global.S.cache;
+  global.S.cache = cache;
+  try {
+    const body = reg.sheets.n4Challans({}, ctxOf('owner', cache)).body;
+    assert.ok(/data-act="n4Bus"[^>]*data-args="b-pad"/.test(body) && body.indexOf('MP44ZD471') >= 0, body);
+  } finally { global.S.cache = was; }
 });
 
 test('money category sheet lists the records of that category and its total is the category figure', () => {

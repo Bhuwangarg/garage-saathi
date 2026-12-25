@@ -469,12 +469,13 @@ var NextMoney = (function (root) {
 
   function challansSpec(args, ctx) {
     var K = Kt(), u = T(), cache = u.cacheNow();
-    var byReg = {};
-    (list(cache.buses) || []).forEach(function (b) { if (live(b)) byReg[String(b.regNo || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase()] = b; });
+    /* matched as the bus's own sheet matches them: a result carries the padded plate, a bus record often not */
+    var byReg = {}, plate = root.NextChallan.plate;
+    (list(cache.buses) || []).forEach(function (b) { if (live(b)) byReg[plate(b.regNo)] = b; });
     var rows = (list(cache.challans) || []).filter(function (c) { return live(c) && c.pendingCount > 0; })
       .sort(function (a, b) { return (b.pendingFine || 0) - (a.pendingFine || 0); })
       .map(function (c) {
-        var b = byReg[String(c.rc || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase()];
+        var b = byReg[plate(c.rc)];
         return K.row({
           act: b ? 'n4Bus' : undefined, args: b ? String(b.id) : undefined, title: String((b && b.regNo) || c.rc),
           sub: c.pendingCount === 1 ? W.t('n4IChallanOne') : W.t('n4IChallanN', [c.pendingCount]),

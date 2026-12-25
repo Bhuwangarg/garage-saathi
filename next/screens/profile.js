@@ -116,7 +116,7 @@ var Profile = (function (root) {
     pfRecPolicy: { en: 'Insurance policy', hi: 'बीमा पॉलिसी' },
     pfRecClaimNote: { en: 'Note on a claim', hi: 'क्लेम पर नोट' },
     pfWhyBackReason: { en: 'Say why the job goes back, then send it.', hi: 'जॉब वापस क्यों जा रहा है, यह लिखकर भेजें।' },
-    pfWhyAwayKept: { en: 'An Inbox row is brought back, not deleted.', hi: 'Inbox की लाइन वापस लाई जाती है, हटाई नहीं जाती।' },
+    pfWhyAwayKept: { en: 'An Inbox row is brought back, not deleted.', hi: 'इनबॉक्स की लाइन वापस लाई जाती है, हटाई नहीं जाती।' },
     pfRecRoute: { en: 'Route', hi: 'रूट' },
     pfRecAlias: { en: 'redBus name', hi: 'redBus नाम' },
     pfSignOutTitle: { en: 'Sign out?', hi: 'लॉगआउट करें?' },

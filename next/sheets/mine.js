@@ -20,6 +20,7 @@ var NextMine = (function (root) {
     miUntil: { en: 'Until {0}', hi: '{0} तक' },
     miRanOut: { en: 'Ran out {0}', hi: '{0} को ख़त्म' },
     miDays: { en: '{0} days left', hi: '{0} दिन बाकी' },
+    miDayOne: { en: '1 day left', hi: '1 दिन बाकी' },
     miToday: { en: 'Last day today', hi: 'आज आख़िरी दिन' },
     miReviews: { en: 'What passengers said', hi: 'यात्रियों ने क्या कहा' },
     miNotes: { en: 'Notes for you', hi: 'आपके लिए सलाह' },
@@ -66,7 +67,7 @@ var NextMine = (function (root) {
       var left = Math.round((midnight(ms) - midnight(now)) / DAY);
       if (left < 0) o.right = { text: W.t('miRanOut', [K().day(ms)]), tone: 'red' };
       else if (left === 0) o.right = { text: W.t('miToday'), tone: 'amber' };
-      else if (left <= SOON) o.right = { text: W.t('miDays', [left]), tone: 'amber' };
+      else if (left <= SOON) o.right = { text: left === 1 ? W.t('miDayOne') : W.t('miDays', [left]), tone: 'amber' };
       else o.right = { text: W.t('miUntil', [K().day(ms)]) };
     }
     return K().row(o);

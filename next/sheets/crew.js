@@ -135,6 +135,7 @@ var NextCrew = (function (root) {
       crDocExpiredAgo: { en: 'Expired {0} days ago', hi: '{0} दिन पहले खत्म' },
       crDocEndsToday: { en: 'Ends today', hi: 'आज खत्म' },
       crDocDaysLeft: { en: '{0} days left', hi: '{0} दिन बाकी' },
+      crDocDayLeft: { en: '1 day left', hi: '1 दिन बाकी' },
       crDocAdded: { en: 'Added', hi: 'जोड़ा गया' },
       crDocOffline: { en: 'The photo shows when the phone is online.', hi: 'फ़ोन ऑनलाइन होने पर फ़ोटो दिखेगी।' },
       crOffline: { en: 'Needs a connection', hi: 'इंटरनेट चाहिए' },
@@ -930,7 +931,7 @@ var NextCrew = (function (root) {
     var exp = def.exp && cur.expiry ? asDate(cur.expiry) : null;
     if (exp) {
       var left = Math.ceil((exp.getTime() - now) / DAY);
-      rws.push(Kt.row({ title: t('crDocValidTill'), sub: left < 0 ? t('crDocExpiredAgo', [-left]) : left === 0 ? t('crDocEndsToday') : t('crDocDaysLeft', [left]),
+      rws.push(Kt.row({ title: t('crDocValidTill'), sub: left < 0 ? t('crDocExpiredAgo', [-left]) : left === 0 ? t('crDocEndsToday') : left === 1 ? t('crDocDayLeft') : t('crDocDaysLeft', [left]),
         right: { text: dayName(exp.getTime()), tone: left < 0 ? 'red' : (left <= 30 ? 'amber' : undefined) } }));
     }
     if (typeof cur.at === 'number' && isFinite(cur.at)) {

@@ -115,7 +115,10 @@ test('a paper 31 days off is not yet amber, today is the last day, and one with 
   assert.ok(text(h).includes('Police verification Last day today'), text(h));
   assert.ok(text(h).includes('Medical Not recorded'), text(h));
   assert.ok(text(t({})).includes('Licence Not recorded'));
-  assert.ok(text(t({ license: { expiry: '2026-12-08' } })).includes('Licence 1 days left'), 'a date written as text is that day here');
+  const one = text(t({ license: { expiry: '2026-12-08' } }));
+  assert.ok(one.includes('Licence 1 day left') && !one.includes('1 days left'), 'a date written as text is that day here: ' + one);
+  W.setLang('hi');
+  try { assert.ok(text(t({ license: { expiry: '2026-12-08' } })).includes('1 दिन बाकी')); } finally { W.setLang('en'); }
 });
 
 test("another person's papers are not read: with their record in the cache only one's own is shown", () => {
