@@ -64,7 +64,7 @@ def card(id, age, problem, more={}):
     put("jobcards", id, dict({"busId": "yard", "problem": problem, "priority": "medium", "type": "general", "status": "open", "assignedTo": "", "assignees": [], "beforePhotos": [], "afterPhotos": [],
         "partsUsed": [], "partRequests": [], "coreReturns": [], "createdAt": now - age * DAY, "createdBy": "u-sup"}, **more))
 for i, w in enumerate(("phone", "desk")):
-    for n in (1, 2, 3, 4, 5): card("%s-%d" % (w, n), 60 - 10 * i - n, "Card %s %d" % (w, n))
+    for n in range(1, 10): card("%s-%d" % (w, n), 60 - 10 * i - n, "Card %s %d" % (w, n))
     card("crew-" + w, 2, "Brake noise " + w)
 shut = {"status": "done", "closedAt": now - DAY, "closedBy": "u-sup", "beforePhotos": ["/uploads/old.png"] * 2, "afterPhotos": ["/uploads/old.png"] * 2, "labourHours": 1}
 card("j-done", 3, "Horn", shut)
@@ -99,6 +99,8 @@ const TOOLS = `(() => {
     if (pictures && String(v).indexOf('blob:') === 0) kept.push(() => src.set.call(this, v)); else src.set.call(this, v); } });
   const put = DB.put, open = Kit.sheet.open;
   window.__open = [];
+  window.__press = {};
+  ['pointerdown', 'pointerup'].forEach((n) => document.addEventListener(n, () => { window.__press[n] = performance.now(); }, true));
   Kit.sheet.open = function () { const h = open.apply(this, arguments); window.__open.push(h); return h; };
   DB.put = function () { if (window.__full) { window.__full = false; return Promise.reject(new Error('told to')); } return put.apply(DB, arguments); };
   window.__watch = (sel) => {
@@ -295,14 +297,22 @@ async function work(where, how, say, { person, s, pics }) {
     await p.evaluate(() => { Sync.tick(); return true; });
     return until(() => p.evaluate((x) => (S.cache.jobcards.filter((r) => r.id === x)[0] || {}).status === 'done', where + '-' + n), 5000);
   };
-  await HAND[how].down(p, await spot(p, row(2)));
-  const came = await colleague(1);
-  await sleep(300);
-  const stood = !!(await p.$(row(1)));
-  await HAND[how].up(p);
-  const right = await opened(2), after = await until(async () => !(await p.$(row(1))), 3000);
-  say(said('P5') + 'a colleague\'s change that arrives while a row is held down is drawn after its click, and that row\'s card opens', came && stood && right && after, { came, stood, right, after });
-  await shut(p);
+  /* The page waits 2 s for a press and no longer (kit.js PRESS_MS). One that this machine itself drew out to more, beside
+     other suites, says nothing about that wait: it is made again, on the next two cards, and three such are a red check. */
+  let held = {};
+  for (const n of [2, 7, 9]) {
+    await HAND[how].down(p, await spot(p, row(n)));
+    const came = await colleague(n - 1);
+    await sleep(300);
+    const stood = !!(await p.$(row(n - 1)));
+    await HAND[how].up(p);
+    const right = await opened(n), after = await until(async () => !(await p.$(row(n - 1))), 3000);
+    const ms = await p.evaluate(() => Math.round(window.__press.pointerup - window.__press.pointerdown));
+    held = { card: n, came, stood, right, after, ms };
+    await shut(p);
+    if (ms < 1700) break;
+  }
+  say(said('P5') + 'a colleague\'s change that arrives while a row is held down is drawn after its click, and that row\'s card opens', held.came && held.stood && held.right && held.after && held.ms < 1700, held);
   if (how !== 'mouse') return p;                            // a finger leaves the box as it lifts, and its click is there before the draw
   await p.type('#fl-yard-q', 'card ' + where);
   const later = await colleague(3);
