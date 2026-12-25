@@ -583,7 +583,7 @@ var NextJob = (function (root) {
 
   /* ===== The job card sheet ================================================================================= */
 
-  function jobBodyHtml(ctx, c) {
+  function jobBodyHtml(ctx, c, bad) {
     var users = ctx.rows('users'), buses = ctx.rows('buses'), parts = ctx.rows('parts'), now = ctx.now();
     var me = ctx.user, isMech = ctx.role === 'mechanic';
     var mayAsk = isMech || ctx.can('requestPart');
@@ -594,10 +594,11 @@ var NextJob = (function (root) {
     out += partsBlock(c, parts, ctx.can, mayAsk);
     if (typeof c.notes === 'string' && ptext(c.notes)) out += block(tt('flJNotes'), '<p class="fl-note">' + esc(c.notes) + '</p>');
 
-    var ph = '<p class="fl-sub">' + esc(tt('flJBefore', [photoN(c.beforePhotos)])) + '</p>' + photoGrid(c.beforePhotos, 'beforePhotos', photoCap) +
-      '<p class="fl-sub">' + esc(tt('flJAfter', [photoN(c.afterPhotos)])) + '</p>' + photoGrid(c.afterPhotos, 'afterPhotos', photoCap);
+    function badLine(field) { return bad === field ? K().picBad('fl-bad-' + field, true) : ''; }
+    var ph = '<p class="fl-sub">' + esc(tt('flJBefore', [photoN(c.beforePhotos)])) + '</p>' + photoGrid(c.beforePhotos, 'beforePhotos', photoCap) + badLine('beforePhotos') +
+      '<p class="fl-sub">' + esc(tt('flJAfter', [photoN(c.afterPhotos)])) + '</p>' + photoGrid(c.afterPhotos, 'afterPhotos', photoCap) + badLine('afterPhotos');
     if (ctx.can('outsideJob') && isOutside(c)) {
-      ph += '<p class="fl-sub">' + esc(tt('flJBill', [photoN(c.billPhotos)])) + '</p>' + photoGrid(c.billPhotos, 'billPhotos', !closed(c), BILL_MAX);
+      ph += '<p class="fl-sub">' + esc(tt('flJBill', [photoN(c.billPhotos)])) + '</p>' + photoGrid(c.billPhotos, 'billPhotos', !closed(c), BILL_MAX) + badLine('billPhotos');
     }
     out += block(isMech ? tt('flJPhotosShort') : tt('flJPhotos'), ph);
 
@@ -669,12 +670,12 @@ var NextJob = (function (root) {
     function current() { return byId(ctx.rows('jobcards'), id); }
     /* `quiet`: for a change that nobody made here. A card that says what it said is not drawn: "Signing off" stands on its
        button until that save is through, whatever else came in meanwhile. */
-    var shown = null;
+    var shown = null, picBad = '';       // the list whose last chosen file was no picture
     function paint(quiet) {
       var c = current();
       if (!c) return;
       var f = footerHtml(ctx, c), mayEdit = ctx.can('addJob') && !closed(c);
-      var now = { title: regOf(ctx.rows('buses'), c.busId), sub: c.problem || '', body: jobBodyHtml(ctx, c), foot: f ? f.html : '', n: f ? f.n : 1, edit: mayEdit };
+      var now = { title: regOf(ctx.rows('buses'), c.busId), sub: c.problem || '', body: jobBodyHtml(ctx, c, picBad), foot: f ? f.html : '', n: f ? f.n : 1, edit: mayEdit };
       if (quiet === true && shown && Object.keys(now).every(function (k) { return now[k] === shown[k]; })) return;
       shown = now;
       h.update(now.body);
@@ -777,6 +778,8 @@ var NextJob = (function (root) {
       var file = t.files[0];
       shrink(file, 900).then(function (data) {
         try { t.value = ''; } catch (e) { /* the next choice still fires */ }
+        picBad = data ? '' : field;
+        later();
         if (!data) return;
         var role = ctx.role;
         return addPhoto(id, field, data, function (row) {
@@ -1189,7 +1192,7 @@ var NextJob = (function (root) {
       bus: editing ? byId(ctx.rows('buses'), editing.busId) : given,
       problem: editing ? editing.problem || '' : String(from.problem || from.fault || ''),
       priority: editing ? editing.priority || 'medium' : (['high', 'medium', 'low'].indexOf(from.priority) >= 0 ? from.priority : 'medium'),
-      crew: [], odo: '', odoBroken: !!(given && given.odoBroken === true), photos: [], notes: editing && typeof editing.notes === 'string' ? editing.notes : ''
+      crew: [], odo: '', odoBroken: !!(given && given.odoBroken === true), photos: [], picBad: false, notes: editing && typeof editing.notes === 'string' ? editing.notes : ''
     };
     var mayMark = ctx.can('writeBusOdometer');
     /* onDone(cardId): the card this form came to, made here or the open one it offered; never called when it is closed
@@ -1227,7 +1230,7 @@ var NextJob = (function (root) {
         if (mayMark) out += '<label class="fl-switch"><input type="checkbox" id="fl-nj-broken" data-control="newjob-odobroken"' + (st.odoBroken ? ' checked' : '') + '><span>' + esc(tt('flJOdoBroken')) + '</span></label>';
         out += '<p class="fl-lab-t">' + esc(tt('flJPhotosBefore')) + '</p><div class="fl-thumbs">' +
           st.photos.map(function (p) { return '<img class="fl-thumb" src="' + pic(p) + '" alt="">'; }).join('') +
-          (st.photos.length < 2 ? '<label class="fl-add" aria-label="' + esc(tt('flJAddPhoto')) + '">' + ic('camera', 22) + '<input class="k-vh" type="file" accept="image/*" capture="environment" data-photo="before"></label>' : '') + '</div>';
+          (st.photos.length < 2 ? '<label class="fl-add" aria-label="' + esc(tt('flJAddPhoto')) + '">' + ic('camera', 22) + '<input class="k-vh" type="file" accept="image/*" capture="environment" data-photo="before"></label>' : '') + '</div>' + (st.picBad ? KT.picBad('fl-nj-bad', true) : '');
       }
       return out;
     }
@@ -1263,7 +1266,11 @@ var NextJob = (function (root) {
           var t = ev.target;
           if (t && t.id === 'fl-nj-broken') { grab(); draw(); return; }
           if (t && t.getAttribute && t.getAttribute('data-photo') && t.files && t.files[0]) {
-            shrink(t.files[0], 900).then(function (data) { if (data) { st.photos.push(data); later(); } });
+            shrink(t.files[0], 900).then(function (data) {
+              st.picBad = !data;
+              if (data) st.photos.push(data); else t.value = '';
+              later();
+            });
           }
         });
         KT.on(el, 'njPrio', function (b) { grab(); st.priority = String(b.args); draw(); });
@@ -1419,12 +1426,12 @@ var NextJob = (function (root) {
   function doneSpec(args, ctx) {
     var KT = K(), c = byId(ctx.rows('jobcards'), args && args.id);
     if (!c || !guard(c, ctx.user)) return null;
-    var id = c.id, photos = [];
+    var id = c.id, photos = [], picBad = false;
     function body() {
       return areaField('fl-dn-note', tt('flJWhatDid'), tt('flJWhatDidPh'), '', 3) +
         '<p class="fl-lab-t">' + esc(tt('flJPhotosAfter')) + '</p><div class="fl-thumbs">' +
         photos.map(function (p) { return '<img class="fl-thumb" src="' + pic(p) + '" alt="">'; }).join('') +
-        (photos.length < 2 ? '<label class="fl-add" aria-label="' + esc(tt('flJAddPhoto')) + '">' + ic('camera', 22) + '<input class="k-vh" type="file" accept="image/*" capture="environment" data-photo="after"></label>' : '') + '</div>' +
+        (photos.length < 2 ? '<label class="fl-add" aria-label="' + esc(tt('flJAddPhoto')) + '">' + ic('camera', 22) + '<input class="k-vh" type="file" accept="image/*" capture="environment" data-photo="after"></label>' : '') + '</div>' + (picBad ? KT.picBad('fl-dn-bad', true) : '') +
         '<p class="k-foot">' + esc(tt('flJPhotosNeed')) + '</p>';
     }
     return {
@@ -1442,8 +1449,8 @@ var NextJob = (function (root) {
           var t = ev.target;
           if (t && t.getAttribute && t.getAttribute('data-photo') && t.files && t.files[0]) {
             shrink(t.files[0], 900).then(function (data) {
-              if (!data) return;
-              photos.push(data);
+              picBad = !data;
+              if (data) photos.push(data); else t.value = '';
               later();
             });
           }

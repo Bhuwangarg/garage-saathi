@@ -29,6 +29,31 @@ check(TWICE, async (page) => {
   assert.strictEqual(r.photos, 1, 'one photo chosen, ' + r.photos + ' kept');
 });
 
+const BADPIC = 'a file that is no picture: it is said under the attachments, the box is emptied, and the next good one takes the line away';
+check(BADPIC, async (page) => {
+  const r = await page.evaluate(async function () {
+    H.reset('owner');
+    await H.claim('i1');
+    var good = window.NextJob.shrink;
+    async function choose() {
+      var inp = H.q('#cl-photo', H.topEl()), dt = new DataTransfer();
+      dt.items.add(new File(['x'], 'a.jpg', { type: 'image/jpeg' }));
+      inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true }));
+      await H.sleep(600);
+      var line = H.q('#cl-photo-bad', H.topEl());
+      return { said: line && !line.hidden ? line.textContent : '', box: H.q('#cl-photo', H.topEl()).value, kept: ((H.stored('i1') || {}).photos || []).length };
+    }
+    window.NextJob.shrink = function () { return Promise.resolve(''); };
+    var bad = await choose();
+    window.NextJob.shrink = good;
+    var after = await choose();
+    await H.closeAll();
+    return { bad: bad, after: after };
+  });
+  assert.deepStrictEqual(r.bad, { said: 'This picture could not be opened. Take it again.', box: '', kept: 0 });
+  assert.deepStrictEqual([r.after.said, r.after.kept], ['', 1]);
+});
+
 /* 2.1 and 9: no confirm after a save. A real choice fires `input` and then `change` (Chrome); the older checks sent only `change`. */
 const SAVED = 'a photo added, or the insurer chosen, is saved and not typed: after `input` then `change`, closing asks nothing';
 check(SAVED, async (page) => {
@@ -197,6 +222,7 @@ check(STATIC, async () => {
 
 const MUTANTS = [
   { name: 'listeners stack on a second onOpen', file: CL, from: 'if (!m[key]) {', to: 'if (true) {', red: TWICE },
+  { name: 'a file that is no picture is dropped without a word', file: CL, from: "if (!data || c.picBad) { c.picBad = !data; paint(['att']); }", to: '', red: BADPIC },
   { name: 'the photo box counts as typing', file: CL, from: 'id="cl-photo" type="file" data-k-saved', to: 'id="cl-photo" type="file"', red: SAVED },
   { name: 'the insurer select counts as typing', file: CL, from: 'id="cl-ins" data-k-saved', to: 'id="cl-ins"', red: SAVED },
   { name: 'a write does not test the capability again', file: CL, from: "if (!ok) Kt().toast(W.t('shNoOpen'));\n    return ok;", to: 'return true;', red: CAPS },

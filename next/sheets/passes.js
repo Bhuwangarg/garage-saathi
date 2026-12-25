@@ -1019,7 +1019,7 @@ var NextPasses = (function (root) {
     out += k.group({ rows: [k.field({ id: 'gp-serial-back', label: t('gpSerialRet'), stack: true, autocap: 'characters', value: st.serial })] }) + '<div class="sh-gap"></div>';
     out += '<label class="ct-slot' + (st.photo ? ' ct-slot-has' : '') + '">' +
       (st.photo ? '<img class="ct-slot-img" alt="" src="' + root.Kit.pic(st.photo) + '">' : root.Icon('camera', 28) + '<span class="ct-slot-t">' + esc(t('gpBillPhotoSlot')) + '</span>') +
-      '<input class="k-vh" id="gp-bill-photo" type="file" accept="image/*" capture="environment"></label>';
+      '<input class="k-vh" id="gp-bill-photo" type="file" accept="image/*" capture="environment"></label>' + k.picBad('gp-bill-bad', st.picBad);
     if (ctx.can('outsideJob')) {
       out += '<div class="sh-gap"></div>' + k.group({ rows: [k.field({ id: 'gp-cost', label: t('gpChargedF'), inputmode: 'numeric', unit: '₹', value: st.cost })] });
     }
@@ -1047,7 +1047,7 @@ var NextPasses = (function (root) {
     if (!pass && piece) pass = openPassOf(piece, cache.gatepasses);
     if (!pass && !piece) return { title: t('gpReceived'), detent: 'medium', body: k.empty({ icon: 'truck', title: t('gpNoOpenPass') }) };
     var send = lastSend(piece), busId = piece ? (piece.busId || (send && send.busId) || null) : null;
-    var st = { pass: pass, piece: piece, busId: busId, hid: mint('h-', ctx.now()), serial: '', cost: '', remark: '', photo: '', where: '', working: false };
+    var st = { pass: pass, piece: piece, busId: busId, hid: mint('h-', ctx.now()), serial: '', cost: '', remark: '', photo: '', picBad: false, where: '', working: false };
     var done = pass && pass.status === 'returned';
     return {
       name: 'passBack', title: t('gpReceived'), sub: pass ? t('gpPassPart', [str(pass.no), str(pass.unitName)]) : pieceTitle(piece), detent: 'large',
@@ -1071,7 +1071,12 @@ var NextPasses = (function (root) {
           if (!ev.target || ev.target.id !== 'gp-bill-photo') return;
           var file = ev.target.files && ev.target.files[0];
           if (!file) return;
-          shrink(file, 900).then(function (data) { if (data) { st.photo = data; k.afterPress(draw); } });
+          var box = ev.target;
+          shrink(file, 900).then(function (data) {
+            st.picBad = !data;
+            if (data) st.photo = data; else box.value = '';
+            k.afterPress(draw);
+          });
         });
         K().on(el, 'gpWhere', function (b) { st.where = String(b.args); foot(); });
         K().on(el, 'gpMark', function (b) {

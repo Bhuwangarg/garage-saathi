@@ -505,6 +505,12 @@ var Kit = (function () {
       '<input class="k-vh" id="' + esc(o.id) + '" type="file" accept="image/*" capture="environment"></label></div>';
   }
 
+  /* The line for a chosen file that is no picture, put under its box. A form that draws itself again says `on`; one that
+     does not takes `hidden` off the line it has. The box is emptied by whoever says it, so the same file can be chosen. */
+  function picBad(id, on) {
+    return '<p class="sh-err" id="' + esc(id) + '" role="alert"' + (on ? '' : ' hidden') + '>' + esc(t('kPicBad')) + '</p>';
+  }
+
   function dots(total, filled) {
     var s = '';
     for (var i = 0; i < total; i++) s += '<span class="k-dotp' + (i < filled ? ' on' : '') + '"></span>';
@@ -1148,7 +1154,7 @@ var Kit = (function () {
     esc: esc, on: on, afterPress: afterPress, renew: renew, said: said, header: header, search: search, group: group, row: row, badge: badge,
     segmented: segmented, chips: chips, hero: hero, tile: tile, button: button, tabbar: tabbar,
     avatar: avatar, avatarColour: avatarColour, initials: initials, pic: pic, picsAgain: picsAgain,
-    empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, setClock: setClock, otherYear: otherYear, field: field, photo: photo,
+    empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, setClock: setClock, otherYear: otherYear, field: field, photo: photo, picBad: picBad,
     dots: dots, keypad: keypad, shake: shake, picker: picker, sheet: sheet, dialog: dialog, toast: toast, note: note, typed: typed
   };
 }());

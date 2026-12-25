@@ -338,7 +338,7 @@ var NextCrew = (function (root) {
   function slotHtml(id, label, src) {
     return '<div class="cr-slot-wrap"><label class="ct-slot' + (src ? ' ct-slot-has' : '') + '">' +
       (src ? '<img class="ct-slot-img" alt="" src="' + pic(src) + '">' : root.Icon('camera', 28) + '<span class="ct-slot-t">' + esc(label) + '</span>') +
-      '<input class="k-vh" id="' + esc(id) + '" type="file" accept="image/*" capture="environment"></label></div>';
+      '<input class="k-vh" id="' + esc(id) + '" type="file" accept="image/*" capture="environment"></label>' + root.Kit.picBad(id + '-bad', false) + '</div>';
   }
   /* A second photo can be chosen while the first is still being opened. The box it was chosen in is taken off the page when
      the first is shown, so it is the slot that listens, which stays. The photo chosen last is the one that is shown, kept
@@ -347,10 +347,13 @@ var NextCrew = (function (root) {
     var inp = el.querySelector('#' + id), slot = inp && inp.parentNode, asked = 0, shown = 0;
     if (!slot) return;
     slot.addEventListener('change', function (ev) {
-      var file = ev.target.files && ev.target.files[0], mine;
+      var box = ev.target, file = box.files && box.files[0], mine;
       if (!file) return;
       mine = ++asked;
       shrink(file, max).then(function (data) {
+        var bad = el.querySelector('#' + id + '-bad');
+        if (bad && mine === asked) bad.hidden = !!data;     // about the file chosen last only, as the picture is
+        if (!data && mine === asked) box.value = '';
         if (!data || mine < shown) return;
         shown = mine;
         store.photo = data;
@@ -1173,7 +1176,7 @@ var NextCrew = (function (root) {
     findSeat();
     ensure(ctx, ['buses']);      /* the buses may not be read yet: the seat's chip and the picker need them */
     var bus = { on: seatBus ? 'seat' : '', id: seatBus ? String(seatBus.id) : null, reg: seatBus ? busReg(seatBus) : '' };
-    var photos = [], saving = false;
+    var photos = [], picBad = false, saving = false;
     function kindChips() { return Kt.chips({ id: 'crInc', on: type, items: INC_KINDS.map(function (k) { return { id: k[0], label: t(k[1]) }; }) }); }
     function busChips() {
       var items = [];
@@ -1188,7 +1191,7 @@ var NextCrew = (function (root) {
       }).join('');
       if (photos.length < INC_PHOTOS) out += '<label class="fl-add" aria-label="' + esc(t('crIncPhotoN', { n: photos.length + 1 })) + '">' + root.Icon('camera', 22) +
         '<input class="k-vh" type="file" accept="image/*" capture="environment" data-cr-photo></label>';
-      return '<div class="fl-thumbs">' + out + '</div>';
+      return '<div class="fl-thumbs">' + out + '</div>' + Kt.picBad('cr-ibad', picBad);
     }
     var body = '<div class="k-section"><h2 class="k-section-t">' + esc(t('crWhat')) + '</h2></div><div data-crinc>' + kindChips() + '</div>' +
       '<div class="k-section"><h2 class="k-section-t">' + esc(t('peIncBus')) + '</h2></div><div data-crbus>' + busChips() + '</div>' +
@@ -1235,7 +1238,9 @@ var NextCrew = (function (root) {
           var NJ = root.NextJob;
           if (!NJ || typeof NJ.shrink !== 'function') return;
           NJ.shrink(tg.files[0], 900).then(function (data) {
-            if (!data || photos.length >= INC_PHOTOS) return;
+            picBad = !data;
+            if (!data) { tg.value = ''; drawPhotos(); return; }
+            if (photos.length >= INC_PHOTOS) return;
             photos.push(data); drawPhotos();
             el.dispatchEvent(new root.Event('input', { bubbles: true }));
           });
