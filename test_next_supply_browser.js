@@ -73,7 +73,7 @@ K.run(() => launch({ dir: own }), async ({ browser, dir, check, server }) => {
   const walk = async ([where, p, bus, reg, who]) => {
     await openBus(p, reg);
     const B = pane(p, 'bus'), D = pane(p, 'breakdown');
-    check('P5 ' + where + ': the bus sheet has no breakdown in 90 days, and Log a breakdown', /Log a breakdown No breakdowns in 90 days/.test(await says(p, B)), await says(p, B));
+    check('P5 ' + where + ': the bus sheet has no breakdown in 90 days, and Log a breakdown', await shows(p, B, /Log a breakdown No breakdowns in 90 days/), await says(p, B));
     await press(p, B, 'Log a breakdown');
     await p.waitForSelector('#bd-what', { timeout: 5000 });
     check('P5 ' + where + ': which bus, and what Save waits for', new RegExp('Bus ' + reg).test(await says(p, D)) && /Save the breakdown Type what happened/.test(await says(p, D)), await says(p, D));

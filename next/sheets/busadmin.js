@@ -527,7 +527,7 @@ var NextBusAdmin = (function (root) {
     if (!bus || !def) return goneSpec(title);
     var cur = paperInForce(bus.docs, def.key);
     var exp = cur ? expiryMs(cur.expiry) : null;
-    var st = { url: (cur && text(cur.photo)) || '', shown: (cur && text(cur.photo)) || '', state: '' };
+    var st = { url: (cur && text(cur.photo)) || '', shown: (cur && text(cur.photo)) || '', state: '', bad: false };
     var body = pendingBadge('buses', bus.id) +
       K.group({
         rows: [
@@ -548,7 +548,7 @@ var NextBusAdmin = (function (root) {
           if (st.state === 'sending') return W.t('baPhotoSending');
           return null;
         }
-        function photoErr() { var p = el.querySelector('#ba-pp-err'); if (p) { p.textContent = st.state === 'failed' ? W.t('baPhotoFail') : ''; p.hidden = st.state !== 'failed'; } }
+        function photoErr() { var p = el.querySelector('#ba-pp-err'); if (p) { p.textContent = st.bad ? W.t('kPicBad') : st.state === 'failed' ? W.t('baPhotoFail') : ''; p.hidden = !p.textContent; } }
         function drawPhoto() { var b = el.querySelector('#ba-pp-ph'); if (b) b.innerHTML = slotHtml(!!st.shown, st.shown, W.t('baPaperPhoto'), 'paper'); photoErr(); paint(el, need(), busy); }
         function photoLater() { K.afterPress(drawPhoto); }      // made small, then sent: neither lands under a press
         el.addEventListener('input', function () { paint(el, need(), busy); });
@@ -557,7 +557,8 @@ var NextBusAdmin = (function (root) {
           if (!t || !t.getAttribute || t.getAttribute('data-ba-photo') !== 'paper' || !t.files || !t.files[0]) return;
           /* made small as the old app makes a document (1400 px), sent at once, its link kept (v2 takePaperPhoto) */
           shrink(t.files[0], 1400).then(function (data) {
-            if (!data) return null;
+            st.bad = !data;       // its own flag: an upload of the earlier picture may still be on its way
+            if (!data) { t.value = ''; photoLater(); return null; }
             st.shown = data; st.state = 'sending'; photoLater();
             return Promise.resolve(root.Sync && typeof root.Sync.uploadPhoto === 'function' ? root.Sync.uploadPhoto(data) : '').then(function (url) { return url; }, function () { return ''; });
           }).then(function (url) {
@@ -747,7 +748,7 @@ var NextBusAdmin = (function (root) {
     var vendors = distinct(rowsOf(ctx, 'vendors').map(function (x) { return x.name; })
       .concat(rowsOf(ctx, 'jobcards').map(function (j) { return j.externalVendor; }))
       .concat(rowsOf(ctx, 'gatepasses').map(function (g) { return g.vendorName; })), 60);
-    var st = { before: '', after: '', bill: '' };
+    var st = { before: '', after: '', bill: '' }, bad = false;
     function photosHtml(asBill) {
       var tk = W.t('kitTakePhoto');
       function cell(label, key) {
@@ -756,8 +757,9 @@ var NextBusAdmin = (function (root) {
           ? '<label class="ba-ph"><img class="fl-thumb" alt="" src="' + pic(st[key]) + '">' + inp + '</label>'
           : '<label class="fl-add" aria-label="' + esc(tk) + '">' + root.Icon('camera', 22) + inp + '</label>') + '</div>';
       }
-      if (asBill) return slotHtml(!!st.bill, st.bill, W.t('baBill'), 'bill');
-      return '<div class="fl-thumbs">' + cell(W.t('baBefore'), 'before') + cell(W.t('baAfter'), 'after') + '</div>';
+      var line = root.Kit.picBad('ba-sv-bad', bad);
+      if (asBill) return slotHtml(!!st.bill, st.bill, W.t('baBill'), 'bill') + line;
+      return '<div class="fl-thumbs">' + cell(W.t('baBefore'), 'before') + cell(W.t('baAfter'), 'after') + '</div>' + line;
     }
     var body = K.group({
         rows: [K.field({ id: 'ba-sv-date', label: W.t('baDate'), type: 'date', value: today })].concat(asks
@@ -799,7 +801,11 @@ var NextBusAdmin = (function (root) {
         el.addEventListener('change', function (ev) {
           var t = ev.target, key = t && t.getAttribute ? t.getAttribute('data-ba-photo') : null;
           if (!key || !t.files || !t.files[0]) return;
-          shrink(t.files[0], 900).then(function (data) { if (data) { st[key] = data; K.afterPress(function () { drawPhotos(); paint(el, need(), busy); }); } });
+          shrink(t.files[0], 900).then(function (data) {
+            bad = !data;
+            if (data) st[key] = data; else t.value = '';
+            K.afterPress(function () { drawPhotos(); paint(el, need(), busy); });
+          });
         });
         K.on(el, 'baSave', function (b) {
           if (busy) return;

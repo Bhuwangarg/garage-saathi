@@ -941,7 +941,9 @@ test('a count session is scoped to one category, not 2,384 parts', () => {
   assert(rowCount(html) < 50, 'a count session drew the whole catalogue');
 });
 
-test('saving a count writes audits FIRST, then the corrected parts, then one append-only ledger row each', async () => {
+/* CHANGED ON PURPOSE (small rules R6a): the server sets a count by its ledger row and no longer reads the number off the
+ * part, so the row comes before the part, and where the store can write them together none is saved without the others. */
+test('saving a count writes audits FIRST, then one append-only ledger row each, then the corrected parts', async () => {
   const l = asRole('u-store');
   l.win.Store.tab('store', 'counts');
   l.win.Store._session({ mode: 'blind', scope: { kind: 'category', value: 'Filters' },
@@ -949,16 +951,60 @@ test('saving a count writes audits FIRST, then the corrected parts, then one app
   await l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stSaveCount' } }),
                               preventDefault: function () {} });
   await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(l.db.order(), ['audits', 'parts', 'ledger'],
+  assert.deepEqual(l.db.order(), ['audits', 'ledger', 'parts'],
     'the audit row is not written first, so an interruption leaves corrected stock with nothing to explain it');
   const a = l.db.puts[0].obj;
   assert.strictEqual(a.mode, 'blind');
   assert.strictEqual(a.lines.length, 2, 'a line nobody counted was written as a count');
   assert.strictEqual(a.shrinkValue, 820, 'the shortfall value is wrong: ' + a.shrinkValue);
   assert.strictEqual(a.foundValue, 0);
-  assert.strictEqual(l.db.puts[1].obj.qty, 1, 'the counted figure did not reach the book');
-  assert.strictEqual(l.db.puts[2].obj.reason, 'Audit shortfall (shrinkage)');
-  assert.strictEqual(l.db.puts[2].obj.type, 'out');
+  assert.strictEqual(l.db.puts[2].obj.qty, 1, 'the counted figure did not reach the book');
+  assert.strictEqual(l.db.puts[1].obj.reason, 'Audit shortfall (shrinkage)');
+  assert.strictEqual(l.db.puts[1].obj.type, 'out');
+});
+
+test('a count and a delivery are each ONE write of all their records, the stock lines before the parts, and one that fails keeps what was typed', async () => {
+  const press = async (l, act) => {
+    await l.win.Store.onClick({ target: target({ attrs: { 'data-act': act } }), preventDefault: function () {} });
+    await new Promise((r) => setTimeout(r, 20));
+  };
+  const together = (l, fails) => {
+    const calls = [];
+    l.db.putMany = async (entries) => { calls.push(entries.map((e) => [e.store, JSON.parse(JSON.stringify(e.obj))])); if (fails) throw new Error('disk'); };
+    return calls;
+  };
+  const session = () => ({ mode: 'blind', scope: { kind: 'category', value: 'Filters' }, typed: { 'p-low': '1', 'p-ok': '9' } });
+  const draft = () => ({ supplier: 'NEW TYRE CO', billNo: 'MT-993', total: 1300, model: '', paid: 'pending', lines: [
+    { key: 'k1', partId: 'p-ok', qty: 2, rate: 650 }, { key: 'k2', newName: 'Test Hose', qty: 3, rate: '' }, { key: 'k3', partId: 'p-ok', qty: 1, rate: 700 },
+    { key: 'k4', newName: 'Test Clip', qty: 0.4, rate: 5 }] });
+  const l = asRole('u-store');
+  l.win.Store.tab('store', 'counts');
+  l.win.Store._session(session());
+  let calls = together(l);
+  await press(l, 'stSaveCount');
+  assert.deepEqual(calls.map((c) => c.map((e) => e[0])), [['audits', 'ledger', 'parts']], 'the count: ' + JSON.stringify(calls));
+  assert.deepEqual(l.db.puts, [], 'and nothing beside it');
+  l.win.Store._receive({ photos: [], reading: false, draft: draft() });
+  calls = together(l);
+  await press(l, 'stReceiveSave');
+  assert.strictEqual(calls.length, 1, JSON.stringify(l.toasts));
+  assert.deepEqual(calls[0].map((e) => e[0]), ['ledger', 'ledger', 'ledger', 'vendors', 'purchases', 'parts', 'parts', 'parts']);
+  assert.deepEqual(l.db.puts, [], 'and nothing beside it');
+  /* what each line cost, said on the line: nothing typed is said too, or the server takes the line for one of an older app */
+  assert.deepEqual(calls[0].slice(0, 3).map((e) => e[1].rate), [650, 0, 700]);
+  assert.strictEqual(calls[0][0][1].partId, 'p-ok');
+  assert.deepEqual(calls[0].slice(5).map((e) => [e[1].name, e[1].qty]).filter((x) => /^Test/.test(x[0])), [['Test Hose', 3], ['Test Clip', 0]],
+    'a part made on the bill is one record, its first stock on it, and it is made with none on it too');
+  /* it did not go through: nothing is on this device, so everything typed is still on the sheet */
+  l.win.Store.tab('store', 'counts');
+  l.win.Store._session(session());
+  together(l, true);
+  await press(l, 'stSaveCount');
+  l.win.Store._receive({ photos: [], reading: false, draft: draft() });
+  await press(l, 'stReceiveSave');
+  assert.deepEqual(l.toasts.slice(-2).map((t) => [t.text, t.kind]), [['Not saved. Try again.', 'bad'], ['Not saved. Try again.', 'bad']]);
+  assert(l.win.Store._receive().draft.lines.length === 4 && l.win.Store._session().typed['p-low'] === '1', 'what was typed is gone');
+  assert.deepEqual(l.db.puts, []);
 });
 
 test('Save count asks for the consequence in words first, and a refused confirmation writes nothing', async () => {

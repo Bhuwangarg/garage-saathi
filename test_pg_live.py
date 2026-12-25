@@ -1100,7 +1100,7 @@ try:
         for sv in srvs:
             sv.stop()
 
-    print("\nOne supplier. The same new supplier sent to two containers at once")
+    print("\nOne supplier. The same new supplier sent to two containers at once, each with a bill of its own")
     name, url = scratch_db("supplier")
     srvs = [Server(url) for _ in range(2)]
     try:
@@ -1110,8 +1110,10 @@ try:
 
             def type_it(i, n=n, go=go, got=got, what=what):
                 one = {"name": (what, " " + what.upper() + " ")[i], "phone": ("", "9000000001")[i], "gstin": "", "city": ("Jaipur", "")[i]}
+                bill = {"supplier": one["name"], "vendorId": "v-%d-%d" % (n, i), "amount": 100, "lines": [], "paymentStatus": "pending"}
                 go.wait()
-                got[i] = srvs[i].push(toks[i], [rec("vendors", "v-%d-%d" % (n, i), one, int(time.time() * 1000))])
+                got[i] = srvs[i].push(toks[i], [rec("purchases", "pb-%d-%d" % (n, i), bill, int(time.time() * 1000)),
+                                                rec("vendors", "v-%d-%d" % (n, i), one, int(time.time() * 1000))][::(1, -1)[n % 2]])
             ths = [threading.Thread(target=type_it, args=(i,)) for i in range(2)]
             for t in ths:
                 t.start()
@@ -1120,11 +1122,15 @@ try:
             with psycopg.connect(url) as c:
                 both = [json.loads(r[0]) for r in c.execute(
                     "SELECT data FROM records WHERE store='vendors' AND id LIKE %s", ("v-%d-%%" % n,)).fetchall()]
+                bills = [json.loads(r[0])["vendorId"] for r in c.execute(
+                    "SELECT data FROM records WHERE store='purchases' AND id LIKE %s", ("pb-%d-%%" % n,)).fetchall()]
             one, fold = [v for v in both if not v.get("_deleted")], [v for v in both if v.get("_deleted")]
             check("%d. both are taken, there is one supplier with what either knew, and the other says which it is" % (n + 1),
-                  all(got[i][0] == 200 and got[i][1]["applied"] == 1 for i in got) and len(one) == len(fold) == 1
+                  all(got[i][0] == 200 and got[i][1]["applied"] == 2 for i in got) and len(one) == len(fold) == 1
                   and (one[0]["phone"], one[0]["city"]) == ("9000000001", "Jaipur") and fold[0]["sameAs"] == one[0]["id"],
                   "%s %s" % (got, both))
+            check("   and both bills are that one's, %s its supplier" % ("sent before", "sent after")[n % 2],
+                  len(one) == 1 and bills == [one[0]["id"]] * 2, "%s %s" % (bills, both))
     finally:
         for sv in srvs:
             sv.stop()
@@ -1401,6 +1407,28 @@ try:
               and book()[0] == 5 and book()[1][-1] == (6, 5, True), "%s %s" % (counted, book()))
         alone = a.push(one, took(3, 0, 5)[:1])
         check("a stock line without its part moves it all the same", alone[0] == 200 and book()[0] == 2, "%s %s" % (alone, book()))
+
+        def hose():
+            with psycopg.connect(url) as c:
+                part = json.loads(c.execute("SELECT data FROM records WHERE store='parts' AND id='p-hose'").fetchone()[0])
+            return part["qty"], part["unitCost"]
+        assert a.push(sup, [rec("parts", "p-hose", {"name": "Hose", "qty": 10, "unitCost": 100}, t0)])[0] == 200
+        out = {}
+        going = [threading.Thread(target=lambda k=k, srv=srv, tok=tok, r=r: out.update({k: srv.push(tok, r)}))
+                 for k, srv, tok, r in (("A", a, one, took(10, 20, 11, "in", "p-hose", rate=200)), ("B", b, sup, took(20, 30, 12, "in", "p-hose", rate=250)))]
+        for th in going:
+            th.start()
+        for th in going:
+            th.join()
+        check("two phones each book a delivery of one part, at the same moment: both are on the shelf, and both prices in what one costs",
+              all(v[0] == 200 and not v[1]["refused"] for v in out.values()) and hose() == (40, 200), "%s %s" % (out, hose()))
+        at = int(time.time() * 1000)
+        old = b.push(sup, [rec("audits", "au-1", {"at": at, "by": "x", "lines": [{"partId": "p-hose", "system": 40, "counted": 37, "variance": -3}]}, at),
+                           rec("parts", "p-hose", {"name": "Hose", "qty": 37, "unitCost": 200}, at + 1),
+                           rec("ledger", "l-old", {"partId": "p-hose", "type": "out", "qty": 3, "jobId": None, "by": "x", "at": at + 2}, at + 2)])
+        late = a.push(one, took(2, 38, 15, pid="p-hose")[:1])
+        check("a phone from before the lines counts 37, and two taken before that arrive after it: 37", old[0] == late[0] == 200
+              and not old[1]["refused"] and not late[1]["refused"] and hose() == (37, 200), "%s %s %s" % (old, late, hose()))
 
         print("\nThe last stop of a route taken off and another added, through two containers at once (test_route_stops.py has the table)")
         boss = b.login("u-owner")

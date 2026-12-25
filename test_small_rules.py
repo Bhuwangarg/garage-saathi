@@ -3,8 +3,9 @@
 
 R1   a supplier's bill is marked paid by the owner and the supervisors; the storekeeper enters it, unpaid.
 R2   a person changes their own PIN with the one they use now; a wrong one counts as a wrong sign-in.
+R3   a report its driver took back is answered all the same by a job card made from it on a phone that had not heard.
 R4   a bus's own reading is put down by the owner alone, who says which number was wrong.
-R6b  the same new supplier typed on two phones is one supplier.
+R6b  the same new supplier typed on two phones is one supplier, and its bills go with it.
 
 Drives push() against a throwaway SQLite file and, where a sign-in is part of it, a real server on loopback on a
 port the OS picks. PINs are made up for the run and never printed.
@@ -223,6 +224,22 @@ check("  ...the day of the reading and what was wrong stay with it",
 r = push(OWNER, rec("buses", dict(before, company="Test E", odometerAt=fixed["odometerAt"] + 60000)))
 check("  ...and again after that, from a phone whose clock is a minute ahead: neither the number nor its day",
       landed(r) and reads("b-5") == (125000, 124000) and row("buses", "b-5")[0]["odometerAt"] == fixed["odometerAt"], r)
+bus("b-6")
+first = row("buses", "b-6")[0]                        # the oldest app from before both corrections, and from between them
+edit(OWNER, "buses", "b-6", right(WRONG, 215000, 214000, SVC))
+between = row("buses", "b-6")[0]
+edit(OWNER, "buses", "b-6", right(215000, 125000, 124000, 214000))
+for held, how in ((first, "the first wrong number"), (between, "the one put in its place")):
+    r = push(SUP, rec("buses", dict(held, company="Test F")))
+    check("corrected twice, and the oldest app sends the bus whole with %s: it does not come back" % how,
+          landed(r) and reads("b-6") == (125000, 124000) and row("buses", "b-6")[0]["company"] == "Test F", [r, row("buses", "b-6")[0]])
+was = row("buses", "b-6")
+r = push(SUP, rec("buses", dict(was[0], odoWrong={}), base=was[1], touched=["odoWrong"]))
+check("  ...and no phone writes which numbers were wrong", landed(r) and row("buses", "b-6")[0].get("odoWrong") == was[0].get("odoWrong"), [r, row("buses", "b-6")[0]])
+c = S.db()
+said = [json.loads(x[0]) for x in c.execute("SELECT fields FROM changelog WHERE recid='b-6'").fetchall()]
+c.close()
+check("  ...nor is that in the change log", said and not any("odoWrong" in x for x in said), said)
 r = push(SUP, rec("buses", dict(before, odometer=125400, lastServiceOdo=None)))
 check("a right, higher reading from it lands", landed(r) and reads("b-5") == (125400, 124000), reads("b-5"))
 r = push(SUP, rec("buses", dict(row("buses", "b-5")[0], odoFix={"was": 125400, "svcWas": None, "at": 1})))
@@ -270,8 +287,8 @@ check("  ...the second is stored as deleted, and says which one it is",
       and got["_deleted"] is True, got)
 check("  ...above the stamp it came with, so its phone takes it", at > first_b["updatedAt"] and got["updatedAt"] == at, [at, first_b["updatedAt"]])
 v, v_at, v_rev = row("vendors", "v-a")
-check("  ...and what only it knew is on the first, which keeps what it had",
-      (v["phone"], v["gstin"], v["city"], v["notes"]) == ("9000000011", b["gstin"], "Jaipur", b["notes"]), v)
+check("  ...and what only it knew is on the first, which keeps what it had; the number that is another is in the notes",
+      (v["phone"], v["gstin"], v["city"], v["notes"]) == ("9000000011", b["gstin"], "Jaipur", b["notes"] + " \u00b7 9000000022"), v)
 check("  ...with a new stamp and a new place in the pull, so every phone hears it", v["updatedAt"] == v_at > a["createdAt"]
       and v_rev > 0 and any(x["id"] == "v-a" and x["data"]["gstin"] == b["gstin"] for x in S.pull(v_rev - 1, actor=STORE)["records"]))
 c = S.db()
@@ -287,8 +304,10 @@ for how, again in (("the same request", first_b), ("a second sending of it", sen
     check("sent again after a lost answer, %s: taken, and nothing is stored" % how,
           landed(r) and (row("vendors", "v-a"), row("vendors", "v-b")) == was, r)
 r = push(STORE2, rec("vendors", dict(b, phone="9000000033")))
+v = row("vendors", "v-a")[0]
 check("changed again on that phone before it heard: folded again, above the later stamp", landed(r)
-      and row("vendors", "v-b")[1] > was[1][1] and live("test tyre house") == ["v-a"] and row("vendors", "v-a")[0]["phone"] == "9000000011", r)
+      and row("vendors", "v-b")[1] > was[1][1] and live("test tyre house") == ["v-a"] and v["phone"] == "9000000011"
+      and v["notes"] == b["notes"] + " \u00b7 9000000022 \u00b7 9000000033", [r, v])
 r = push(STORE2, rec("vendors", dict(b, name="Test Rim House")))
 got = row("vendors", "v-b")[0]
 check("given another name there: a supplier of its own, and no longer said to be the other",
@@ -312,8 +331,127 @@ check("a deleted supplier's name can be used again", landed(r) and live("test oi
 r = push(STORE, rec("vendors", shop("v-i", "Test Belts")), rec("vendors", shop("v-j", "TEST BELTS", phone="9000000055")))
 check("both in one push: one supplier, with the phone number", landed(r) and live("test belts") == ["v-i"]
       and row("vendors", "v-i")[0]["phone"] == "9000000055", r)
+push(STORE, rec("vendors", shop("v-k", "Test Paints", city="Jaipur", email="", notes="ring first")))
+r = push(SUP, rec("vendors", shop("v-l", "Test Paints", city=" JAIPUR ", email="bills@paints.example", category="Paint", phone="90000 00066", notes="ring first")))
+v = row("vendors", "v-k")[0]
+check("the second is the fuller one: its group, e-mail and phone are taken, and nothing is noted that is the same", landed(r) and live("test paints") == ["v-k"]
+      and [v[f] for f in ("category", "email", "phone", "city", "notes")] == ["Paint", "bills@paints.example", "90000 00066", "Jaipur", "ring first"], [r, v])
+r = push(STORE, rec("vendors", shop("v-m", "Test Paints", phone="+91 9000000066", notes="shut on Monday")))
+v = row("vendors", "v-k")[0]
+check("  ...the same number written another way is the same; another note is kept beside the first", landed(r) and live("test paints") == ["v-k"]
+      and v["notes"] == "ring first \u00b7 shut on Monday", [r, v])
+
+push(STORE, rec("vendors", shop("v-n", "Test Motors", gstin="08AAAAA0000A1Z5")))
+r = push(SUP, rec("vendors", shop("v-o", "Test Motors", gstin="27BBBBB0000B1Z5")))
+check("two of one name with two tax numbers are two shops", landed(r) and live("test motors") == ["v-n", "v-o"], r)
+r = push(STORE2, rec("vendors", shop("v-p", "TEST motors", gstin=" 27bbbbb 0000B1Z5 ")), rec("vendors", shop("v-q", "Test Motors")))
+check("  ...a third with the number of one of them is that one; one without goes to the oldest", landed(r) and live("test motors") == ["v-n", "v-o"]
+      and row("vendors", "v-p")[0]["sameAs"] == "v-o" and row("vendors", "v-q")[0]["sameAs"] == "v-n", [r, row("vendors", "v-p"), row("vendors", "v-q")])
+
+
+def of(rid):
+    return (row("purchases", rid)[0] or {}).get("vendorId")
+
+
+push(STORE, rec("vendors", shop("v-r", "Test Glass")))
+early = bill("g-0", supplier="Test Glass", vendorId="v-s", amount=700)
+r = push(STORE2, rec("purchases", early))
+check("a bill that comes before its supplier keeps the id it has", landed(r) and of("g-0") == "v-s", [r, of("g-0")])
+b1 = bill("g-1", supplier="Test Glass", vendorId="v-s", amount=900)
+sent_1 = rec("purchases", b1, base=0, touched=sorted(set(b1) - {"id"}))
+at_0 = row("purchases", "g-0")[1]
+r = push(STORE2, sent(shop("v-s", "Test Glass"), 1, "pageh"), sent_1)
+check("a supplier is folded, and its bills go with it: the one in the same push, and the one from before", landed(r) and (of("g-0"), of("g-1")) == ("v-r", "v-r"), [r, of("g-0"), of("g-1")])
+check("  ...above the stamps they had, so that every phone hears it", row("purchases", "g-0")[1] > at_0 and row("purchases", "g-1")[1] > sent_1["updatedAt"], [row("purchases", "g-0"), row("purchases", "g-1")])
+was = row("purchases", "g-1")
+r = push(STORE2, sent_1)
+check("  ...sent again after a lost answer: taken, nothing stored", landed(r) and row("purchases", "g-1") == was, r)
+r = push(STORE2, rec("purchases", bill("g-2", supplier="Test Glass", vendorId="v-s", amount=300)))
+check("one that comes later, its picture having taken its time, goes there too", landed(r) and of("g-2") == "v-r", [r, of("g-2")])
+old = (dict(row("purchases", "g-2")[0], vendorId="v-s"), row("purchases", "g-2")[1])
+r = edit(SUP, "purchases", "g-2", paid(SUP), held=old)
+r2 = push(SUP, rec("purchases", dict(row("purchases", "g-1")[0], vendorId="v-s", **paid(SUP))))
+check("marked paid on a copy with the old id, by a phone that names its change and by one that sends it whole: paid, and still the first one's",
+      landed(r) and landed(r2) and [(of(x), row("purchases", x)[0]["paymentStatus"]) for x in ("g-1", "g-2")] == [("v-r", "paid")] * 2, [r, r2, row("purchases", "g-2")])
+push(STORE, rec("vendors", shop("v-w", "Test Wipers", gstin="08AAAAA0000A1Z5")))
+push(STORE2, rec("vendors", shop("v-x", "Test Wipers")), rec("purchases", bill("g-8", supplier="Test Wipers", vendorId="v-x", amount=50000)))
+r = push(STORE2, rec("vendors", shop("v-x", "Test Wipers", gstin="27BBBBB0000B1Z5")), rec("purchases", bill("g-9", supplier="Test Wipers", vendorId="v-x")))
+v = row("vendors", "v-w")[0]
+check("a folded one is given another tax number on a phone that has not heard: it stays with the one that has its bills, the number in the notes",
+      landed(r) and live("test wipers") == ["v-w"] and (of("g-8"), of("g-9")) == ("v-w", "v-w")
+      and (v["gstin"], v["notes"]) == ("08AAAAA0000A1Z5", "27BBBBB0000B1Z5"), [r, v, row("vendors", "v-x")])
+edit(OWNER, "vendors", "v-w", {"name": "Test Wipers and Blades"})
+r = push(STORE2, rec("vendors", shop("v-x", "Test Wipers", phone="9000000077")))
+v = row("vendors", "v-w")[0]
+check("  ...the first one's name put right in between: it stays there too, and its phone number is not lost",
+      landed(r) and live("test wipers") == [] and row("vendors", "v-x")[0].get("sameAs") == "v-w" and v["phone"] == "9000000077", [r, v])
+r = push(STORE2, rec("vendors", dict(shop("v-x", "Test Wipers"), _deleted=True)))
+r2 = push(STORE2, rec("purchases", bill("g-10", supplier="Test Wipers", vendorId="v-x", amount=9000)))
+check("  ...taken away on that phone: a bill that waited for its picture is still the first one's", landed(r) and landed(r2) and of("g-10") == "v-w"
+      and live("test wipers and blades") == ["v-w"], [r, r2, of("g-10"), row("vendors", "v-x")])
+edit(OWNER, "vendors", "v-r", {"name": "Test Glass and Mirrors"})
+r = push(STORE2, sent(shop("v-t", "Test Glass and mirrors"), 1, "pagei"), rec("purchases", bill("g-3", supplier="Test Glass", vendorId="v-s")))
+check("the first one's name put right: a later bill of the folded one is still its own", landed(r) and of("g-3") == "v-r", [r, of("g-3")])
+push(OWNER, rec("vendors", dict(row("vendors", "v-r")[0], _deleted=True)))
+push(STORE, rec("vendors", shop("v-u", "Test Lamps")))
+push(STORE, rec("vendors", dict(shop("v-v", "Test Lamps"))))
+r = push(STORE, rec("purchases", bill("g-4", supplier="Test Glass", vendorId="v-r")), rec("purchases", bill("g-5", supplier="X", vendorId=None)),
+         rec("purchases", bill("g-6", supplier="X", vendorId=7)), rec("purchases", bill("g-7", supplier="X", vendorId="v-nobody")))
+check("a supplier that was deleted, none, or one nobody has: the bill keeps what it says", landed(r) and [of("g-%d" % i) for i in (4, 5, 6, 7)] == ["v-r", None, 7, "v-nobody"], r)
 r = push(OWNER, rec("vendors", dict(row("vendors", "v-j")[0], sameAs="v-zz", name="Test Hoses", _deleted=False)))
 check("a phone does not say what a supplier was folded into", landed(r) and "sameAs" not in row("vendors", "v-j")[0], r)
+
+print("\nR3. A report that was taken back, and a job card made from it on a phone that had not heard")
+DRIVER = {"id": "u-dr", "role": "driver", "name": "Test Driver"}
+
+
+def report(rid):
+    push(DRIVER, rec("driverreports", {"id": rid, "driverId": "d-t", "busId": "b-1", "problem": "Horn", "photo": "", "status": "open", "at": stamp()}))
+    return row("driverreports", rid)[0]
+
+
+def answer(held, job):
+    """answerReport() of the job card form."""
+    at = stamp()
+    return rec("driverreports", dict(held, status="addressed", jobId=job, resolvedAt=at), at)
+
+
+held = report("r-1")
+card = answer(held, "j-1")
+back = rec("driverreports", dict(held, status="cancelled", resolvedAt=stamp()))
+r = push(DRIVER, back)
+check("taken back by its driver", landed(r) and row("driverreports", "r-1")[0]["status"] == "cancelled", r)
+r = push(SUP, card)
+got, at, _ = row("driverreports", "r-1")
+check("the card was made before that and comes after it: the report is answered by it, and both phones hear so",
+      landed(r) and (got["status"], got.get("jobId")) == ("addressed", "j-1") and at > card["updatedAt"], [r, got])
+was = row("driverreports", "r-1")
+r = push(SUP, card)
+check("  ...sent again after a lost answer: taken, nothing stored", landed(r) and row("driverreports", "r-1") == was, r)
+r = push(DRIVER, back)
+check("  ...and the driver's phone, sending again that it was taken back, hears that it is being dealt with",
+      why(r) == ["this report is already being dealt with"] and row("driverreports", "r-1") == was, r)
+held = report("r-2")
+other, card = answer(held, "j-3"), dict(answer(held, "j-4"))
+push(SUP, dict(card, updatedAt=stamp()))
+r = push(OWNER, other)
+check("two cards from one report, no signal: the older answer is told so, as ever", why(r) == ["stale"] and row("driverreports", "r-2")[0]["jobId"] == "j-4", [r, row("driverreports", "r-2")])
+held = report("r-3")
+early = rec("driverreports", dict(held, problem="Horn and lamp"))
+push(DRIVER, rec("driverreports", dict(held, status="cancelled", resolvedAt=stamp())))
+r = push(SUP, early)
+check("an older copy that does not answer it does not bring it back", why(r) == ["stale"] and row("driverreports", "r-3")[0]["status"] == "cancelled", r)
+r = push(STORE, dict(answer(held, "j-5"), updatedAt=early["updatedAt"]))
+check("nor does somebody who does not make cards from reports", not landed(r) and row("driverreports", "r-3")[0]["status"] == "cancelled", r)
+
+filed = rec("driverreports", {"id": "r-4", "driverId": "d-t", "busId": "b-1", "problem": "Wiper", "photo": "", "status": "open", "at": stamp()})
+push(DRIVER, filed)
+push(SUP, answer(row("driverreports", "r-4")[0], "j-6"))
+was = row("driverreports", "r-4")
+r = push(DRIVER, filed)
+check("filed on a bad line and sent again after its job card was made: taken, nothing stored, and nobody is told anything", landed(r) and row("driverreports", "r-4") == was, r)
+r = push(DRIVER, rec("driverreports", dict(filed["data"], problem="Wiper and horn"), filed["updatedAt"]))
+check("  ...but not with other words in it", why(r) == ["this report is already being dealt with"] and row("driverreports", "r-4") == was, r)
 
 print("\nR2. A person changes their own PIN with the one they use now")
 from http.server import ThreadingHTTPServer  # noqa: E402

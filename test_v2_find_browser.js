@@ -383,9 +383,7 @@ check('the Duty board\'s lookup: a bus found by typing and a date make Show pres
   const d = new Date(Date.now() + 19800000);
   await t.pressEl('document.querySelector(".dt-look-date")', 'the date');
   await t.type(String(d.getUTCDate()).padStart(2, '0') + String(d.getUTCMonth() + 1).padStart(2, '0') + d.getUTCFullYear(), 80);
-  await sleep(400);
-  const go1 = await t.eval('document.querySelector(".dt-look-go").getAttribute("aria-disabled")');
-  assert(go1 !== 'true', 'with a bus and a date, Show is still greyed');
+  await t.waitFor('document.querySelector(".dt-look-go").getAttribute("aria-disabled") !== "true"', 6000, 'with a bus and a date, Show is no longer greyed');
   await t.press('.dt-look-go', 'Show');
   await t.waitFor('!!document.querySelector(".dt-loglist") || (document.getElementById("app").innerText.indexOf("Nobody was recorded on that bus that day") >= 0)', 8000, 'what Show shows');
 });

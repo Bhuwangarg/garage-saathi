@@ -658,7 +658,7 @@ var NextTonight = (function (root) {
 
   function gateSpec(args, ctx) {
     var K1 = K(), busId = String(args.busId), me = ctx.user || {};
-    var st = { driverId: null, selfie: '', upFail: false, uploading: false, itemFail: '', problem: {}, busy: '', pickElse: false, decide: null, reason: '', reasonErr: false, sentAgain: false };
+    var st = { driverId: null, selfie: '', upFail: false, uploading: false, itemFail: '', picBad: '', problem: {}, busy: '', pickElse: false, decide: null, reason: '', reasonErr: false, sentAgain: false };
     /* The check this sheet last drew for somebody who decides it, and which sending of it: { id, sent }. A go or a hold is
        about that one. It is kept here and not in onOpen because the desk opens the sheet again from this same spec. */
     var drawn = null;
@@ -693,6 +693,7 @@ var NextTonight = (function (root) {
         h += '<div class="fl-thumbs">' + (it.photo ? '<img class="fl-thumb" src="' + pic(it.photo) + '" alt="">' : '') +
           (fillable ? '<label class="fl-add" aria-label="' + esc(tt('kitTakePhoto')) + '">' + ic('camera', 22) + '<input class="k-vh" type="file" accept="image/*" capture="environment" data-gphoto="' + spec.k + '"></label>' : '') + '</div>';
         if (needPhoto && fillable) h += '<p class="fl-note">' + esc(tt('flGPhotoNeeded')) + '</p>';
+        if (st.picBad === spec.k) h += '<p class="fl-err" role="alert">' + esc(tt('kPicBad')) + '</p>';
         if (st.itemFail === spec.k) h += '<p class="fl-err">' + esc(tt('flGUpFail')) + '</p>';
       }
       if (failed || st.problem[spec.k]) {
@@ -742,7 +743,7 @@ var NextTonight = (function (root) {
           '<label class="fl-add" aria-label="' + esc(tt('kitTakePhoto')) + '">' + ic('camera', 22) + '<input class="k-vh" type="file" accept="image/*" capture="environment" data-gphoto="selfie"></label></div>' +
           (st.selfie ? '<button type="button" class="fl-tint" data-act="gAgain">' + ic('camera', 16) + '<span>' + esc(tt('flGAgain')) + '</span></button>' : '') + '</section>';
         var ready = !!st.selfie && !!st.driverId && !st.busy;
-        hint = st.upFail ? tt('flGUpFail') : st.uploading ? tt('flGPhotoSending') : !st.selfie ? tt('flGPhotoFirst') : '';
+        hint = st.picBad === 'selfie' ? tt('kPicBad') : st.upFail ? tt('flGUpFail') : st.uploading ? tt('flGPhotoSending') : !st.selfie ? tt('flGPhotoFirst') : '';
         foot = K1.button({ label: st.busy === 'start' ? tt('flGSaving') : tt('flGStart'), act: 'gStart', control: 'gate-start', disabled: !ready, hint: hint });
         return { head: head, body: body, foot: foot };
       }
@@ -904,16 +905,26 @@ var NextTonight = (function (root) {
           if (!nm || !t.files || !t.files[0]) return;
           var file = t.files[0];
           if (nm === 'selfie') { st.uploading = true; st.upFail = false; paint(); }
-          NJx.shrink(file, 900).then(upload).then(function (url) {
+          NJx.shrink(file, 900).then(function (data) {
+            /* no picture at all: said as that, not as a signal that failed, and an earlier photo stays */
+            if (!data) {
+              t.value = ''; st.picBad = nm;
+              if (nm === 'selfie') st.uploading = false;
+              later();
+              return;
+            }
+            if (st.picBad === nm) st.picBad = '';
+            return upload(data).then(function (url) {
             if (nm === 'selfie') { st.uploading = false; st.selfie = url; st.upFail = url === ''; later(); return; }
             if (url === '') { st.itemFail = nm; later(); return; }
             st.itemFail = '';
             writeItem(nm, { photo: url });
+            });
           });
         });
 
         K1.on(h.el, 'gDriver', function (b) { st.driverId = String(b.args); paint(); });
-        K1.on(h.el, 'gAgain', function () { st.selfie = ''; st.upFail = false; paint(); });
+        K1.on(h.el, 'gAgain', function () { st.selfie = ''; st.upFail = false; st.picBad = ''; paint(); });
         K1.on(h.el, 'gElse', function () {
           var crew = crewOfBus(ctx.rows('drivers'), busId).slice(2);
           NJx.pickInto(h, {

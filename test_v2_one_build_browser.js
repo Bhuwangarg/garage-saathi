@@ -511,8 +511,10 @@ check('ticks on the duty board, made with the mouse, hold the move until the per
 /* Return order, point 3, and the audit's hand path "a page whose main thread is held for 4 s while the new worker
  * takes over". The worker of this round has activated on this device before, so a page that does not answer is one
  * of this round, busy: the worker leaves it, and it moves itself when it gets to the message -- no "updated while it
- * was open". Held here for 10 s from the moment the update is asked for, so that the new worker takes over, asks,
- * and gives up inside the hold; the check reads the worker's own record of when it took over and says so if not. */
+ * was open". Held here from the moment the update is asked for until 5 s after Chrome says that the new worker is active,
+ * so that it takes over, asks, and gives up inside the hold; the check reads the worker's own record of when it took over
+ * and says so if not. The hold is ended by a cookie, which a page whose main thread is held still reads. Ten seconds
+ * and no more were too few where the install alone took them (25 Dec, beside other suites on GitHub). */
 check('a page whose main thread is held when the new worker takes over is not reloaded by the worker: it moves itself, and says nothing about an update while it was open', async () => {
   await deploy(A);
   const t = await device('busy');
@@ -524,8 +526,25 @@ check('a page whose main thread is held when the new worker takes over is not re
   await deploy(B);
   /* The registration first: its answer needs the main thread, so asked for inside the hold it would come after it. Then
    * the update asked for and the hold begun in one step. */
+  const chrome = await browser(), was = new Set();
+  let begun = false, active = false;
+  const until = async (fn, ms) => { for (const end = Date.now() + ms; !fn() && Date.now() < end;) await sleep(100); return fn(); };
+  const hears = (m) => {
+    if (m.method !== 'ServiceWorker.workerVersionUpdated') return;
+    m.params.versions.filter((v) => v.scriptURL.indexOf(t.origin + '/') === 0).forEach((v) => {
+      if (!begun) was.add(v.versionId); else if (!was.has(v.versionId) && v.status === 'activated') active = true;
+    });
+  };
+  chrome.listeners.add(hears);
+  await t.send('ServiceWorker.enable');
+  assert(await until(() => was.size > 0, 10000), 'Chrome does not name the worker that is there');
+  begun = true;
   const hold = await t.eval('navigator.serviceWorker.getRegistration().then(function(r){ var from = Date.now(); r.update().catch(function(){});'
-    + ' setTimeout(function(){ var e = Date.now() + 10000; while (Date.now() < e) {} window.__held = { from: from, to: Date.now() }; }, 0); return from; })');
+    + ' setTimeout(function(){ var e = Date.now() + 90000; while (Date.now() < e && document.cookie.indexOf("v2letgo=1") < 0) {} window.__held = { from: from, to: Date.now() }; }, 0); return from; })');
+  if (await until(() => active, 80000)) await sleep(5000);    // if not, the asserts below say so
+  await t.send('Network.setCookie', { name: 'v2letgo', value: '1', url: t.origin });
+  chrome.listeners.delete(hears);
+  await t.send('ServiceWorker.disable');
   await t.waitFor('!!window.__held || !window.__mark', 40000, 'the hold to end');
   assert(await t.eval('window.__mark === 1'), 'the worker reloaded a page of this round that was busy when it took over');
   const held = await t.eval('window.__held || null');

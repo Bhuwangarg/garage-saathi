@@ -632,11 +632,21 @@ const KEEP_RECENT_MS = 60000;
  * touched, and so was every Retry (22 Dec). The same over a copy stamped no further ahead than the server lets a stamp
  * be (its MAX_FUTURE_SKEW_MS, v2/pullapply.js FUTURE_MS), whatever this clock is known to be: a phone set two minutes
  * on by its network stamped one save by that, was told the time by the next pull, and its second save of the part was
- * refused as older than its first. A copy stamped further ahead is no stamp of the server's, and not one to follow. */
+ * refused as older than its first. A copy stamped further ahead is no stamp of the server's, and not one to follow.
+ *
+ * A stock line is made on its part (putMany): what was taken after a shelf count this phone had heard of is stamped after
+ * it, whatever its clock says. By the clock alone, three filters handed out on a PC that had started an hour slow with no
+ * signal were from before the morning's count, the server took them for counted already, and the shelf said nine where
+ * six lay (25 Dec). */
 const AHEAD_MS = 5 * 60 * 1000;
 const behind = () => typeof DB.behind === 'function' && !!DB.behind();
-function stampNow(over) {
-  const c = typeof DB.clock === 'function' ? Number(DB.clock()) : NaN, t = isFinite(c) && c > 0 ? c : Date.now();
+function clockNow() {
+  const c = typeof DB.clock === 'function' ? Number(DB.clock()) : NaN;
+  return isFinite(c) && c > 0 ? c : Date.now();
+}
+// `t`: the moment of the save, where several records of one save are to have the same one.
+function stampNow(over, t) {
+  if (!t) t = clockNow();
   return over && over.updatedAt >= t && (behind() || over.updatedAt <= t + AHEAD_MS) ? over.updatedAt + 1 : t;
 }
 
@@ -700,6 +710,7 @@ const DB = {
    * then takes the whole record, where of the first it takes that one thing and leaves the rest as it has it (_saveOver
    * says which it is). */
   async put(store, obj, own) {
+    if (store === 'ledger') { await this.putMany([{ store, obj }]); return obj; }      // stamped after its part's copy
     obj.updatedAt = stampNow();
     /* The copy the write goes to is the one open now: if another person's copy is opened before the write reaches the
      * database, the write fails instead (tx), so it can never land in one copy and be listed on another's. */
@@ -744,7 +755,11 @@ const DB = {
    *
    * The base snapshot is taken as put() takes it (_snapFor): the row as it stood
    * before this write, kept only while the change it started is owed. The snapshot
-   * held is read only for a record that may be owed. */
+   * held is read only for a record that may be owed.
+   *
+   * A stock line goes after the copy of its part this phone has (stampNow), a part saved with it after the same copy: the
+   * two have one stamp, and no line of a new part is later than the part, which came with it in its count (server,
+   * _in_first_count). */
   async putMany(entries) {
     const list = (entries || []).filter((e) => e && e.store && e.obj);
     if (!list.length) return;
@@ -764,9 +779,11 @@ const DB = {
       if (gen !== _dbGen) throw copyMoved();
       const now = stampNow();
       list.forEach((e) => { e.obj.updatedAt = now; });
-      if (behind()) for (let i = 0; i < list.length; i++) if (snaps[i]) list[i].obj.updatedAt = stampNow(await this._rawGet(list[i].store, ids[i]));
+      if (behind()) for (let i = 0; i < list.length; i++) if (snaps[i]) list[i].obj.updatedAt = stampNow(await this._rawGet(list[i].store, ids[i]), now);
+      const partOf = (e) => (e.store === 'ledger' && typeof e.obj.partId === 'string' ? e.obj.partId : null);
+      const over = names.concat(needsBase ? BASE_STORE : [], names.indexOf('parts') < 0 && list.some(partOf) ? 'parts' : []);
       await new Promise((res, rej) => {
-        const t = db.transaction(needsBase ? names.concat(BASE_STORE) : names, 'readwrite');
+        const t = db.transaction(over, 'readwrite');
         t.oncomplete = () => res();
         t.onerror = () => rej(t.error);
         t.onabort = () => rej(t.error || new Error('putMany aborted'));
@@ -786,9 +803,13 @@ const DB = {
           const id = ids[i];
           if (!snaps[i]) {                                   // judged by its stamp: put after the copy it is made on (stampNow)
             if (id == null) return;
-            left++;
-            const c = t.objectStore(e.store).get(id);
-            c.onsuccess = () => { e.obj.updatedAt = stampNow(c.result); done(); };
+            const after = (os, key) => {
+              left++;
+              const c = t.objectStore(os).get(key);
+              c.onsuccess = () => { e.obj.updatedAt = Math.max(e.obj.updatedAt, stampNow(c.result, now)); done(); };
+            };
+            after(e.store, id);
+            if (partOf(e) != null) after('parts', partOf(e));
             return;
           }
           left += owed[i] === false ? 1 : 2;
