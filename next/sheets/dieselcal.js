@@ -224,8 +224,10 @@ var NextDieselCal = (function (root) {
     try { un = C && typeof C.unread === 'function' ? C.unread() || [] : []; } catch (e) { un = []; }
     return names.some(function (n) { return un.indexOf(n) >= 0; });
   }
+  /* one collator: localeCompare with options makes one at every comparison, 26 ms for 100 buses at 6x */
+  var byNumber = typeof Intl !== 'undefined' && Intl.Collator ? new Intl.Collator(undefined, { numeric: true }).compare : function (a, b) { return a.localeCompare(b); };
   function liveBuses() {
-    return (cacheNow().buses || []).filter(live).sort(function (a, b) { return String(a.regNo || a.id).localeCompare(String(b.regNo || b.id), undefined, { numeric: true }); });
+    return (cacheNow().buses || []).filter(live).sort(function (a, b) { return byNumber(String(a.regNo || a.id), String(b.regNo || b.id)); });
   }
   function busBy(id) {
     var all = cacheNow().buses || [], i;
@@ -304,7 +306,8 @@ var NextDieselCal = (function (root) {
     function html() { return K.search({ id: 'dc-q', placeholder: W.t('dcSearch') }) + '<div id="dc-bl">' + listHtml() + '</div>'; }
     return {
       name: 'dieselBus', title: W.t('dcTitle'), sub: W.t('n4FlPickBus'), detent: 'large', backAs: W.t('dcBackList'), body: html(),
-      fresh: paint,
+      /* not while a month lies over it (inert): it is drawn when that closes */
+      fresh: function () { if (H && !(H.el && H.el.hasAttribute && H.el.hasAttribute('inert'))) paint(); },
       onOpen: function (h) {
         H = h;
         var input = box();
@@ -347,7 +350,7 @@ var NextDieselCal = (function (root) {
     var now0 = isNum(args.at) ? args.at : ctx.now();
     /* what this sitting keeps: the month and day shown, what was saved or removed here, and the removed fills */
     var st = { month: monthNo(now0), day: dayKey(now0), cap: DAY_CAP, over: {}, removed: {}, read: false, putting: {}, start: null, focusTo: null, said: null, opened: false };
-    var H = null, off = null;
+    var H = null, off = null, draws = 0;
 
     function fillsNow() {
       var rows = cacheNow().fuel || [];
@@ -509,6 +512,7 @@ var NextDieselCal = (function (root) {
     function draw() {
       var b = body();
       if (!b) return;
+      draws++;
       var at = root.document.activeElement, was = at && b.contains(at) && at.getAttribute('data-act') ? { act: at.getAttribute('data-act'), args: at.getAttribute('data-args') } : null;
       H.renew(html());
       var to = st.focusTo || (was && !b.contains(root.document.activeElement) ? was : null);
@@ -551,7 +555,10 @@ var NextDieselCal = (function (root) {
       body: html(),
       /* one turn later: a form that closes after a save asks for this just before it says what it saved (done), and the
          month is then drawn once, with the fill in it */
-      fresh: function () { setTimeout(draw, 0); },
+      fresh: function () {
+        var n = draws;
+        setTimeout(function () { if (draws === n) draw(); }, 0);
+      },
       onClose: function () {
         if (off) off();
         off = null;

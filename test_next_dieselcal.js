@@ -237,9 +237,10 @@ test('the fill form from a day is diesel on a fixed bus, from the first day of t
 });
 
 test('C13: every word of the calendar has English and Hindi and no emoji', () => {
-  const src = fs.readFileSync(path.join(NEXT, 'sheets', 'dieselcal.js'), 'utf8');
-  const ids = src.match(/^      (dc\w+|adPl_diesel\w+):/gm).map((x) => x.trim().slice(0, -1));
-  assert.ok(ids.length > 50, ids.length);
+  /* the correction form's are in busadmin.js, under the same prefix */
+  const src = fs.readFileSync(path.join(NEXT, 'sheets', 'dieselcal.js'), 'utf8') + fs.readFileSync(path.join(NEXT, 'sheets', 'busadmin.js'), 'utf8');
+  const ids = src.match(/^ +(dc\w+|adPl_diesel\w+): \{/gm).map((x) => x.trim().replace(/:.*/, ''));
+  assert.ok(ids.length > 80 && ids.indexOf('dcBill') >= 0, ids.length);
   ids.forEach((id) => {
     const w = W.all()[id];
     assert.ok(w && w.en && w.hi, id + ' needs both');
