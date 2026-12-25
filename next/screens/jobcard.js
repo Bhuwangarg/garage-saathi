@@ -891,10 +891,11 @@ var NextJob = (function (root) {
     function now() { if (!h.el.querySelector('.fl-backrow')) draw(); }
     return function () { K().afterPress(now); };
   }
-  /* Draws the pick view into the sheet and wires it; `back()` restores the form, `pick(item)` is the choice. */
+  /* Draws the pick view into the sheet and wires it; `back()` restores the form, `pick(item)` is the choice.
+     `backLabel` names the back row where "Back" does not say enough. */
   function pickInto(h, o) {
     var KT = K();
-    h.update('<button type="button" class="fl-backrow" data-act="ipBack">' + ic('back', 14) + '<span>' + esc(tt('flJBack')) + '</span></button>' +
+    h.update('<button type="button" class="fl-backrow" data-act="ipBack">' + ic('back', 14) + '<span>' + esc(o.backLabel || tt('flJBack')) + '</span></button>' +
       KT.search({ id: 'fl-ip-q', placeholder: o.placeholder }) + '<div class="k-group fl-iplist">' + pickView({ items: o.items, q: '', cap: o.cap }) + '</div>');
     var q = h.el.querySelector('#fl-ip-q'), list = h.el.querySelector('.fl-iplist');
     if (q) q.addEventListener('input', function () { list.innerHTML = pickView({ items: o.items, q: q.value, cap: o.cap }); });

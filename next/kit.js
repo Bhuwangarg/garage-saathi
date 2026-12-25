@@ -166,6 +166,35 @@ var Kit = (function () {
     el.__said = html;
     for (var p = el.parentNode; p; p = p.parentNode) if (p.__said !== undefined) p.__said = null;
   }
+  /* keepPlace(el, draw): draw() puts new elements into `el`, and whoever works with the keyboard keeps their place in it.
+     The control that Tab had reached is another element by then, and the browser gives the focus of one that is gone to the
+     page: the Enter that followed did nothing, without a word, and the way there with Tab began anew (25 Dec 2026, the
+     office's desk with the keyboard alone: 3 walks of 60, each time a sync had drawn the page between the Tab and the
+     Enter). So the focus goes to the same control in the new drawing: with several alike to the one at the same turn, and
+     to none when it is not there any more. What draws may give the focus a place of its own, and then that holds.
+     Only for a control the keyboard has reached (:focus-visible). The focus a click leaves is seen by nobody and goes with
+     what was clicked, as ever: after a click on a place at the desk the arrows move in its list (desk.js onKey). A box
+     that is typed in is not one: a search box is kept by renew (below) or app.js underTyping, and a form is not drawn over. */
+  function knownBy(x) {
+    var act = x.getAttribute('data-act');
+    return act !== null ? 'act ' + act + ' ' + x.getAttribute('data-args') : x.id ? 'id ' + x.id : x.getAttribute('href') ? 'to ' + x.getAttribute('href') : '';
+  }
+  function reached(x) {
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(x.tagName)) return false;
+    try { return x.matches(':focus-visible'); } catch (e) { return false; }      // a browser that does not know the word
+  }
+  function keepPlace(el, draw) {
+    var at = el && hasDom() ? document.activeElement : null, name = '', turn = 0;
+    function alike() { return Array.prototype.filter.call(el.querySelectorAll('[data-act], [id], [href]'), function (x) { return knownBy(x) === name; }); }
+    if (at && at !== el && el.contains(at) && reached(at)) name = knownBy(at);
+    if (name) turn = alike().indexOf(at);
+    var r = draw();
+    if (name && (!document.activeElement || document.activeElement === document.body)) {
+      var now = alike(), to = now[Math.min(turn, now.length - 1)];
+      if (to) to.focus({ preventScroll: true });
+    }
+    return r;
+  }
   function renew(el, html) {
     if (!el || el.__said === html) return false;
     said(el, html);
@@ -184,7 +213,7 @@ var Kit = (function () {
       while (twin.nextSibling) p.appendChild(twin.nextSibling);
       box = p; twin = q;
     }
-    if (!twin || box !== el || twin !== made) el.innerHTML = html;      // no box, or it stands somewhere else now
+    if (!twin || box !== el || twin !== made) keepPlace(el, function () { el.innerHTML = html; });      // no box, or it stands somewhere else now
     return true;
   }
 
@@ -375,11 +404,13 @@ var Kit = (function () {
     return '<div class="k-seg" role="tablist" data-i="' + on + '" style="--n:' + o.items.length + '"><span class="k-seg-thumb"></span>' + btns + '</div>';
   }
 
+  /* A count that is still being read is asked for as `count: undefined`: its place is kept, as wide as one figure, or the
+     buttons go to a second line when the counts come and everything under them moves down. */
   function chips(o) {
     return '<div class="k-chips" role="tablist">' + o.items.map(function (it) {
-      var sel = it.id === o.on;
+      var sel = it.id === o.on, known = it.count !== undefined && it.count !== null;
       return '<button type="button" role="tab" class="k-chip' + (sel ? ' on' : '') + '" aria-selected="' + sel + '" data-act="' + esc(o.id) + '" data-args="' + esc(it.id) + '">' +
-        esc(it.label) + (it.count !== undefined && it.count !== null ? ' <span class="k-chip-n">' + esc(it.count) + '</span>' : '') + '</button>';
+        esc(it.label) + (known ? ' <span class="k-chip-n">' + esc(it.count) + '</span>' : 'count' in it ? ' <span class="k-chip-n" aria-hidden="true">\u2007</span>' : '') + '</button>';
     }).join('') + '</div>';
   }
 
@@ -485,7 +516,7 @@ var Kit = (function () {
   }
 
   /* Optional extras, all backwards compatible (a call with only id, label, type, value, inputmode draws as it
-     always did): placeholder, maxlength, list (a datalist id), autocap 'characters', unit (text after the input),
+     always did): placeholder, maxlength, list (a datalist id), min and max, autocap 'characters', unit (text after the input),
      stack (label above a full-width input). Their styles are next/sheets/sheets.css (sh-). */
   function field(o) {
     var caps = o.autocap === 'characters';
@@ -495,6 +526,7 @@ var Kit = (function () {
       (has(o.placeholder) ? ' placeholder="' + esc(o.placeholder) + '"' : '') +
       (has(o.maxlength) ? ' maxlength="' + esc(o.maxlength) + '"' : '') +
       (has(o.list) ? ' list="' + esc(o.list) + '"' : '') +
+      (has(o.min) ? ' min="' + esc(o.min) + '"' : '') + (has(o.max) ? ' max="' + esc(o.max) + '"' : '') +
       (caps ? ' autocapitalize="characters" spellcheck="false"' : '') + ' autocomplete="off">' +
       (has(o.unit) ? '<span class="sh-unit">' + esc(o.unit) + '</span>' : '') + '</label>';
   }
@@ -548,7 +580,7 @@ var Kit = (function () {
     return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
-  var stack = [];          /* open sheets, innermost last */
+  var stack = [];          /* open sheets and the pages on them (openPage), innermost last */
   var sheetHost = null;    /* desk: fn(spec) renders into the detail pane */
   var asking = [];         /* each question up (dialog), as the call that answers it, newest last */
   var inerted = [];
@@ -618,11 +650,13 @@ var Kit = (function () {
   }
 
   function snapBack(e) {
-    e.el.style.transition = '';
-    e.el.style.transform = e.rest;
-    /* as the sheet opened it: the stylesheet's own opacity for a scrim is 0, so '' took the scrim away from a sheet still
-       open (after Keep editing, and after a drag let go short) */
-    e.scrim.style.opacity = '1';
+    if (!e.page) {                                          // a page has no scrim and nothing of it moved
+      e.el.style.transition = '';
+      e.el.style.transform = e.rest;
+      /* as the sheet opened it: the stylesheet's own opacity for a scrim is 0, so '' took the scrim away from a sheet still
+         open (after Keep editing, and after a drag let go short) */
+      e.scrim.style.opacity = '1';
+    }
     if (e.popped) { e.popped = false; e.pushed = false; pushEntry(e); }
   }
 
@@ -651,10 +685,23 @@ var Kit = (function () {
   function closeEntry(e, viaPop) {
     var i = stack.indexOf(e);
     if (i < 0) return;
+    /* a page stands in its sheet's place: with that gone it has none, so the pages on this one go first */
+    for (var n = 0; n < 9 && stack[i + 1] && stack[i + 1].page; n++) closeEntry(stack[i + 1], false);
+    i = stack.indexOf(e);
+    if (i < 0) return;                                      // a page's onClose closed it
     stack.splice(i, 1);
     if (!viaPop && e.pushed && !e.popped) { ignorePops++; history.back(); }
     if (e.onClosing) e.onClosing();
     var origin = e.origin && e.origin.isConnected ? e.origin : null;
+    /* A page goes at once, and in this order: it is off the page, what it covered can be used, the cursor is back where
+       it came from without the list under it moving, and only then its onClose draws whatever it draws. */
+    if (e.page) {
+      if (e.el.parentNode) e.el.parentNode.removeChild(e.el);
+      if (stack.length) stack[stack.length - 1].el.removeAttribute('inert');
+      if (origin && typeof origin.focus === 'function') origin.focus({ preventScroll: true });
+      if (e.onClose) e.onClose();
+      return;
+    }
     e.el.style.transition = '';
     e.scrim.style.opacity = '0';
     if (!reduced()) {
@@ -778,19 +825,21 @@ var Kit = (function () {
   }
 
   /* A sheet's element, drawn whole from its spec: grab, head (title, sub-line, X), body and buttons. `id` names its
-     title (aria-labelledby, and the sheet's history entry). Not on the page yet. */
-  function sheetEl(spec, id, detent) {
+     title (aria-labelledby, and the sheet's history entry). Not on the page yet. With `back`, the words of a page's back
+     row, it is a page: that row where the grab bar was, and no X. */
+  function sheetEl(spec, id, detent, back) {
     var el = document.createElement('div');
-    el.className = 'k-layer k-sheet k-sheet-' + detent;
+    el.className = 'k-layer k-sheet k-sheet-' + detent + (back ? ' k-page' : '');
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-modal', 'true');
     el.setAttribute('aria-labelledby', id);
     if (spec.name) el.setAttribute('data-sheet', spec.name);
     el.innerHTML =
-      '<div class="k-grab" aria-hidden="true"><i></i></div>' +
+      (back ? '<button type="button" class="k-pageback">' + ic('back', 16) + '<span>' + esc(back) + '</span></button>'
+        : '<div class="k-grab" aria-hidden="true"><i></i></div>') +
       '<div class="k-sheet-head"><div class="k-sheet-ttl"><h2 class="k-sheet-title" id="' + id + '" tabindex="-1">' + txt(spec.title) + '</h2>' +
       (has(spec.sub) ? '<p class="k-sheet-sub">' + txt(spec.sub) + '</p>' : '') + '</div>' +
-      '<button type="button" class="k-close" aria-label="' + esc(t('kitClose')) + '">' + ic('close', 16) + '</button></div>' +
+      (back ? '' : '<button type="button" class="k-close" aria-label="' + esc(t('kitClose')) + '">' + ic('close', 16) + '</button>') + '</div>' +
       '<div class="k-sheet-body">' + (spec.body || '') + '</div>' + actionsHtml(spec.actions);
     said(el.querySelector('.k-sheet-body'), spec.body || '');
     return el;
@@ -809,17 +858,28 @@ var Kit = (function () {
     return !(typeof t.hasAttribute === 'function' && t.hasAttribute('data-k-saved'));
   }
 
-  /* What the kit hears on a sheet's element: typing marks it changed, its X asks to close, a text field lifts a medium
-     sheet, the grab and the head drag it. Wired on each element an entry is given. */
+  /* What the kit hears on a sheet's element: typing marks it changed, its X (a page's back row) asks to close, a text
+     field lifts a medium sheet, the grab and the head drag it (a page cannot be dragged). Wired on each element an entry
+     is given. */
   function wireSheet(e) {
     var el = e.el;
     el.addEventListener('input', function (ev) { if (typed(ev)) e.dirty = true; });
-    el.querySelector('.k-close').addEventListener('click', function () { requestClose(e); });
+    el.querySelector(e.page ? '.k-pageback' : '.k-close').addEventListener('click', function () { requestClose(e); });
     el.addEventListener('focusin', function (ev) {
       /* a text field gaining focus lifts a medium sheet to large, out from under the keyboard */
       if (e.detent === 'medium' && /^(INPUT|TEXTAREA)$/.test(ev.target.tagName)) { e.detent = 'large'; e.rest = ''; el.style.transform = ''; }
     });
-    wireDrag(e);
+    if (!e.page) wireDrag(e);
+  }
+
+  /* what a page's back row says: "Back to" the covered entry's backAs, else its title as it reads now */
+  function backWords(under) {
+    var line = has(under.backAs) ? null : under.el.querySelector('.k-sheet-title');
+    return t('kitBackTo', [line ? line.textContent : String(under.backAs || '')]);
+  }
+  /* two sheets are the most there are (below); a page is in a sheet's place and does not count */
+  function sheetCount() {
+    return stack.filter(function (e) { return !e.page; }).length;
   }
 
   /* At most two sheets: a third takes the second's place (section 4, "replaces the second sheet's content"), and takes
@@ -843,11 +903,12 @@ var Kit = (function () {
       e.onClose = null;
       try { gone(); } catch (x) { setTimeout(function () { throw x; }, 0); }
     }
-    if (stack.length < 2 || stack[stack.length - 1] !== e) return openSheet(spec);   // a hook closed it
+    if (sheetCount() < 2 || stack[stack.length - 1] !== e) return openSheet(spec);   // a hook closed it
 
     var old = e.el;
-    var detent = spec.detent === 'medium' ? 'medium' : 'large';
-    var el = sheetEl(spec, e.id, detent);
+    /* what takes a page's place is a page too: there are two sheets already */
+    var detent = spec.detent === 'medium' && !e.page ? 'medium' : 'large';
+    var el = sheetEl(spec, e.id, detent, e.page ? backWords(stack[stack.length - 2]) : '');
     el.style.zIndex = old.style.zIndex;
     /* from where the old content rested to where the new one rests: a medium sheet grows to keep all of it in reach */
     el.style.transition = 'none';
@@ -859,6 +920,7 @@ var Kit = (function () {
     e.dirty = !!spec.confirmClose;
     e.confirmClose = spec.confirmClose || null;
     e.onClose = spec.onClose;
+    e.backAs = spec.backAs;
     e.onClosing = spec.onClosing;             // the replaced one's way back (app.js swap) went with it
     wireSheet(e);
     e.rest = restingTransform(e);
@@ -870,12 +932,34 @@ var Kit = (function () {
     return handleOf(e);
   }
 
+  /* A PAGE (spec.page; the diesel calendar, UI 2.1 K1): drawn in the place of the top sheet, in its box, one layer above
+     it. That one stays under it as it was, inert and untouched: its scroll, what was typed and what listens in it. A page
+     has no scrim, no motion and no drag, is always large, and closes like a sheet: its back row, Esc, the phone's Back,
+     a tap on the scrim of what is under it. It does not count towards the two sheets, and a page can stand on a page.
+     Asked for with nothing open it is a sheet like any other (openSheet). The desk has its own way (desk.js host). */
+  function openPage(spec) {
+    var under = stack[stack.length - 1];
+    var id = 'k-sheet-' + (++uid);
+    var el = sheetEl(spec, id, 'large', backWords(under));
+    el.style.zIndex = String((parseInt(getComputedStyle(under.el).zIndex, 10) || 0) + 1);
+    document.body.appendChild(el);
+    var e = { id: id, page: true, el: el, scrim: null, detent: 'large', origin: spec.origin || null, dirty: !!spec.confirmClose, confirmClose: spec.confirmClose || null, backAs: spec.backAs, pushed: false, pushLater: false, popped: false, rest: '', onClose: spec.onClose, onClosing: spec.onClosing };
+    under.el.setAttribute('inert', '');
+    stack.push(e);
+    wireSheet(e);
+    pushEntry(e);
+    var title = el.querySelector('.k-sheet-title');
+    if (title && title.focus) title.focus({ preventScroll: true });
+    return handleOf(e);
+  }
+
   function openSheet(spec) {
     if (sheetHost) return sheetHost(spec);
     wireGlobal();
+    if (spec.page && stack.length) return openPage(spec);
     /* The picker is the exception: it is a question about the sheet under it, so it is a layer of its own over both. Drawn
        in the second sheet's place it took what was typed there with it, and its pick had nothing left to be written to. */
-    if (stack.length >= 2 && spec.name !== 'picker') {
+    if (sheetCount() >= 2 && spec.name !== 'picker') {
       var second = stack[stack.length - 1];
       if (!second.dirty) return replaceTop(spec);
       /* The third takes the second's place and what was typed there with it, which it did without a word (18 Dec)
@@ -901,12 +985,13 @@ var Kit = (function () {
     if (stack.length) el.style.zIndex = 'calc(var(--z-sheet-2) + ' + (lift + 1) + ')';
     document.body.appendChild(el);
 
-    var e = { id: id, el: el, scrim: scrim, detent: detent, origin: spec.origin || null, dirty: !!spec.confirmClose, confirmClose: spec.confirmClose || null, pushed: false, pushLater: false, popped: false, rest: '', onClose: spec.onClose, onClosing: spec.onClosing };
+    var e = { id: id, page: false, el: el, scrim: scrim, detent: detent, origin: spec.origin || null, dirty: !!spec.confirmClose, confirmClose: spec.confirmClose || null, backAs: spec.backAs, pushed: false, pushLater: false, popped: false, rest: '', onClose: spec.onClose, onClosing: spec.onClosing };
     stack.length && stack[stack.length - 1].el.setAttribute('inert', '');
     stack.push(e);
     setInert(true);
 
-    scrim.addEventListener('click', function () { requestClose(e); });
+    /* a tap outside closes what is on top here: this sheet, or a page on it (one still fading away closes nothing) */
+    scrim.addEventListener('click', function () { if (stack.indexOf(e) >= 0) requestClose(stack[stack.length - 1]); });
     wireSheet(e);
 
     /* start state, then one frame later the resting state: a transition, so a close tapped mid-open reverses
@@ -945,7 +1030,7 @@ var Kit = (function () {
       if (e.el !== el) return;
       var b = el.querySelector('.k-sheet-body');
       var s = b.scrollTop;
-      if (over) { said(b, html); b.innerHTML = html; } else if (!renew(b, html)) return;
+      if (over) { said(b, html); keepPlace(b, function () { b.innerHTML = html; }); } else if (!renew(b, html)) return;
       b.scrollTop = s;
       /* new content can be taller: a medium sheet grows to keep all of it in reach */
       if (e.detent === 'medium') { e.rest = restingTransform(e); el.style.transform = e.rest; }
@@ -969,7 +1054,7 @@ var Kit = (function () {
     open: openSheet,
     close: function () { if (stack.length) closeEntry(stack[stack.length - 1], false); },
     top: function () { return stack.length ? handleOf(stack[stack.length - 1]) : null; },
-    depth: function () { return stack.length; },     /* how many are open; a dialog is not one */
+    depth: function () { return sheetCount(); },     /* how many are open; a dialog is not one, nor a page, which is in its sheet's place */
     setHost: function (fn) { sheetHost = fn || null; }
   };
 
@@ -1151,7 +1236,7 @@ var Kit = (function () {
   }
 
   return {
-    esc: esc, on: on, afterPress: afterPress, renew: renew, said: said, header: header, search: search, group: group, row: row, badge: badge,
+    esc: esc, on: on, afterPress: afterPress, renew: renew, said: said, keepPlace: keepPlace, header: header, search: search, group: group, row: row, badge: badge,
     segmented: segmented, chips: chips, hero: hero, tile: tile, button: button, tabbar: tabbar,
     avatar: avatar, avatarColour: avatarColour, initials: initials, pic: pic, picsAgain: picsAgain,
     empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, setClock: setClock, otherYear: otherYear, field: field, photo: photo, picBad: picBad,

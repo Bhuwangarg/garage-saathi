@@ -10,8 +10,8 @@
  *          were; a tap opens Not sent, which names the check in words and shows the whole reason.
  *          F1 waits: it is still up after 4 s.
  *   F5     a mechanic starts a card the supervisor has taken them off: their screen has no bar at the foot. Send again,
- *          refused again, is said again; dropped in another tab, the step goes back to the list; and signing out takes it
- *          down.
+ *          refused again: it is back in the open list, with no note over it, and said again when the list is closed;
+ *          dropped in another tab, the step goes back to the list; and signing out takes the note down.
  *   F6     where the note sits and how long it stays, asked of the kit itself: over the tab bar, beside a toast, clear of
  *          the field and of the phone's keyboard; its X; its time, which does not run while the page is hidden.
  *   K1-K3  the step of a refused change: each kind of record opens in its own sheet with its id, from a phone that has
@@ -20,6 +20,8 @@
  *          list itself is the test's own (Sync.refused is replaced): the records are real ones on the phone.
  *   K4     what was refused of a bus's insurance because somebody else was first: one row for all of that bus, the whole
  *          sentence, no Send again, the policy to look at; and dropping it lets go of every part of it.
+ *   K5     with the list itself on the screen a refusal is a row there and no note over it; one that came while a step
+ *          stood there goes when the list is back; and two people changing one thing, which is no row, is still said.
  *
  * Run: node test_next_refused.js
  * Env: NEXTREF_PORT   the server's port (8981 unless said; scripts/run-tests.py hands it one of its own; never 8766 or
@@ -275,7 +277,7 @@ async function listNames(t, at, id, record, why) {
 
 /* ================================================================= F5: a mechanic, whose screen has no bar */
 
-check('F5, mechanic, phone 360x640: a card started after the supervisor took them off it is said to be refused, with its bus and fault; refused again after Send again it is said again; dropped in another tab, its step goes back to the list; and signing out takes the note down', 'u-m3', PHONE, 'en', async (t) => {
+check('F5, mechanic, phone 360x640: a card started after the supervisor took them off it is said to be refused, with its bus and fault; refused again after Send again it is back in the open list, and said again when the list is closed; dropped in another tab, its step goes back to the list; and signing out takes the note down', 'u-m3', PHONE, 'en', async (t) => {
   const p = t.p, start = '#screen [data-act="flStart"][data-args="' + CARD + '"]', record = SAY.en.job + REG.mechanic + ' · Test fault: horn is weak';
   await p.waitForSelector(start);
   await signal(p, false);
@@ -298,17 +300,32 @@ check('F5, mechanic, phone 360x640: a card started after the supervisor took the
   must(await p.$(LIST.phone + ' [data-act="pfOpenIt"]') && await p.$(LIST.phone + ' [data-act="pfDropMine"]'), 'the step lacks a button');
   must(await whole(p), 'a button of the step is off the screen or its words are cut');
   await shot(p, 'mechanic-step');
-  /* Send again sends it as it is, so the server refuses it again: said again, and the list, open all the while, has it back */
-  await p.click(LIST.phone + ' [data-act="pfAgain"]');
-  await waitFor(p, () => !Sync.refused().length, null, 2000, 'Send again did not take it off the list');
-  await saysRefused(t, 'jobcards|' + CARD, record);
+  /* Send again sends it as it is, so the server refuses it again: the list, open all the while, has it back, and no note
+     lies over it */
+  const again = async () => {
+    await p.click(LIST.phone + ' [data-act="pfAgain"]');
+    await waitFor(p, () => !Sync.refused().length, null, 2000, 'Send again did not take it off the list');
+  };
+  await again();
+  await waitFor(p, (k) => Sync.refused().some((r) => r.key === k), 'jobcards|' + CARD, 30000, 'sent again, and the server took it, or never answered');
   await listNames(t, 'phone', CARD, record, why);
-  await rests(p);
-  const w = await place(p);
-  must(w.seen, 'the note cannot be seen over the list: ' + json(w));
+  await p.waitForTimeout(500);
+  must(!(await lines(p)), 'the open list has it back, and a note over it says it once more: ' + json(await lines(p)));
   await shot(p, 'mechanic-again');
+  /* sent again, and the list left before the server answers: said again */
+  await signal(p, false);
+  await p.click(LIST.phone + ' [data-act="pfFix"]');
+  await p.waitForSelector(LIST.phone + ' [data-act="pfAgain"]');
+  await again();
+  await p.click(LIST.phone + ' .k-close');
+  await waitFor(p, (s) => !document.querySelector(s), LIST.phone, 5000, 'the list did not close');
+  await signal(p, true);
+  await saysRefused(t, 'jobcards|' + CARD, record);
+  await rests(p);
+  wellPlaced(await place(p));
+  await p.click('.k-note-b');
+  await listNames(t, 'phone', CARD, record, why);
   /* a second tab of the same phone drops it while its step is open in the first */
-  await p.click('.k-note-x');
   await p.click(LIST.phone + ' [data-act="pfFix"]');
   await p.waitForSelector(LIST.phone + ' [data-act="pfDropMine"]');
   const other = await t.ctx.newPage();
@@ -558,6 +575,33 @@ check('K4, owner, phone 360x640: what was refused of a bus\'s insurance is one r
   await p.click('.k-dialog [data-v="1"]');
   await waitFor(p, (s) => { const e = document.querySelector(s); return !!e && !e.querySelector('[data-act="pfFix"]') && !e.querySelector('[data-act="pfDropMine"]'); }, LIST.phone, 5000, 'the row is still there');
   must(json(await p.evaluate(() => window.__done)) === json(keys.map((k) => 'dropped ' + k)), 'dropped: ' + json(await p.evaluate(() => window.__done)));
+  noErrors(t);
+});
+
+/* The note belongs to somebody who has gone on to something else. Over the open list it lay on the rows that say the same,
+   and moving down from the step's buttons it took a tap that was meant for one (K2 above, 4 runs of 48 on a busy machine). */
+check('K5, owner, phone 360x640: with the list on the screen a refusal is a new row and no note; one that came over a step goes when the list is back; two people changing one thing is said over the list too', 'u-owner', PHONE, 'en', async (t) => {
+  const p = t.p, job = ['jobcards', RR.R.cards.open], crew = ['drivers', RR.R.crew.lic], bus = ['buses', RR.R.buses.b2];
+  const arrives = async (list, why) => { if (list) await refuse(p, list); await p.evaluate((w) => { Profile.refusedNow(1, [w]); return true; }, why || 'test: refused'); };
+  const rows = (n) => waitFor(p, (a) => document.querySelectorAll(a[0] + ' [data-act="pfFix"]').length === a[1], [LIST.phone, n], 4000, 'the list has not ' + n + ' rows');
+  const up = () => p.evaluate(() => { const n = document.querySelector('.k-note'); return n ? n.innerText : ''; });
+  await ownList(p);
+  await refuse(p, [job]);
+  await p.evaluate(() => { App.sheet('pfRefused'); return true; });
+  await rows(1);
+  await arrives([crew, job]);
+  await rows(2);
+  await p.waitForTimeout(500);
+  must(!(await up()), 'the open list has the new row, and a note over it says it once more: ' + json(await up()));
+  await p.click(row('phone', job[0], job[1]));
+  await p.waitForSelector(LIST.phone + ' [data-act="pfDropMine"]', { timeout: 5000 });
+  await arrives([bus, crew, job]);
+  await waitFor(p, () => !!document.querySelector('.k-note.in'), null, 3000, 'a step stands in the list\'s place, a refusal came, and nothing says so');
+  await p.click(LIST.phone + ' [data-act="stepBack"]');
+  await rows(3);
+  await waitFor(p, () => !document.querySelector('.k-note'), null, 1000, 'the list is back with the row, and the note about it still lies over it');
+  await arrives(null, 'stale-conflict (status)');
+  await waitFor(p, (s) => { const n = document.querySelector('.k-note.in'); return !!n && n.innerText.indexOf(s) >= 0; }, await p.evaluate(() => W.t('pfClash')), 3000, 'two people changed one thing, which is no row of the list, and nothing says so');
   noErrors(t);
 });
 

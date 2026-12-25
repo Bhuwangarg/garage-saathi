@@ -434,8 +434,7 @@ K.run([
     // a card made here, the answer to its first sending lost
     const sup = set.B.supervisor;
     await sup.ctx().write('jobcards', Object.assign(sup.NextJob.newRecord({ busId: 'b-su-1', problem: 'Wiper', crew: ['u-m1'] }, sup.S.user, Date.now()), { id: 'j-lost' }));
-    sup.net.cut = 1;
-    await sup.Sync.tick(); await sup.quiet();
+    await sup.loseAnswer();
     // and one changed here by a phone that will be shut through all of it
     const m = set.A.mechanic;
     await reopen(m, K.CLIENT);

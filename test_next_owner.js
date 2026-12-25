@@ -1353,17 +1353,19 @@ shownRed('2.3 a sync redraws only what differs: the search box is the same node,
 shownRed('2.4 / 2.7 a count is drawn only when every kind is read; "nothing" is not said over an unread kind; a device that cannot read says so with a retry', (mod) => {
   const full = readAll(), el = domFake();
   mod.screen.render(el, opener('owner', full).c);
-  assert.ok(/k-chip-n/.test(el.page()) && /\d+ waiting/.test(el.page()), 'read: the counts are drawn');
+  const counted = /k-chip-n"[^>]*>[^<]*\d/, places = (h) => (h.match(/k-chip-n" aria-hidden="true">\u2007</g) || []).length;
+  assert.ok(counted.test(el.page()) && /\d+ waiting/.test(el.page()), 'read: the counts are drawn');
   // one store not read yet (claims): no number in the header or on a chip, the rows that are read still show
   const part = readAll(); delete part.claims;
   const el2 = domFake(); mod.screen.render(el2, opener('owner', part).c);
-  assert.ok(!/k-chip-n/.test(el2.page()), 'a chip carries no number while a kind is unread');
+  assert.ok(!counted.test(el2.page()), 'a chip carries no number while a kind is unread');
+  assert.ok(places(el2.page()) === 5 && /<p class="k-sub">\u00a0<\/p>/.test(el2.page()), 'the numbers and the line that counts keep their places, or the list moves down when they come');
   assert.ok(!/\d+ waiting/.test(el2.page()), 'no "0 waiting" over data that is not read');
   assert.ok(/Engine/.test(el2.page()), 'the kinds that are read are still drawn');
   // nothing read at all: the loading skeleton and no "Nothing needs you" and no number
   const el3 = domFake(); mod.screen.render(el3, opener('owner', {}).c);
   assert.ok(/aria-busy="true"/.test(el3.page()), 'loading is a skeleton');
-  assert.ok(el3.page().indexOf(W.t('n4IEmpty')) < 0 && !/k-chip-n/.test(el3.page()), 'no "Nothing needs you" and no 0');
+  assert.ok(el3.page().indexOf(W.t('n4IEmpty')) < 0 && !counted.test(el3.page()), 'no "Nothing needs you" and no 0');
   // the device could not read a store: Kit.error with inRetry wins over loading
   global.Cache = { unread: () => ['claims'] };
   try {
@@ -1372,7 +1374,7 @@ shownRed('2.4 / 2.7 a count is drawn only when every kind is read; "nothing" is 
     assert.ok(/data-act="inRetry"/.test(el4.page()), 'the error has its retry');
     assert.ok(el4.page().indexOf(W.t('n4ILoadFail')) >= 0, 'in the Inbox\'s own words');
     assert.ok(!/aria-busy="true"/.test(el4.page()), 'the error wins over loading');
-    assert.ok(!/k-chip-n/.test(el4.page()), 'and no number is drawn');
+    assert.ok(!counted.test(el4.page()), 'and no number is drawn');
     const el5 = domFake(); mod.screen.render(el5, opener('owner', { buses: [] }).c);
     assert.ok(/data-act="inRetry"/.test(el5.page()) && !/aria-busy="true"/.test(el5.page()), 'also when nothing else is read: the error, not the skeleton');
   } finally { delete global.Cache; }

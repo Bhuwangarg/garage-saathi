@@ -91,6 +91,7 @@ var Profile = (function (root) {
     pfDropMine: { en: 'Drop my change', hi: 'मेरा बदलाव हटाएं' },
     pfMineShown: { en: 'It opens with your change in it. Put it right and save, or drop it.', hi: 'यह आपके बदलाव के साथ खुलेगा। ठीक करके दर्ज कीजिए, या बदलाव हटाइए।' },
     pfWhyDecidedOld: { en: 'This check changed after you decided. Look at it again, then decide.', hi: 'आपके फ़ैसले के बाद यह जाँच बदल गई है। इसे दोबारा देखें, फिर फ़ैसला करें।' },
+    pfWhyFillGone: { en: 'This fill was removed meanwhile, so your change to it was not saved.', hi: 'यह फ़िल इस बीच हटा दी गई, इसलिए आपका बदलाव सेव नहीं हुआ।' },
     /* a record's kind: v2's words where it had one (v2/screens/me.js meRec...), then the words the screens use */
     pfRecJob: { en: 'Job card', hi: 'जॉब कार्ड' },
     pfRecBus: { en: 'Bus', hi: 'बस' },
@@ -555,6 +556,7 @@ var Profile = (function (root) {
     'stale-unresolved': 'pfWhyStale',
     'this check changed after you decided: look at it again, then decide': 'pfWhyDecidedOld',
     'this check was sent again after you opened it: look at it again, then decide': 'gateSentAgain',
+    'this fill was removed, so the change to it was not saved': 'pfWhyFillGone',
     'only the owner or a supervisor marks a bill as paid': 'pfWhyPaid',
     'a bill cannot be changed after it is entered': 'pfWhyBill',
     'this report is already being dealt with': 'pfWhyReport',
@@ -571,19 +573,22 @@ var Profile = (function (root) {
   var clash = false;      // and whether it is also, or only, about two people changing one thing
   var note = null;        // the note that is up (Kit.note), or null
   var turn = 0;           // moves on with what is to be said: a name still being read for the one before is dropped
-  var drawList = null;    // the open Not sent list, drawn again
+  var drawList = null;    // the open Not sent list, drawn again; its shows() says whether the list itself is on show
 
   /* A change the server did not take, said the moment its answer arrives (session.js onRefused; v2/shell.js refusedNow,
      audit D17): the person has read "saved", and has gone on to something else. Once for each: the `n` newest on the list
-     that have not been told. One that comes while the note is up is added to it. */
+     that have not been told. One that comes while the note is up is added to it. With the list on the screen it is a row
+     there, and no note: a note lies over the rows, says what they say, and took the tap that was meant for one of them. */
   function refusedNow(n, reasons) {
     var clashes = (reasons || []).filter(isClash).length, left = n - clashes;
     var fresh = refusedList().filter(function (r) { return said[r.key] !== r.at && left-- > 0; });
     if (!fresh.length && !clashes) return;
     fresh.forEach(function (r) { said[r.key] = r.at; });
-    told = fresh.concat(told.filter(function (o) { return !fresh.some(function (r) { return r.key === o.key; }); }));
+    var listed = !!drawList && drawList.shows();
+    if (!listed) told = fresh.concat(told.filter(function (o) { return !fresh.some(function (r) { return r.key === o.key; }); }));
     if (clashes) clash = true;
     if (drawList) Ki().afterPress(drawList);      // the server's answer, whatever is being pressed in the list
+    if (listed && !clashes) return;
     var mine = ++turn, r = told[0], many = told.length - 1;
     (r ? nameOf(r) : Promise.resolve()).then(function (name) {
       if (mine !== turn) return;
@@ -725,6 +730,7 @@ var Profile = (function (root) {
           if (step && step.on()) return;      // the step stands in the list's place, and draws it when it ends
           drawn = onList();
           h.update(refusedBody(names, ctx));
+          if (told.length && !clash) forgetSaid();      // what came while a step stood here is on the list now
         }
         var again = draw = function () {
           if (step && step.on()) {
@@ -736,6 +742,7 @@ var Profile = (function (root) {
             return names[r.key] ? false : nameOf(r).then(function (name) { names[r.key] = name; return true; });
           })).then(function (read) { if (read.some(Boolean)) K.afterPress(paint); });
         };
+        draw.shows = function () { return !(step && step.on()); };
         draw();
         drawList = draw;
         if (told.length) forgetSaid();      // the list shows them

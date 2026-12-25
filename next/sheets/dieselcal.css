@@ -1,0 +1,75 @@
+/* next/sheets/dieselcal.css: the diesel calendar (dieselBus, dieselCal). Prefix dc-. Tokens only.
+ * docs/v2/plan/saathi-next-diesel-calendar-ui.md 6.13. */
+.dc-note { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border-radius: var(--r-12); background-color: var(--amber-soft); font-size: var(--fs-13); line-height: 18px; color: var(--ink); }
+.dc-note svg { flex-shrink: 0; margin-top: 1px; color: var(--amber); }
+.dc-wrap { display: block; }
+.dc-cal { min-width: 0; }
+.dc-day { min-width: 0; }
+.dc-bar { display: flex; align-items: center; gap: 4px; }
+.dc-arrow { width: var(--hit); height: var(--hit); flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: var(--r-full); color: var(--ink); transition: transform var(--d-press) var(--e-press); }
+.dc-arrow:active { transform: scale(0.94); }
+.dc-arrow[aria-disabled="true"] { color: var(--text-4); cursor: default; }
+.dc-arrow[aria-disabled="true"]:active { transform: none; }
+.dc-mn { flex: 1; min-width: 0; margin: 0; text-align: center; font-size: var(--fs-16); line-height: 22px; font-weight: 600; letter-spacing: -0.2px; color: var(--ink); }
+.dc-fig { margin: 2px 0 0; text-align: center; font-size: var(--fs-12); line-height: 16px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.dc-why { margin: 0; text-align: center; font-size: var(--fs-12); line-height: 16px; color: var(--text-3); }
+.dc-wk, .dc-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.dc-wk { margin-top: 8px; }
+.dc-wk span { height: 20px; overflow: hidden; text-align: center; font-size: var(--fs-11); line-height: 20px; font-weight: 600; color: var(--text-3); }
+.dc-blank { height: var(--hit); }
+.dc-d { position: relative; height: var(--hit); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: var(--fs-13); line-height: 16px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.dc-d::before { content: ''; position: absolute; top: 2px; right: 2px; bottom: 2px; left: 2px; border: 1px solid transparent; border-radius: var(--r-10); }
+.dc-n, .dc-dots, .dc-many { position: relative; }
+.dc-d:focus-visible { outline-offset: -2px; border-radius: var(--r-10); }
+.dc-d:active::before { background-color: var(--fill-hover); }
+.dc-has::before { background-color: var(--surface); border-color: var(--border); }
+.dc-has .dc-n { font-weight: 600; color: var(--ink); }
+.dc-mark::before { background-color: var(--red-soft); border-color: var(--red-soft); }
+.dc-mark .dc-n { color: var(--red); }
+.dc-sel::before { box-shadow: inset 0 0 0 2px var(--ink); }
+.dc-today .dc-n { width: 22px; height: 22px; border-radius: var(--r-full); background-color: var(--action); color: var(--on-action); line-height: 22px; text-align: center; }
+.dc-off { color: var(--chevron); cursor: default; }
+.dc-off:active::before { background-color: transparent; }
+.dc-dots { display: flex; gap: 3px; height: 4px; }
+.dc-dots i { width: 4px; height: 4px; border-radius: var(--r-full); background-color: var(--ink); }
+.dc-mark .dc-dots i { background-color: var(--red); }
+.dc-many { height: 10px; font-size: var(--fs-10); line-height: 10px; font-weight: 600; color: var(--ink); }
+.dc-mark .dc-many { color: var(--red); }
+.dc-w { position: absolute; top: 4px; right: 4px; display: flex; color: var(--red); }
+.dc-chk { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
+.dc-chk-t { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--fs-13); line-height: 18px; font-weight: 600; color: var(--red); }
+.dc-chk-t svg { flex-shrink: 0; }
+.dc-chk-t.dc-zero { font-weight: 400; color: var(--text-2); }
+.dc-step { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; min-height: var(--hit); padding: 0 10px; border-radius: var(--r-pill); font-size: var(--fs-13); line-height: 18px; font-weight: 500; color: var(--ink); white-space: nowrap; transition: transform var(--d-press) var(--e-press); }
+.dc-step:active { transform: scale(0.97); }
+.dc-step[aria-disabled="true"] { color: var(--text-4); cursor: default; }
+.dc-step[aria-disabled="true"]:active { transform: none; }
+.dc-dh { margin: 18px 2px 8px; font-size: var(--fs-15); line-height: 20px; font-weight: 600; color: var(--ink); }
+.dc-l { display: block; }
+.dc-bad { color: var(--red); }
+.dc-bad svg { margin-right: 4px; vertical-align: -1px; }
+.dc-warn { color: var(--amber); }
+.dc-gone .k-row-title { font-weight: 500; color: var(--text-2); text-decoration: line-through; }
+.dc-put { position: relative; }
+.dc-put::before { content: ''; position: absolute; top: -7px; right: -4px; bottom: -7px; left: -4px; }
+.dc-add { margin-top: 12px; }
+.dc-upd { margin: 14px 4px 0; font-size: var(--fs-12); line-height: 16px; color: var(--text-3); }
+@media (min-width: 600px) {
+  .dc-wrap { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .dc-dh { margin-top: 12px; }
+}
+/* stuck only in a window tall enough: in a shorter one the month would hide its own Earlier and Later */
+@media (min-width: 600px) and (min-height: 600px) { .dc-cal { position: sticky; top: 0; } }
+@media (pointer: fine) { .dc-d, .dc-blank { height: 36px; } }
+@media (hover: hover) and (pointer: fine) {
+  .dc-d:not(.dc-off):not(.dc-mark):hover::before { background-color: var(--fill); }
+  .dc-d:not(.dc-off):not(.dc-mark):active::before { background-color: var(--fill-hover); }
+  .dc-arrow:not([aria-disabled="true"]):hover, .dc-step:not([aria-disabled="true"]):hover { background-color: var(--fill); }
+}
+/* the desk's pane is white: a day with fills is told from an empty one by the page's grey */
+.dk .dc-has:not(.dc-mark)::before { background-color: var(--bg); }
+.dk .dc-has:not(.dc-mark):active::before { background-color: var(--fill-hover); }
+:lang(hi) .dc-fig, :lang(hi) .dc-why, :lang(hi) .dc-upd { line-height: 20px; }
+:lang(hi) .dc-note, :lang(hi) .dc-chk-t, :lang(hi) .dc-step { line-height: 22px; }
+:lang(hi) .dc-mn, :lang(hi) .dc-dh { line-height: 24px; letter-spacing: 0; }
+@media (prefers-reduced-motion: reduce) { .dc-arrow:active, .dc-step:active { transform: none; opacity: 0.7; } }

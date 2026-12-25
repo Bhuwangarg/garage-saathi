@@ -919,7 +919,7 @@ const MUTANTS = [
   { name: 'busAdd ignores the registration it is given', file: BA, from: "value: args && args.reg ? String(args.reg) : undefined", to: 'value: undefined', red: N_BUSADD },
   { name: 'the Insurers row does not open the list', file: SU, from: "App.swap(h, 'insurers', {}, { el: b });", to: '', red: N_SETUP },
   { name: 'an off-the-road bus is badged', file: FL, from: 'if (!st || st.offroad || st.notSeen) return null;', to: 'if (!st) return null;', red: N_FLEET },
-  { name: 'the picker is drawn into the second sheet again (the kit\'s third-sheet rule)', file: 'next/kit.js', from: "if (stack.length >= 2 && spec.name !== 'picker') {", to: 'if (stack.length >= 2) {', red: N_THIRD },
+  { name: 'the picker is drawn into the second sheet again (the kit\'s third-sheet rule)', file: 'next/kit.js', from: "if (sheetCount() >= 2 && spec.name !== 'picker') {", to: 'if (stack.length >= 2) {', red: N_THIRD },
   { name: 'an Accident is saved with no bus chosen', file: CR, from: "(type === 'accident' && !bus.on ? t('peIncFindBus') : '')", to: "''", red: N_LATE },
   { name: 'the seat chip never comes when the buses arrive', file: CR, from: "drawBus(); ws.check();\n        }, function", to: "ws.check();\n        }, function", red: N_LATE },
   { name: 'the buses are not asked for when the sheet opens', file: CR, from: "Promise.resolve(ctx.load(['buses'])).then(function () {\n          findSeat();", to: "Promise.resolve().then(function () {\n          findSeat();", red: N_LATE },

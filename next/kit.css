@@ -290,3 +290,10 @@ h1, h2, p { margin: 0; font-weight: inherit; }
   .k-shake { animation: none; }
   .k-press:active, .k-btn:active, .k-chip:active, .k-key:active, .k-avatar-btn:active { transform: none; opacity: 0.7; }
 }
+
+/* K1 pages: drawn in the place of the top sheet, in its box. The covered sheet keeps its scrim and shadow. */
+.k-sheet.k-page { box-shadow: none; transition: none; }
+.k-pageback { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; align-self: flex-start; min-height: var(--hit); margin: 8px 0 0 12px; padding: 0 10px; border-radius: var(--r-pill); font-size: var(--fs-14); line-height: 18px; font-weight: 600; color: var(--ink); }
+.k-pageback:active { opacity: 0.5; }
+@media (hover: hover) and (pointer: fine) { .k-pageback:hover { background-color: var(--fill); } }
+:lang(hi) .k-pageback { line-height: 22px; }

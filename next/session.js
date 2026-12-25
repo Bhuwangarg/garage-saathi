@@ -87,18 +87,31 @@ var Session = (function (root) {
   /* A LIST DOES NOT MOVE UNDER A HAND ON ITS WAY (small rules R6c). A press that has begun is held (kit.js afterPress);
      between two presses, while somebody scrolls or brings a finger or the mouse to a row, what a pull brought moved the
      rows all the same, and the row under it was another. So what arrives waits until the page has had no pointermove,
-     scroll or wheel for STILL_MS, and at most HELD_MS. On a page nobody touches nothing is later for it. */
+     scroll or wheel for STILL_MS, and at most HELD_MS. On a page nobody touches nothing is later for it.
+     The page is told of these with its next frame, and a machine that is short of time is late with that: a page under a
+     moving hand looked still, and its rows moved (once on GitHub, 25 Dec 2026; the Inbox's list went down by a row 0.1 s
+     after a report came). So a page that looks still is looked at again when a frame has come; what is drawn is not seen
+     before that anyway. A page that nobody sees gets no frame, and is asked for none. */
   var STILL_MS = 600, HELD_MS = 3000;
-  var movedAt = 0, held = null;          // held: the timer of what has arrived and waits for a still hand
+  var movedAt = 0, held = null;          // held: what has arrived and waits for a still hand, { since, seen: a frame has come }
   if (root && root.document && typeof root.document.addEventListener === 'function') {
     ['pointermove', 'scroll', 'wheel'].forEach(function (name) {
       root.document.addEventListener(name, function () { movedAt = Date.now(); }, { capture: true, passive: true });
     });
   }
-  function whenStill(since) {
-    var wait = Math.min(movedAt + STILL_MS, since + HELD_MS) - Date.now();
-    held = wait > 0 ? setTimeout(function () { whenStill(since); }, wait) : null;
-    if (held === null) redraw();
+  function whenStill(it) {
+    if (held !== it) return;             // drawn meanwhile, with something that did not wait
+    var ends = it.since + HELD_MS, wait = Math.min(movedAt + STILL_MS, ends) - Date.now();
+    function again() { whenStill(it); }
+    if (wait > 0) { it.seen = false; setTimeout(again, wait); return; }
+    if (!it.seen && ends > Date.now() && root && root.requestAnimationFrame && !(root.document && root.document.hidden)) {
+      it.seen = true;
+      root.requestAnimationFrame(again);
+      setTimeout(again, ends - Date.now());        // hidden before its frame came
+      return;
+    }
+    held = null;
+    redraw();
   }
 
   var redrawTimer = null, routeChanged = false;
@@ -110,10 +123,10 @@ var Session = (function (root) {
   function redraw(opts) {
     if (opts && opts.route) routeChanged = true;
     if (opts && opts.arrived) {
-      if (!redrawTimer && held === null) whenStill(Date.now());
+      if (!redrawTimer && held === null) { held = { since: Date.now(), seen: false }; whenStill(held); }
       return;
     }
-    if (held !== null) { clearTimeout(held); held = null; }
+    held = null;
     if (redrawTimer) return;
     redrawTimer = setTimeout(function () {
       redrawTimer = null;

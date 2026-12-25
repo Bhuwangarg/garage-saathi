@@ -29,6 +29,30 @@ disagree about how it looks, moves or reads, this doc wins.
      person who corrected it must be told" holds when the two devices never meet before the server does.
    Each rule gets a server test that fails before the change is made.
 
+**What has changed since this was written (22 Dec). Where it differs from the text below, this counts.**
+1. **The owner's answers.** Q1 to Q5 as recommended (UX doc, section 8). On 22 Dec: the change log goes live before
+   this; the supervisors and the crew manager do the clean-up, against the pump's bills; a past month's company bill may
+   change, and the office tells that company. The first month is D8's.
+2. **The server's rules are built** (contract 4.4, `test_fuel_corrections.py`). Who logged a fill and when are kept as
+   stored, not refused, because the older apps send the whole of their copy. `fuel` and `def` are paired stores (contract
+   4.7): a write puts right only the fields that differ from the copy it was made on, so section 7.4's step 6 holds on
+   the server too. The merge bug is fixed: `doEditFill` writes `null`, `''` and `false`.
+3. **The kit has moved on.** A third sheet now replaces the second one with its footer (`replaceTop`), asks about typing
+   first, and the second one's content is gone. So a page (K1) is still what the calendar needs, but the first two reasons
+   under "Why not the third-sheet rule" are the old kit's. K3 and K4 are done (`typed(ev)` in `kit.js`; `askFirst` in
+   `desk.js`): their checks C14 and C15 are still wanted. A sheet is drawn over only when no press is down (`Kit.afterPress`), and what
+   draws itself again uses `h.renew`.
+4. **"Still arriving"** is `arriving(ctx, again)` in `next/screens/fleet.js`: its sentence, or null. The calendar uses it.
+5. **The fill form takes a second Save for a reading out of order** (`judge()` in `entrySpec`); the correction form still
+   has the tick, and gets the same rule (D16).
+6. **Pictures of records** are asked for with `Kit.pic(address)` once that is on main. This feature draws none.
+7. **One line is added to the correction form, the Remove question and Add**, because the office has to tell the company:
+   when the fill's day, before or after the change, is in a month before this one, and its bus belongs to a company,
+   `dcBill`: "This changes {company}'s bill for {month}. The office tells them." / "इससे {company} का {month} का बिल बदलेगा।
+   ऑफ़िस उन्हें बताएगा।" Grey (`k-foot`), above Save. For Remove it is the last sentence of the body. A fill moved between
+   two companies' buses names both, each on its own line.
+8. Line numbers below are those of 18 Dec.
+
 ---
 
 ## 1. Floor, tokens, icons
@@ -832,6 +856,9 @@ moves what they are reading. "Updated {ago}" says how old the picture is, and th
   - "Before" and "after" are by `at`.
 - **The place** is the typed date, put among that day's fills by the typed reading (`placeAt`). With no reading typed,
   it is the end of that day.
+- **A fill that only changes its bus keeps its moment** (25 Dec 2026). A day somebody else gave it meanwhile stands, and
+  a fill of six in the morning does not go behind one of nine. Only where it was logged on another day than its own is
+  the moment not the pump's: there its reading finds its place among the other bus's fills of that day (`placeIn`).
 - **Not the extremes.** The neighbours are not the highest reading before nor the lowest after (`lastInfo` and
   `nextInfo`). In a clean-up, a typo far back would otherwise be the reading every later fill is told it is below.
 
@@ -865,7 +892,8 @@ It is worked out on every `input`: `trips()` over the bus's fills as stored, and
   - The hint and a toast say "Reading is lower than the 2 Dec fill's (4,53,634 km) — tap Save again to record it", or
     "Reading is higher than the 9 Dec fill's (4,55,210 km) — tap Save again to record it".
   - The field's reason reads `dcOdoLowerOn` or `n4FlOdoHigherOn`, to match.
-- **Second tap.** The second tap saves.
+- **Second tap.** The second tap saves. One within 0.6 seconds of the first is the second half of a double tap, not an
+  answer to what the first one asked, and does nothing (25 Dec 2026; the pump's own fill form too).
 - **Disarming.** Any change to the reading, the date or the bus takes the armed second tap away. This is the fill
   form's rule (fleet.js:1271-1286).
 
@@ -885,7 +913,8 @@ It is worked out on every `input`: `trips()` over the bus's fills as stored, and
    fill at the pump. A reading that is now out of order arms the second tap, as above, without writing.
 6. **The write** starts from the fresh record and sets on it only the fields this person changed: litres, cost,
    odometer, noKm, full, pump, place, the day and the bus.
-   - When the day or the bus changed, `at` is placed again (`placeAt` on the target bus).
+   - When the day changed, `at` is placed again (`placeAt` on the target bus). When only the bus changed, `at` stays, or
+     finds its place within its own day (§7.3).
    - When the day changed and the record has no `loggedAt`, `loggedAt` becomes the old `at`, once.
    - When the reading, the day or the bus changed, `odoBelowLast` and `odoAboveNext` are set to the neighbour's
      reading if this save went past that warning, and to `null` if it did not (D19).

@@ -391,7 +391,10 @@ test('fuelEdit sheet: fixed bus not tappable, fields filled, no Diesel/AdBlue se
   assert(/RJ14 PA 1023/.test(s.body) && !/data-act="n4PickBus"/.test(s.body) && !/k-seg\b/.test(s.body) && !/data-act="n4Kind"/.test(s.body));
   assert(/id="n4-lit"[^>]*value="80"/.test(s.body) && /id="n4-amt"[^>]*value="7200"/.test(s.body) && /id="n4-odo"[^>]*value="99800"/.test(s.body));
   assert(/id="ba-pump"[^>]*value="HP"/.test(s.body) && /id="ba-place"[^>]*value="x"/.test(s.body));
-  assert(!/delete|remove/i.test(s.body), 'a correction has no delete');
+  /* a diesel fill can be removed here since the diesel calendar (UI 7.2), and only there: AdBlue keeps its old form */
+  assert(/data-control="fuel-remove"/.test(s.body) && /Remove this fill/.test(s.body), 'no Remove on a diesel fill');
+  const ad = BA.sheets.fuelEdit({ kind: 'def', id: 'd1' }, env('owner', { buses: [bus()], def: [{ id: 'd1', busId: 'b1', at: NOW - 3600000, litres: 5, cost: 400 }] }).ctx);
+  assert(ad.actions && !/fuel-remove|delete|remove/i.test(ad.body), 'AdBlue has a delete');
   assert.strictEqual(s.actions.length, 1); assert(/Save the change/.test(s.actions[0]));
   const d = BA.sheets.fuelEdit({ kind: 'def', id: 'nope' }, e.ctx);
   assert(!d.actions, 'a missing fill draws no form');
@@ -443,6 +446,26 @@ test('fuelEdit opens a fill that holds a reading with its reading, even under "O
   assert(/id="n4-odo"[^>]*value="100500"/.test(h) && /id="n4-nokm"(?![^>]*checked)/.test(h), 'the reading is hidden behind the tick');
   const n = BA.sheets.fuelEdit({ kind: 'fuel', id: 'f6' }, e.ctx).body;
   assert(/id="n4-nokm"[^>]*checked/.test(n) && !/id="n4-odo"/.test(n), 'a fill saved with no reading opens ticked, no km box');
+});
+
+test('a fill given another bus keeps the moment it was made at; one logged on another day finds its place there by its reading', async () => {
+  const H = 3600000, today = NOW - 12 * H, then = today - 5 * DAY;      // two midnights
+  const f = (id, busId, at, odometer, loggedAt) => ({ id, busId, at, loggedAt: loggedAt || at, litres: 100, cost: 9000, odometer, full: true });
+  const e = env('supervisor', { buses: [bus(), bus({ id: 'b2', regNo: 'RJ14 PA 2002', odometer: 50400 })], fuel: [
+    f('first', 'b2', NOW - 40 * DAY, 40000), f('nine', 'b2', then + 9 * H, 47000), f('nine2', 'b2', today + 9 * H, 50400),
+    f('six', 'b1', today + 6 * H, 50100),                                  // filled at six this morning
+    f('typed', 'b1', then + 18 * H, 46700, then + DAY + 18 * H),           // typed the evening after, so put at six in the evening
+    f('real', 'b1', then + 18 * H, 46700)                                  // filled at six in the evening
+  ] });
+  const move = (id, more) => BA.doEditFill(e.ctx, { kind: 'fuel', id, vals: Object.assign({ litres: '100', cost: '9000', odometer: String(e.store('fuel').get(id).odometer), full: true, busId: 'b2' }, more), extra: {} });
+  const a = await move('six');
+  assert(a.ok && a.rec.at === today + 6 * H && a.rec.odoBelowLast === null, 'six in the morning, before the one of nine: ' + JSON.stringify(a));
+  const b = await move('typed');
+  assert(b.ok && b.rec.at === then + 9 * H - 1 && b.rec.odoBelowLast === null && b.rec.loggedAt === then + DAY + 18 * H, 'before the fill whose reading is higher: ' + JSON.stringify(b));
+  const c = await move('real');
+  assert(!c.ok && c.why === 'order' && c.lower === 47000, 'a moment that is its own is not moved: the reading is asked about: ' + JSON.stringify(c));
+  const d = await move('real', { allowLower: true });
+  assert(d.ok && d.rec.at === then + 18 * H && d.rec.odoBelowLast === 47000, JSON.stringify(d));
 });
 
 /* The server puts back every field an edit leaves out (sync_server.py _merge_stale_fields, its last loop: a field the stored

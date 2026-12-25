@@ -8,7 +8,7 @@ open again (t_lost_update.py: status 'open', closedBy 'u-sup'). No clock is need
 edit is newer than the close, and its copy of the card is not.
 
 The contract as revised a third time on 19 Dec (v2-contract.md 4.7). A pushed record of jobcards, buses,
-drivers, components or gatechecks, and since 22 Dec of breakdowns, vendors or purchases, may carry, beside store, id, data and updatedAt, `base` -- the server
+drivers, components or gatechecks, and since 22 Dec of breakdowns, vendors, purchases, fuel or def, may carry, beside store, id, data and updatedAt, `base` -- the server
 stamp of the copy its change started from -- and `touched` -- every top-level field where the record sent
 differs from that copy. On that pair, and onto a stored row that is not deleted, every field it does not
 name is set to the stored row's, or removed where the stored row has none, BEFORE the guards; the guards
@@ -475,7 +475,7 @@ for newer in (True, False):
     check("  ...stamped above the phone's own stamp, as every edit on an old copy is",
           at > sent_at and got.get("updatedAt") == at, "stored at %s, sent at %s" % (at, sent_at))
 
-print("\nThe office's papers: a breakdown, a supplier, a bill (22 Dec)")
+print("\nThe office's papers: a breakdown, a supplier, a bill, a fill (22 Dec)")
 WORK = {
     "breakdowns": ({"busId": "b1", "system": "engine", "description": "Fan belt", "jobId": None, "downtimeHours": None},
                    (SUP, {"jobId": "jc-77"}), (OWNER, {"downtimeHours": 5}),
@@ -487,6 +487,11 @@ WORK = {
                    "paymentStatus": "pending", "paidAt": None, "paidBy": None},
                   (OWNER, {"amount": 4700}), (SUP, {"paymentStatus": "paid", "paidAt": 1, "paidBy": SUP["id"]}),
                   "the amount corrected by the owner, the bill marked paid by a supervisor on the copy from before"),
+    "fuel": ({"busId": "b1", "at": 1000, "loggedAt": 2000, "by": STORE["id"], "litres": 375, "cost": 35562,
+              "odometer": 239965, "full": True}, (CM, {"at": 500}), (SUP, {"litres": 357, "cost": 33900}),
+             "a diesel fill's day put right by one, its litres and rupees by another"),
+    "def": ({"busId": "b1", "at": 1000, "loggedAt": 2000, "by": STORE["id"], "litres": 20, "cost": 1100, "odometer": 0},
+            (CM, {"litres": 21}), (OWNER, {"cost": 1155}), "an AdBlue fill's litres by one, its rupees by another"),
 }
 for store, (first, one, two, what) in WORK.items():
     for newer in (True, False):
@@ -529,7 +534,9 @@ STORES = {"buses": {"id": "b-r", "regNo": "RJ14 PA 1", "company": "Volvo", "mode
           "jobcards": card("jc-r", priority="high", remark="r", notes="n", extra="first"),
           "breakdowns": {"id": "bd-r", "busId": "b1", "system": "ac", "description": "d", "extra": "first"},
           "vendors": {"id": "v-r", "name": "Sharma", "phone": "1", "extra": "first"},
-          "purchases": {"id": "pu-r", "supplier": "Sharma", "amount": 10, "extra": "first"}}
+          "purchases": {"id": "pu-r", "supplier": "Sharma", "amount": 10, "extra": "first"},
+          "fuel": {"id": "f-r", "busId": "b1", "at": 5, "litres": 10, "pump": "P", "extra": "first"},
+          "def": {"id": "df-r", "busId": "b1", "at": 5, "litres": 10, "extra": "first"}}
 for store, first in STORES.items():
     # the R fields, and one outside them; where the contract names none, what the record holds
     fields = list(S._MERGE_REFUSE.get(store) or sorted(set(first) - {"id", "extra"})) + ["extra"]

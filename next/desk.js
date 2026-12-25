@@ -143,7 +143,7 @@ var Desk = (function (root) {
 
   function paintSide() {
     var nav = up.root.querySelector('.dk-nav');
-    if (nav) nav.innerHTML = sideHtml();
+    if (nav) K().renew(nav, sideHtml());
   }
 
   function footHtml() {
@@ -174,7 +174,7 @@ var Desk = (function (root) {
 
   /* What the "back" above the head says: the one beneath it in the stack, or Today when the stack stands on Today. */
   function backLabelFor(i) {
-    if (i > 0) return t('dkBack', [plain(up.stack[i - 1].spec.title)]);
+    if (i > 0) { var s = up.stack[i - 1].spec; return t('dkBack', [plain(has(s.backAs) ? s.backAs : s.title)]); }
     var p = placeById(up.placeId);
     return p && p.wide ? t('dkBack', [t(p.word)]) : '';
   }
@@ -198,7 +198,7 @@ var Desk = (function (root) {
       var b = entry.h.el && bodyOf(entry);
       if (!b) return;
       var s = b.scrollTop;
-      if (over) { K().said(b, html); b.innerHTML = html; } else if (!K().renew(b, html)) return;
+      if (over) { K().said(b, html); K().keepPlace(b, function () { b.innerHTML = html; }); } else if (!K().renew(b, html)) return;
       b.scrollTop = s;
     }
     return {
@@ -381,10 +381,11 @@ var Desk = (function (root) {
 
   function drawBase() {
     var d = up.detail;
-    d.innerHTML = '<div class="dk-base"></div>';
-    var base = d.firstChild;
-    renderInto(base, placeById(up.placeId));
-    up.baseEl = base;
+    K().keepPlace(d, function () {
+      d.innerHTML = '<div class="dk-base"></div>';
+      up.baseEl = d.firstChild;
+      renderInto(up.baseEl, placeById(up.placeId));
+    });
   }
 
   function drawList(keepScroll) {
@@ -404,7 +405,7 @@ var Desk = (function (root) {
         setTimeout(function () { if (up) up.pending = null; }, 0);
       }, true);
     }
-    renderInto(up.listEl, p);
+    K().keepPlace(up.listEl, function () { renderInto(up.listEl, p); });
     up.listEl.scrollTop = top;
     mark();
   }
@@ -476,6 +477,10 @@ var Desk = (function (root) {
     var cur = -1, i;
     for (i = 0; i < rows.length; i++) if (rows[i].classList.contains('dk-sel')) cur = i;
     if (k === 'Enter') {
+      /* What Tab has reached is what Enter presses: another row, a button above the list. With a row chosen every one of
+         them led into the pane, and "Add bus" could not be opened without a mouse (25 Dec 2026). */
+      var on = el && el.closest ? el.closest('button, a[href], [data-act]') : null;
+      if (on && !on.classList.contains('dk-sel')) return;
       var f = up.detail.querySelector('button, input, select, textarea, [tabindex]');
       if (f && cur >= 0) { ev.preventDefault(); f.focus(); }
       return;
@@ -483,6 +488,7 @@ var Desk = (function (root) {
     var next = k === 'Home' ? 0 : k === 'End' ? rows.length - 1 : k === 'ArrowDown' ? Math.min(rows.length - 1, cur + 1) : Math.max(0, cur < 0 ? 0 : cur - 1);
     ev.preventDefault();
     rows[next].click();
+    if (el !== up.listEl && up.listEl.contains(el) && rows[next].focus) rows[next].focus({ preventScroll: true });      // the keyboard's place goes along
     if (rows[next].scrollIntoView) rows[next].scrollIntoView({ block: 'nearest' });
   }
 
@@ -516,7 +522,13 @@ var Desk = (function (root) {
       listEl: null, baseEl: null, lastRoute: null, detail: null, onKey: onKey
     };
     up.detail = up.root.querySelector('.dk-detail');
-    K().on(up.root.querySelector('.dk-side'), 'dkGo', function (b) { if (b.args !== up.placeId) select(String(b.args)); });
+    K().on(up.root.querySelector('.dk-side'), 'dkGo', function (b, ev) {
+      if (b.args === up.placeId) return;
+      select(String(b.args));
+      /* chosen with a key (a click that no pointer made counts none): on into the list, where Tab, the arrows and Enter go on */
+      var to = up && up.placeId === b.args && ev && ev.detail === 0 ? up.listEl || up.detail : null;
+      if (to && to.focus) to.focus({ preventScroll: true });
+    });
     K().on(up.detail, 'dkBack', function () {
       var e = up.stack[up.stack.length - 1];
       /* the pane's own Back closes the sheet as the phone's X does, and like it asks first when it was typed in */

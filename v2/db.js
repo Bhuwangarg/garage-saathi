@@ -323,7 +323,11 @@ const R_FIELDS = {
   breakdowns: [],
   vendors:    [],
   purchases:  [],
-  /* Nor of these (23 Dec 2026). The server's own stamps on a policy or a claim read as a correction, so judged whole an
+  /* Diesel and AdBlue, since the calendar puts old fills right (22 Dec 2026): one person corrects the litres and another
+   * the day, and the later save took the other's back. */
+  fuel:       [],
+  def:        [],
+  /* Nor is anybody told of these (23 Dec 2026). The server's own stamps on a policy or a claim read as a correction, so judged whole an
    * OLDER save won: a premium typed with no signal took the owner's later one and the document off a policy, an estimate
    * went back from 1,20,000 to 95,000, and a policy linked to its insurer put the garage's day rate back. */
   policies:   [],
@@ -1336,8 +1340,9 @@ const DB = {
   // the server forgets it too, we stamp a tombstone {_deleted:true, updatedAt}
   // and DIRTY it so the outbox pushes the deletion to every device. The tombstone
   // is filtered out of all()/get() so the UI treats it as gone. Use this anywhere
-  // a delete must propagate (wrong bill, cancelled report, etc.).
-  async softDel(store, id) {
+  // a delete must propagate (wrong bill, cancelled report, etc.). `by`, for a screen that says who removed a record: the
+  // server writes `_by` on every write, but a device is not sent its own write back.
+  async softDel(store, id, by) {
     const gen = _dbGen;
     const into = _dbName;
     const snaps = !!R_FIELDS[store] && id != null;
@@ -1346,7 +1351,7 @@ const DB = {
     _begin(into);
     try {
       const cur = await this._rawGet(store, id);
-      const obj = Object.assign({}, cur || { id }, { id, _deleted: true, updatedAt: stampNow(cur) });
+      const obj = Object.assign({}, cur || { id }, { id, _deleted: true, updatedAt: stampNow(cur) }, by ? { _by: by } : null);
       if (snaps) await this._saveSnapped(store, id, obj, owed, gen);
       else await this._write(store, obj, false, undefined, gen);
       if (typeof DB.onChange === 'function') DB.onChange(store, id, into);

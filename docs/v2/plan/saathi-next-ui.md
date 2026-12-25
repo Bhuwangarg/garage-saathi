@@ -1700,7 +1700,10 @@ arithmetic. List scroll padding `0 --s-10 --s-12`. Windowed past 200 rows (§1.7
 
 Keyboard: Up/Down move the selection and the detail follows at once (no animation; the row is kept in view with
 `block: 'nearest'`); Home/End; Enter moves focus into the detail; `/` focuses search; Esc clears search. Tab order:
-sidebar, list, detail.
+sidebar, list, detail. (25 Dec 2026) What Tab has reached is what Enter presses, whatever row is chosen: only on the
+chosen row, or with nothing reached, does Enter go into the detail. A place chosen with Enter puts the focus on its list.
+What a sync draws again keeps the keyboard's place: the focus goes to the same control in the new drawing (`kit.js`
+keepPlace), here and on the phone's layout.
 
 ### 9.5 Detail pane
 

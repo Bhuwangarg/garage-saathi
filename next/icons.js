@@ -40,6 +40,7 @@ var Icon = (function () {
     trend: ['0 0 16 16', 2, '<path d="M4 12L12 4"/><path d="M6 4H12V10"/>'],
     truck: [D, 2, '<path d="M3 7h13v9H3zM16 10h3l2 3v3h-5"/><circle cx="7" cy="18" r="1.5"/><circle cx="17" cy="18" r="1.5"/>'],
     fuel: [D, 2, '<path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M14 9h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0V8l-3-3M7 8h4"/>'],
+    calendar: [D, 1.8, '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>'],
     power: [D, 2, '<path d="M12 3v9M7.5 6.5a7 7 0 1 0 9 0"/>'],
     'delete-key': [D, 1.5, '<path d="M21 6H9l-7 6 7 6h12a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1z"/><line x1="17" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="17" y2="15"/>'],
     lock: [D, 2, '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'],

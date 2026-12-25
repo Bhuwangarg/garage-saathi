@@ -135,9 +135,12 @@ def main():
     for k in ("pump", "place", "lat", "lng"):       # an older copy: from before those were written at all
         held.pop(k, None)
     push(SUP, "fuel", dict(FILL, id=rid), t0 + 5000)  # the supervisor's phone fills in the pump and the place
-    res = push(CREWM, "fuel", dict(held, litres=125), t0 + 2000)   # the stale correction, stamped in between
+    res = push(CREWM, "fuel", dict(held, litres=125), t0 + 2000)   # the correction, stamped in between
+    check("stamped before the supervisor's save, its person is told that somebody was first, and nothing changes",
+          [r["reason"] for r in res["refused"]] == ["stale"] and stored("fuel", rid)["litres"] == 120, "%r" % res)
+    res = push(CREWM, "fuel", dict(held, litres=125), t0 + 7000)   # and stamped after it
     rec = stored("fuel", rid)
-    check("the stale correction lands", res["applied"] == 1 and not res["refused"], "%r" % res)
+    check("stamped after it, the correction lands", res["applied"] == 1 and not res["refused"], "%r" % res)
     check("  ...with its own change", rec.get("litres") == 125, "stored litres %r" % rec.get("litres"))
     check("  ...and the pump and place it never saw are kept",
           (rec.get("pump"), rec.get("place"), rec.get("lat"), rec.get("lng"))
