@@ -166,7 +166,7 @@ def child(mode):
         meter_postgres(S)
     clock = [T0]
     S.now_ms = lambda: clock[0]
-    S.send_push = lambda *a, **k: 0
+    S._alert = lambda *a, **k: 0
     # What each job says when there is nothing to do. (12 crew work here; three of them had something last week.)
     JOBS = {
         "gate": (S.gate_ai_tick, "checked", "AI_GATE_DAILY_CALLS", {"ok": True, "checked": 0, "flagged": 0, "pending": 0}),

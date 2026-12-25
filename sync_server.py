@@ -378,7 +378,7 @@ NIGHT_START_IST, NIGHT_END_IST = 23, 5                            # night-moveme
 VAPID_PUBLIC = os.environ.get("VAPID_PUBLIC", "BPbZL6mTam86eXAc8zT4vDCnP-0huKTqogZVEWjkUrhEkpIIS-V_kdFC9o78Ibu55ln7QSqUaoVT0Uq7lWX7-r8")
 VAPID_SUBJECT = os.environ.get("VAPID_SUBJECT", "mailto:mahalaxmitravels96@gmail.com")
 try:
-    from pywebpush import webpush, WebPushException   # installed via requirements.txt on the host
+    from pywebpush import webpush   # installed via requirements.txt on the host
     _WEBPUSH = True
 except Exception:
     _WEBPUSH = False
@@ -393,8 +393,10 @@ def _vapid_pem_path():
     pem = os.environ.get("VAPID_PRIVATE_KEY", "")
     if pem:
         out = "/tmp/vapid_private.pem"
-        with open(out, "w") as f:
+        part = "%s.%s" % (out, uuid.uuid4().hex)
+        with open(part, "w") as f:
             f.write(pem.replace("\\n", "\n"))
+        os.replace(part, out)       # whole at once: an alert on its way to another phone reads it at this moment
         return out
     return None
 # Vercel caps a serverless request body at ~4.5 MB, and photos arrive as base64
@@ -445,8 +447,8 @@ MAX_PUSH_BYTES = int(os.environ.get("MAX_PUSH_MB", "6")) * 1024 * 1024
 # splits — needs to know what it is starting from, and by then it is too late
 # to start recording it. Bump this whenever the shape changes; the server
 # writes it down and says so in the log when it moves.
-# 2: records.heard (_heard_col).
-SCHEMA_VERSION = 2
+# 2: records.heard (_heard_col). 3: alertsubs.
+SCHEMA_VERSION = 3
 
 PROTOCOL_VERSION = 1
 _VERSIONED = re.compile(r"^/v(\d+)(/.*)$")
@@ -493,6 +495,7 @@ OWN_ANSWER_ROUTES = frozenset((
     "/bus/now", "/bus/day", "/bus/fix",   # bus timing: owner and supervisor (docs/v2/plan/bus-timing-ui.md 0.3)
     "/changelog",         # 16 Dec: who changed what, the owner's alone (saathi-next-changelog-ui.md)
     "/insurance/active",  # which buses are in service, for the logins that keep the insurance policies
+    "/push/vapid",        # the key a browser needs before it can be sent an alert (saathi-next-follow-up-ui.md section 5)
 ))
 
 
@@ -1136,6 +1139,15 @@ def db():
         except Exception:
             pass
         _changelog_table(c)
+        # The phones that are told of a bus at the gate or not safe to drive (_alert). `pushsubs`, above, knew a role
+        # and not whose phone it was; nothing reads that one any more. Two containers that make this one in the same
+        # moment can collide, and that must not stop a start.
+        try:
+            c.execute("""CREATE TABLE IF NOT EXISTS alertsubs(
+                endpoint TEXT PRIMARY KEY, sub TEXT, uid TEXT, lang TEXT, mark TEXT, at BIGINT)""")
+            c.commit()
+        except Exception as e:
+            print("alerts table: %s" % type(e).__name__)
         # Bus timing's server-only tables (bt_*): never records, never pulled.
         try:
             bustime_store.ensure_schema(c)
@@ -2853,6 +2865,8 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
             return "only the owner or a supervisor marks a bill as paid"
         return None
 
+    if store == "driverreports" and data.get("unsafe") is not True and not (old or {}).get("unsafe"):
+        data.pop("unsafe", None)            # the tick "not safe to drive" is on, or it is not there: it alerts people (push)
     if store == "driverreports" and not manager:
         if not old:
             return None
@@ -5187,6 +5201,10 @@ def report_ai_tick(call=None):
             c = db()
             try:
                 rev = _base_rev(c)
+                # As both stand now, and before anybody else reads or writes them: one report gives one alert, though two
+                # servers read it at once, and none when it got its tick or was taken back while Claude read it.
+                was = _store_row(c, "reportai", rec["id"]) or {}
+                now_r = _store_rows(c, "driverreports", "id=?", (r["id"],), photos=False).get(r["id"]) or {}
                 _upsert_record(c, "reportai", rec["id"], rec, now_ms(), rev)
                 c.commit()
             finally:
@@ -5194,11 +5212,10 @@ def report_ai_tick(call=None):
         out["drafted"] += 1
         if draft["unsafe"]:
             out["unsafe"] += 1
-            try:   # the people who decide hear about an unsafe bus now, not at their next look
-                send_push("Garage Saathi", "⚠️ %s: %s" % ((bus or {}).get("regNo") or "Bus", draft["title"]), "/",
-                          roles=("owner", "supervisor"))
-            except Exception:
-                pass
+            # The people who decide hear about an unsafe bus now, not at their next look: the reporter too, whose own
+            # words did not say so.
+            if now_r.get("status") == "open" and not now_r.get("unsafe") and not was.get("unsafe"):
+                _alert("maybeUnsafe", now_r)
     out["pending"] = max(0, len(todo) - out["drafted"])
     return 200, out
 
@@ -5637,10 +5654,6 @@ def digest_tick(force=False, biz="Mahalaxmi Travels", call=None, now=None):
             c.commit()
         finally:
             c.close()
-    try:
-        send_push("Monday summary", "📰 " + d["headline"], "/", roles=("owner", "supervisor"))
-    except Exception:
-        pass
     return 200, {"ok": True, "week": week, "written": True, "headline": d["headline"]}
 
 
@@ -7205,8 +7218,8 @@ def _changelog_table(c):
 
 
 # Every table this server makes, the bus timing's from its own module.
-_OWN_TABLES = ("records", "users", "sys", "pushsubs", "gpslive", "loginfails", "disabledlogins", "aiusage", "ratelimit",
-               "changelog") + bustime_store.TABLES
+_OWN_TABLES = ("records", "users", "sys", "pushsubs", "alertsubs", "gpslive", "loginfails", "disabledlogins", "aiusage",
+               "ratelimit", "changelog") + bustime_store.TABLES
 
 
 def _close_tables(c):
@@ -7335,7 +7348,8 @@ def push(records, actor=None):
             return isinstance(d, dict) and r.get("store") == "policies" and bool(d.get("_deleted"))
         records = [r for r in records if not _tomb(r)] + [r for r in records if _tomb(r)]
         applied_ledger = []   # ledger rows this push actually stored
-        gate_alerts = []      # gate checks that just went to the office
+        gate_alerts = []      # gate checks that just went to the office, or were held
+        unsafe = []           # drivers' reports that just said the bus is not safe to drive
         # A phone whose counts go by its lines (_count_by_lines): its lines first, with whatever else the push has, then
         # the counts they come to, then its parts.
         fresh, counted = [], []         # the lines this push stored; the counts they moved, for `stockmoves`
@@ -7839,9 +7853,13 @@ def push(records, actor=None):
                         fresh.append((data, upd))
                 if store == "drivers" and isinstance(data, dict):
                     _sync_disabled_login(c, data)
-                if (store == "gatechecks" and isinstance(data, dict) and data.get("status") == "awaiting"
-                        and (existing or {}).get("status") != "awaiting"):
+                if (store == "gatechecks" and isinstance(data, dict) and data.get("status") in ("awaiting", "held")
+                        and (existing or {}).get("status") != data["status"]):
                     gate_alerts.append(data)
+                if (store == "driverreports" and isinstance(data, dict) and data.get("unsafe") is True
+                        and data.get("status") == "open" and not data.get("_deleted")
+                        and not (existing or {}).get("unsafe")):
+                    unsafe.append(data)
                 _log_change(lines, store, rid, m["before"] if m else existing, data, actor)
                 heard = (_hear(heard, actor["id"], said, upd, as_sent) if said
                          else _hear(heard, actor["id"], unsaid, upd, False) if unsaid and _HEARD_COL == "heard" else None)
@@ -7889,9 +7907,9 @@ def push(records, actor=None):
         _write_log(c, lines)
         c.commit()
         c.close()
-    # After the lock is released: a push notification is a network call.
-    for g in gate_alerts:
-        _gate_alert(g)
+    # After the lock is released: a push notification is a network call. All of them at once: this save is answered when
+    # they are done, and a phone gives up on it after 15 seconds.
+    _side_by_side([(_gate_alert, g) for g in gate_alerts] + [(_alert, "unsafe", r, r.get("_by")) for r in unsafe])
     return dict({"ok": True, "applied": applied, "rejected": rejected,
                  "refused": refused, "maxRev": rev}, **({"same": same} if same else {}))
 
@@ -8781,10 +8799,6 @@ def ingest_gps(events):
             for ev in new_events:
                 rev = _upsert_record(c, "gpsevents", ev["id"], ev, now, rev)
             c.commit(); c.close()
-        # Push the most urgent misuse signal (night movement) to owners/supervisors.
-        for ev in new_events:
-            if ev["type"] == "night":
-                send_push("🌙 Night movement", f"{ev['reg']} is moving at night — confirm it's an authorised trip.", "/")
     # Persist latest positions so the live map survives a server restart/spin-down.
     if accepted:
         try:
@@ -8860,72 +8874,198 @@ _PUSH_HOSTS = re.compile(r"^(fcm\.googleapis\.com|android\.googleapis\.com|updat
 def valid_push_endpoint(ep):
     try:
         u = urllib.parse.urlparse(ep)
+        port = u.port               # raises for one that is no port
     except Exception:
         return False
-    return (u.scheme == "https" and not u.username and not u.password and u.port in (None, 443)
+    return (u.scheme == "https" and not u.username and not u.password and port in (None, 443)
             and bool(_PUSH_HOSTS.match((u.hostname or "").lower())))
 
 
-def save_pushsub(sub, role):
-    ep = sub.get("endpoint") if isinstance(sub, dict) else None
-    if not ep or not valid_push_endpoint(ep):
+# ALERTS ON THE PHONE, FOR TWO THINGS (docs/v2/plan/saathi-next-follow-up-ui.md section 5): a bus that waits or is held at
+# the gate, and one that is not safe to drive. To the owner's phones, and a supervisor's while they are checked in, that
+# were switched on in the app; once for each event, and never to the person who did it.
+ALERT_SEC = 5                       # for each phone, all at once: a save waits for this, and its phone for 15 seconds
+ALERT_TTL_SEC = 3600                # a phone without signal, or asleep, still gets it for so long. By itself it would not
+SHIFT_MS = 16 * 3600000
+# The title and the text, in English and in Hindi: the bus by its number and nobody by name, since it lies on a locked phone
+# for everybody to read.
+_ALERTS = {
+    "waiting": (("{bus} is waiting at the gate", "{failed}Let it go or hold it."),
+                ("{bus} गेट पर रुकी है", "{failed}जाने दें या रोकें।")),
+    "held": (("{bus} is held at the gate", "It stays until it is checked again."),
+             ("{bus} गेट पर रोकी गई", "दोबारा जाँच होने तक नहीं जाएगी।")),
+    "unsafe": (("{bus} is not safe to drive", "Reported by the crew."),
+               ("{bus} चलाना सुरक्षित नहीं", "क्रू ने बताया है।")),
+    "maybeUnsafe": (("{bus} may not be safe to drive", "Look at the driver's report."),
+                    ("{bus} चलाना असुरक्षित हो सकता है", "ड्राइवर की रिपोर्ट देखें।")),
+}
+
+
+def alert_on(sub, lang, uid):
+    """Tell this phone from now on, as this login and in this language. False when it is no address a browser gives.
+
+    `mark` is the login's PIN of now, as a session has it: a new one ends the alerts, and a session that only ran out
+    does not."""
+    keys = sub.get("keys") if isinstance(sub, dict) else None
+    if not isinstance(keys, dict):
         return False
+    ep, keys = sub.get("endpoint"), {k: keys.get(k) for k in ("p256dh", "auth")}
+    if not all(_text_ok(t) and len(t) <= 2000 for t in (ep, *keys.values())) or not valid_push_endpoint(ep):
+        return False
+    _session_secret()                   # as in _alert
     with _lock:
         c = db()
-        c.execute("INSERT INTO pushsubs(endpoint,sub,role,at) VALUES(?,?,?,?) "
-                  "ON CONFLICT(endpoint) DO UPDATE SET sub=excluded.sub, role=excluded.role, at=excluded.at",
-                  (ep, json.dumps(sub), role or "owner", now_ms()))
-        c.commit(); c.close()
+        try:
+            row = c.execute("SELECT salt FROM users WHERE id=?", (uid,)).fetchone()
+            c.execute("INSERT INTO alertsubs(endpoint,sub,uid,lang,mark,at) VALUES(?,?,?,?,?,?) ON CONFLICT(endpoint) "
+                      "DO UPDATE SET sub=excluded.sub, uid=excluded.uid, lang=excluded.lang, mark=excluded.mark, "
+                      "at=excluded.at",
+                      (ep, json.dumps({"endpoint": ep, "keys": keys}), uid, "hi" if lang == "hi" else "en",
+                       _token_sig(uid, "push", row and row[0]), now_ms()))
+            c.commit()
+        finally:
+            c.close()
     return True
 
 
-def _del_pushsub(ep):
-    with _lock:
-        c = db(); c.execute("DELETE FROM pushsubs WHERE endpoint=?", (ep,)); c.commit(); c.close()
+def alert_off(ep, uid):
+    """This login's phone, and nobody else's. One that is not there is off already."""
+    if _text_ok(ep):
+        with _lock:
+            c = db()
+            try:
+                c.execute("DELETE FROM alertsubs WHERE endpoint=? AND uid=?", (ep, uid))
+                c.commit()
+            finally:
+                c.close()
+
+
+def _on_shift(c, uid):
+    """Whether this login is checked in: the newest of its check-ins and check-outs is an "in" of less than 16 hours ago. A
+    night shift past midnight counts, and a check-out that was forgotten does not.
+
+    Looked for among the last 2,000 the server took, by the index the pull has, and in there by the server's stamp. With a
+    year of attendance, 73,000 rows, that is 1.5 ms on Postgres; by the stamp alone it was 14 (25 Dec)."""
+    now = now_ms()
+    mine = _store_rows(c, "attendance",
+                       "rev>=(SELECT MIN(rev) FROM (SELECT rev FROM records WHERE store='attendance' ORDER BY rev DESC "
+                       "LIMIT 2000) AS late) AND updatedAt>=? AND %s(data, ?)>0" % _find(c),
+                       (now - 86400000, _json_text(uid)), photos=False)
+    last = max((a for a in mine.values() if a.get("userId") == uid and isinstance(a.get("at"), (int, float))),
+               key=lambda a: a["at"], default={})
+    return last.get("type") == "in" and now - last["at"] < SHIFT_MS
+
+
+def _side_by_side(calls):
+    """Make these calls at once, and wait ALERT_SEC for all of them together. One that takes longer goes on by itself, and
+    one that fails says so in the log: whoever waits here has a save to answer."""
+    def one(fn, *args):
+        try:
+            fn(*args)
+        except Exception as e:
+            print("alert: %s" % type(e).__name__)
+    until, running = time.monotonic() + ALERT_SEC, []
+    for a in calls:
+        t = threading.Thread(target=one, args=a, daemon=True)
+        try:
+            t.start()
+            running.append(t)
+        except RuntimeError as e:           # no thread to be had
+            print("alert: %s" % e)
+    for t in running:
+        t.join(max(0, until - time.monotonic()))
 
 
 def _gate_alert(check):
-    """A bus is waiting at the gate with a failed item: tell the office now.
-    Never raises — a failed notification must not fail the driver's push."""
+    """A check that was just sent to the office, or held. Whoever ran it, or decided it, knows."""
+    if check.get("status") == "held":
+        _alert("held", check, (check.get("decision") or {}).get("by"))
+    else:
+        _alert("waiting", check, check.get("userId"))
+
+
+def _alert_text(kind, rec, reg, lang):
+    """What one phone is sent. The first app's worker reads `title`, `body` and `url`. `event` and `id` are what the tap
+    opens, and the two of one check share a `tag`, so that "held" takes the place of "waiting"."""
+    hi = lang == "hi"
+    n = len(_gate_failed(rec.get("items")))
+    failed = "" if not n else (("%d चीज़ ठीक नहीं। " if n == 1 else "%d चीज़ें ठीक नहीं। ") if hi else
+                               ("%d thing failed. " if n == 1 else "%d things failed. ")) % n
+    bus = reg or ("एक बस" if hi else "A bus")
+    title, text = (t.format(bus=bus, failed=failed) for t in _ALERTS[kind][1 if hi else 0])
+    return {"title": title, "body": text, "event": kind, "id": rec["id"],
+            "url": "%s?open=%s&id=%s" % ("/" if _next_at_root() else "/next/", kind,
+                                         urllib.parse.quote(rec["id"], safe="")),
+            "tag": ("gate-" if kind in ("waiting", "held") else "report-") + rec["id"]}
+
+
+def _alert(kind, rec, by=None, test_of=None):
+    """Tell the phones of the owner, and of the supervisors who are checked in, of this check or report. Not those of `by`,
+    who did it. (The older app's test: a word to the phones of `test_of`, and to nobody else.) How many took it.
+
+    A phone's row goes when its login does, or has another role or PIN than when it was switched on, and when the service
+    says that the phone is gone. Nothing is tried again: the Inbox has it. And nothing in here costs anybody their save."""
     try:
-        failed = ", ".join(_gate_failed(check.get("items"))) or "an item"
-        send_push("⛔ %s waiting at the gate" % (check.get("regNo") or "A bus"),
-                  "%s: %s failed. Approve or hold." % (check.get("driverName") or "Driver", failed),
-                  "/")
+        pem = _WEBPUSH and _vapid_pem_path()
+        if not pem:
+            return 0
+        dead, to, on = [], [], {}
+        _session_secret()           # for the marks. Before the lock, which a server that just started takes to read it
+        with _lock:
+            c = db()
+            try:
+                for ep, sub, uid, lang, mark, role, salt, off in c.execute(
+                        "SELECT a.endpoint,a.sub,a.uid,a.lang,a.mark,u.role,u.salt,d.id FROM alertsubs a "
+                        "LEFT JOIN users u ON u.id=a.uid LEFT JOIN disabledlogins d ON d.id=a.uid").fetchall():
+                    if role not in MANAGER_ROLES or off or not _secret_eq(mark or "", _token_sig(uid, "push", salt)):
+                        dead.append(ep)
+                        continue
+                    if uid not in on:
+                        on[uid] = uid == test_of if test_of else uid != by and (role == "owner" or _on_shift(c, uid))
+                    if on[uid]:
+                        to.append((ep, sub, lang))
+                reg = rec.get("regNo")
+                if to and not reg and _text_ok(rec.get("busId")):
+                    bus = _store_rows(c, "buses", "id=?", (rec["busId"],), photos=False).get(rec["busId"])
+                    reg = (bus or {}).get("regNo")
+                _alert_rows_off(c, dead)
+            finally:
+                c.close()
+        took, gone = [], []
+
+        def send(ep, sub, lang):
+            message = _alert_text(kind, rec, reg, lang) if not test_of else {
+                "title": "Garage Saathi", "body": "Test alert. Alerts on this phone work.", "url": "/", "tag": "test"}
+            try:
+                webpush(subscription_info=json.loads(sub), data=json.dumps(message), vapid_private_key=pem,
+                        vapid_claims={"sub": VAPID_SUBJECT}, timeout=ALERT_SEC, ttl=ALERT_TTL_SEC,
+                        headers={"Urgency": "high"})
+                took.append(ep)
+            except Exception as e:
+                code = getattr(getattr(e, "response", None), "status_code", None)
+                if code in (404, 410):      # gone/expired: drop the dead subscription
+                    gone.append(ep)
+                else:
+                    print("alert %s: not taken (%s)" % (kind, code or type(e).__name__))
+        _side_by_side([(send,) + t for t in to])
+        if gone:
+            with _lock:
+                c = db()
+                try:
+                    _alert_rows_off(c, list(gone))
+                finally:
+                    c.close()
+        return len(took)
     except Exception as e:
-        print("gate alert failed:", e)
+        print("alert %s: %s" % (kind, type(e).__name__))
+        return 0
 
 
-def send_push(title, body, url="/", roles=("owner", "supervisor")):
-    """Send a web-push to stored subscriptions. roles=None → everyone."""
-    if not _WEBPUSH:
-        return 0
-    pem = _vapid_pem_path()
-    if not pem:
-        return 0
-    with _lock:
-        c = db()
-        rows = c.execute("SELECT endpoint,sub,role FROM pushsubs").fetchall()
-        c.close()
-    payload = json.dumps({"title": title, "body": body, "url": url})
-    sent = 0
-    for ep, sub_json, role in rows:
-        if roles and role not in roles:
-            continue
-        if not valid_push_endpoint(ep):          # stored before endpoints were checked
-            _del_pushsub(ep)
-            continue
-        try:
-            webpush(subscription_info=json.loads(sub_json), data=payload,
-                    vapid_private_key=pem, vapid_claims={"sub": VAPID_SUBJECT}, timeout=10)
-            sent += 1
-        except WebPushException as e:
-            code = getattr(getattr(e, "response", None), "status_code", None)
-            if code in (404, 410):      # gone/expired → drop the dead subscription
-                _del_pushsub(ep)
-        except Exception:
-            pass
-    return sent
+def _alert_rows_off(c, eps):
+    for ep in eps:
+        c.execute("DELETE FROM alertsubs WHERE endpoint=?", (ep,))
+    if eps:
+        c.commit()
 
 
 def gps_telemetry(bus_id, odo, reg=None):
@@ -11289,19 +11429,24 @@ class Handler(BaseHTTPRequestHandler):
             if not me:
                 return self._send(401, {"error": "unauthorized"})
             b = self._body()
-            # Alerts are routed by role, so the role is the caller's own, not one
-            # the body names.
-            ok = save_pushsub(b.get("subscription"), me["role"])
+            # Whose phone it is, the session says: the app at the root names a role, which is not read.
+            if me["role"] not in MANAGER_ROLES:
+                return self._send(403, {"ok": False, "error": "alerts are for the owner and the supervisors"})
+            ok = alert_on(b.get("subscription"), b.get("lang"), me["id"])
             return self._send(200 if ok else 400, {"ok": ok})
 
-        if u.path == "/push/test":                   # send a test alert to the caller's role
+        if u.path == "/push/unsubscribe":            # this phone is told no more
             me = self._auth_user()
             if not me:
                 return self._send(401, {"error": "unauthorized"})
-            # To the caller's role only: a test from any login used to fire every
-            # subscription on the server.
-            n = send_push("Garage Saathi", "✅ Test alert — phone notifications are working.", "/", roles=(me["role"],))
-            return self._send(200, {"ok": True, "sent": n, "webpush": _WEBPUSH})
+            alert_off(self._body().get("endpoint"), me["id"])
+            return self._send(200, {"ok": True})
+
+        if u.path == "/push/test":                   # the app at the root: a test alert to the caller's own phones
+            me = self._auth_user()
+            if not me:
+                return self._send(401, {"error": "unauthorized"})
+            return self._send(200, {"ok": True, "sent": _alert("test", {}, test_of=me["id"]), "webpush": _WEBPUSH})
 
         if u.path == "/its/lookup":                  # owner/supervisor: PNRs of untraced reviews -> ITS
             me = self._auth_user()

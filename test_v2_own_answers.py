@@ -118,6 +118,7 @@ ASKED = [
     # 16 Dec: the owner's change log (saathi-next-changelog-ui.md). The same rows either way.
     ("/changelog?limit=50", "body"),
     ("/insurance/active", "status"),
+    ("/push/vapid", "body"),          # the key a browser needs for the alerts (saathi-next-follow-up-ui.md section 5)
 ]
 
 
