@@ -8,8 +8,7 @@
  * are test_next_sw.js.
  *
  * NOTHING IS SENT ANYWHERE: the server's sender is replaced, and the browser's push service is a stand-in too (headless
- * Chrome has none, and no permission to ask for). Until next/index.html and the worker's list name sheets/alerts.js
- * the server of this suite names it for them.
+ * Chrome has none, and no permission to ask for).
  *
  * Run: node test_next_alerts.js
  * Env: NEXTAL_PORT the server's port (8983 unless said), CHROME_BIN, NEXTAL_ONLY a pattern of check names,
@@ -27,16 +26,6 @@ const AFTER = `
 S._WEBPUSH = True
 S._vapid_pem_path = lambda: "stand-in"
 S.webpush = lambda **k: None
-_real_send = S.Handler._send
-def _with_alerts(self, *a, **k):
-    raw = k.get("raw")
-    if raw and b"sheets/alerts.js" not in raw:
-        for old, new in ((b'<script src="desk.js">', b'<script src="sheets/alerts.js"></script>\\n<script src="desk.js">'),
-                         (b"  'desk.js',", b"  'sheets/alerts.js',\\n  'desk.js',")):
-            raw = raw.replace(old, new)
-        k["raw"] = raw
-    return _real_send(self, *a, **k)
-S.Handler._send = _with_alerts
 `;
 /* a bus and its driver for each gate check, invented like the rest */
 const BUSES = '\nfor n in ("1", "2", "3"):\n' +
@@ -296,6 +285,39 @@ check('11: sent again at each open and at a change of language; a sign-out ends 
   await signOut(p);
   await K.srvWait('the phone to be forgotten at sign-out', () => rows('u-owner').length === 0, 10000);
   await waitFor(p, () => !localStorage.getItem('tSub') && !localStorage.getItem('alertsOn'), null, 5000, 'the browser keeps ' + json(await browserHas(p)));
+});
+
+check('11b: sent again after a change of one\'s own PIN, and once a day', 'u-owner', {}, async (t) => {
+  const p = t.p;
+  await switchOn(t, 'u-owner');
+  const kept = () => K.sql('SELECT at,mark FROM alertsubs WHERE uid=?', ['u-owner'])[0];
+  /* a day has not passed: a line coming back sends nothing */
+  const first = kept();
+  await p.evaluate(() => { window.dispatchEvent(new Event('online')); return true; });
+  await p.waitForTimeout(1500);
+  must(kept()[0] === first[0], 'sent again within the day');
+  await p.evaluate(() => { const real = Date.now.bind(Date); window.__real = real; Date.now = () => real() + 86400000 + 60000; window.dispatchEvent(new Event('online')); return true; });
+  await K.srvWait('the address again after a day', () => kept()[0] > first[0], 20000);
+  await p.evaluate(() => { Date.now = window.__real; return true; });
+  /* a new PIN makes the server's mark of the phone stale: it must be sent again under the new one */
+  const before = kept();
+  let pin = K.pinOf('u-owner');
+  while (pin === K.pinOf('u-owner')) pin = '7' + String(100 + Math.floor(Math.random() * 900));
+  await p.evaluate(() => { App.sheet('pfPin'); return true; });
+  await p.waitForSelector('#pf-pin-now');
+  await p.type('#pf-pin-now', K.pinOf('u-owner'));
+  await p.type('#pf-pin-new', pin);
+  await p.type('#pf-pin-again', pin);
+  await p.click('[data-act="pfPinGo"]');
+  try {
+    await K.srvWait('the address again under the new PIN', () => kept() && kept()[1] !== before[1], 20000);
+  } finally {
+    /* the next check starts with no phone on the server, and signs in with the PIN this run made */
+    await p.evaluate(() => Sync.alertsOff(localStorage.getItem('alertsAt'))).catch(() => {});
+    const token = (await api('/auth/login', { userId: 'u-owner', pin })).json;
+    if (token && token.token) await api('/auth/setpin', { pin: K.pinOf('u-owner'), old: pin }, token.token);
+    delete tokens['u-owner'];
+  }
 });
 
 check('12: a sign-out with no signal ends the browser\'s side', 'u-owner', {}, async (t) => {

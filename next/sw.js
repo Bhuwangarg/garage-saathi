@@ -152,6 +152,9 @@ const SHELL = [
   'sheets/insurance.js',
   'sheets/claims.js',
   'sheets/insurers.js',
+  'sheets/mine.js',
+  'sheets/challan.js',
+  'sheets/alerts.js',
   'desk.js',
 ];
 
