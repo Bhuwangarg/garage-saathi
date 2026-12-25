@@ -463,7 +463,7 @@ const PLACES = (pics) => ({
       (p) => p.evaluate(() => { window.__refused.unshift({ key: 'jobcards|crew-desk', store: 'jobcards', id: 'crew-desk', reason: 'no', at: 2 }); Profile.refusedNow(1, []); return true; })]
   ],
   desk: [
-    ['a paper of a bus, its photo', async (p) => { await sheet(p, 'busPaper', { busId: 'yard', kind: 'insurance' }); await snap(p, box('data-ba-photo', 'paper'), pics[0]); return box('data-ba-photo', 'paper'); }, land],
+    ['a paper of a bus, its photo', async (p) => { await sheet(p, 'busPaper', { busId: 'yard', kind: 'fitness' }); await snap(p, box('data-ba-photo', 'paper'), pics[0]); return box('data-ba-photo', 'paper'); }, land],
     ['a service, the photo before', async (p) => { await sheet(p, 'busService', { busId: 'yard' }); await snap(p, box('data-ba-photo', 'before'), pics[0]); return box('data-ba-photo', 'after'); }, land],
     ['a fill put right, a place that is none, left by the press', async (p) => { await sheet(p, 'fuelEdit', { id: 'f-1', kind: 'fuel' }); await p.type('#ba-place', 'the pump'); return 'label:has(> #n4-full)'; }, null, { edge: true }],
     ['the names on the passenger lists, the signal back', async (p) => {

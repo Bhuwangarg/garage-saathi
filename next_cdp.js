@@ -192,9 +192,16 @@ function makePage(send, b, sessionId, ctx) {
        looking through it. take(file) is the picture coming back to the very box it was opened from, drawn over or not. */
     async camera(sel) {
       await S('Page.setInterceptFileChooserDialog', { enabled: true });
-      const open = new Promise((res) => cameras.push(res));
-      await page.click(sel);
-      return Promise.race([open, sleep(10000).then(() => { throw new Error('no camera opened for ' + sel); })]);
+      let mine = null;
+      const open = new Promise((res) => { mine = res; cameras.push(res); });
+      try {
+        await page.click(sel);
+        return await Promise.race([open, sleep(10000).then(() => { throw new Error('no camera opened for ' + sel); })]);
+      } catch (e) {               // nobody waits here any more: the next camera is the next one's, or one red check is nine
+        const i = cameras.indexOf(mine);
+        if (i >= 0) cameras.splice(i, 1);
+        throw e;
+      }
     },
     async waitForSelector(sel, o) {
       const end = Date.now() + ((o && o.timeout) || 30000);
