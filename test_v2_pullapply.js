@@ -564,6 +564,58 @@ for (const [what, from, to] of [
   check('G MUTANT must fail: ' + what, SRC_PA.split(from).length === 2 && broken);
 }
 
+/* ---- a job sent back since this device changed it (contract 4.4, `jobcards`) ----
+ * How often a copy says the job was sent back says of which repair its start, finish, closing and sign-off are. The two
+ * devices and the real server are in test_sent_back.js. */
+function checkBack(P2, say) {
+  const ok = [], key = 'jobcards|j1', T = NOW - 60 * MIN;
+  const BASE = { id: 'j1', status: 'open', startAt: null, closedAt: null, labourHours: 0, remark: '', afterPhotos: [] };
+  const ENTRY = { id: 'rw-1', reason: 'still leaks', closedAt: T, by: 'u-own', after: 2 };
+  const BACK = Object.assign({}, BASE, { reworks: [ENTRY], reworkCount: 1, remark: 'theirs', afterPhotos: ['/p/1', '/p/2'] });
+  const DONE = Object.assign({}, BASE, { status: 'done', startAt: T + MIN, closedAt: T + 9 * MIN, labourHours: 4, updatedAt: NOW - MIN });
+  const NAMES = ['closedAt', 'labourHours', 'startAt', 'status'];
+  const pull = (server, local, touched) => P2.decidePage([rec('jobcards', 'j1', NOW - 10 * MIN, server)], { [key]: local },
+    Object.assign({ now: NOW, by: () => 'u-sup' }, owed(key, { [key]: touched }), { bases: { [key]: BASE } }, { rFields: R_OF }));
+  const steps = (server, local, touched, base) => P2.gateSteps('jobcards', server, local, touched, base, 'u-sup');
+
+  const got = pull(BACK, DONE, NAMES), w = got.winners[0] && got.winners[0].data;
+  ok.push(['J1 a closing made before this device heard is not put on it, nor its start, though it is stamped later', got.winners.length === 1
+    && w.status === 'open' && w.closedAt === null && w.startAt === null && w.reworks.length === 1]);
+  ok.push(['J2 ...the hours are, on top of what else changed, and stay to be sent', !!w && w.labourHours === 4 && w.remark === 'theirs' && got.merges.indexOf(key) >= 0 && !got.done.length]);
+  ok.push(['J3 ...nobody is told of a collision or a refusal, and the steps are given up', !got.conflicts.length && !got.refused.length
+    && !!got.left[key] && NAMES.filter((f) => got.left[key].indexOf(f) >= 0).join() === 'closedAt,startAt,status']);
+  ok.push(['J4 with nothing but steps changed there is nothing left to send', JSON.stringify(pull(BACK, Object.assign({}, DONE, { labourHours: 0 }), ['closedAt', 'startAt', 'status']).done) === JSON.stringify([key])]);
+  const knew = Object.assign({}, BACK, { status: 'done', closedAt: T + 20 * MIN });
+  ok.push(['J5 one who knew closes the repair after it: put back as anything else', !steps(BACK, knew, ['closedAt', 'status'], BACK).moved
+    && steps(BACK, knew, ['closedAt', 'status'], BACK).names.length === 2]);
+  const mine = Object.assign({}, BASE, { reworks: [Object.assign({}, ENTRY, { id: 'rw-2', by: 'u-sup' })], reworkCount: 1 }), SENT = ['closedAt', 'reworkCount', 'reworks', 'status'];
+  ok.push(['J6 a sending back of this device\'s own stands on a copy that has none', !steps(Object.assign({}, BASE, { status: 'done', closedAt: T }), mine, SENT, BASE).moved]);
+  const twice = steps(Object.assign({}, BACK, { reworks: [ENTRY, ENTRY], reworkCount: 2 }), mine, SENT, BASE);
+  ok.push(['J7 ...and not on one sent back again since', twice.moved && !twice.names.length]);
+  ok.push(['J8 the first app counts and writes no entry: its count says the same, and an entry with no count does', steps(Object.assign({}, BASE, { reworkCount: 1 }), DONE, NAMES, BASE).moved
+    && steps(Object.assign({}, BASE, { reworks: [ENTRY] }), DONE, NAMES, BASE).moved && !steps(Object.assign({}, BASE, { reworkCount: 1 }), knew, ['status'], BASE).moved]);
+  ok.push(['J9 with no snapshot of what it started from the count still decides', steps(BACK, DONE, NAMES, undefined).moved]);
+  if (say) ok.forEach(([n, c]) => check(n, c));
+  return ok.filter(([, c]) => !c).length;
+}
+checkBack(P, true);
+for (const [what, from, to] of [
+  ['the count is not read', "store === 'jobcards' && copy && local && timesBack(copy) > timesBack(local)", 'false'],
+  ['the same count is taken for a higher one', 'timesBack(copy) > timesBack(local)', 'timesBack(copy) >= timesBack(local)'],
+  ['only the entries count', 'Math.max(Number(card.reworkCount) || 0, Array.isArray(card.reworks) ? card.reworks.length : 0)', '(card.reworks || []).length'],
+  ['only the count counts', 'Math.max(Number(card.reworkCount) || 0, Array.isArray(card.reworks) ? card.reworks.length : 0)', '(Number(card.reworkCount) || 0)'],
+  ['a start is no step', "'startAt', 'completeAt', 'outAt', 'reworks'", "'completeAt', 'outAt', 'reworks'"],
+  ['a sending back goes back on one sent back again', "'outAt', 'reworks', 'reworkCount']", "'outAt']"],
+  ['the copy is written by its stamp alone', "      out.moved = true;\n      out.left = JOB_STEPS;", '      out.left = JOB_STEPS;'],
+  ['the steps are not given up', "      out.left = JOB_STEPS;\n", ''],
+  ['what is left to send is not asked', "      out.names = all.filter(function (f) { return JOB_STEPS.indexOf(f) < 0; });\n      out.done = !out.names.some(function (f) { return !sameVal(local[f], copy[f]); });",
+    "      out.names = all.filter(function (f) { return JOB_STEPS.indexOf(f) < 0; });"],
+]) {
+  let broken = false;
+  try { broken = checkBack(paFrom(SRC_PA.split(from).join(to)), false) > 0; } catch (e) { broken = true; }
+  check('J MUTANT must fail: ' + what, SRC_PA.split(from).length === 2 && broken);
+}
+
 /* ---- the office's policy save, still to be sent (insurance-tracker-owner-answers.md 2) --------------------------
  * The one pending `_redacted` copy that is not replaced by the server's: a bus, or the garage row, that Policy.save marked
  * `_insurancePart`. Its insurance part goes back on top of the copy that arrived, saying what it was made on

@@ -208,10 +208,14 @@ PORT_VARS = {
     "test_next_changelog_browser.js": "NEXTCHANGELOG_PORT",
     # A part's level and its count, a closed trip and expenses from a phone that has not heard of the close.
     "test_level_and_close.js": "LEVELCLOSE_PORT",
+    # A job sent back while a phone had no signal, or while its closing waited for its photos.
+    "test_sent_back.js": "SENTBACK_PORT",
     # A supplier's bill photographed, read, checked and saved, and a part's level set, in a real browser.
     "test_next_arrivals_browser.js": "NEXTARRIVE_PORT",
     # The small rules walked through on phones and at the desk (25 Dec 2026).
     "test_next_small_rules_browser.js": "NEXTSMALL_PORT",
+    # The five follow-up features walked through on two phones: sent back, put away, the crew's own pages, challans, alerts.
+    "test_next_follow_up_browser.js": "NEXTFU_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

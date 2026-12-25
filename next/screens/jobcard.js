@@ -1,6 +1,6 @@
 /* Saathi Next -- the job card: the rules of a card, and its sheets. Plain script, ES5; global NextJob and, through
  * App.defineSheet, the sheets `job`, `newJob`, `mechPicker`, `needPart`, `done`, and the card's own small ones
- * (`jobAway`, `jobMove`, `jobTime`, `jobHours`, `jobNoBill`). Styles: next/screens/floor.css. Test: test_next_floor.js.
+ * (`jobAway`, `jobMove`, `jobTime`, `jobHours`, `jobNoBill`, `jobRework`). Styles: next/screens/floor.css. Test: test_next_floor.js.
  * Spec: saathi-next-ui.md 7.5.2-7.5.4 (the card, the mechanic picker, the new card), 7.6.2-7.6.3 (Need a part, Done),
  * saathi-next-ux.md "Supervisor" and "Mechanic". Look: docs/v2/plan/juice/floor.html, the job card sheet.
  *
@@ -183,6 +183,25 @@ var NextJob = (function (root) {
     flJGateNote: { en: 'Closing needs two before and two after photos.', hi: 'बंद करने के लिए दो पहले और दो बाद की फ़ोटो चाहिए।' }
   });
 
+  /* A poor repair goes back (saathi-next-follow-up-ui.md section 1). rwWhyPhotos is for Profile's "Not sent". */
+  W.register({
+    rwRow: { en: 'Send back, work not right', hi: 'काम ठीक नहीं, वापस भेजें' },
+    rwTitle: { en: 'Send back', hi: 'वापस भेजें' },
+    rwBusy: { en: 'Sending back', hi: 'वापस भेज रहे हैं' },
+    rwAsk: { en: 'What is not right?', hi: 'क्या ठीक नहीं है?' },
+    rwNeed: { en: 'Write what is not right first.', hi: 'पहले लिखें कि क्या ठीक नहीं है।' },
+    rwNote: { en: 'It opens again for {0} and counts as sent back.', hi: 'यह {0} के लिए फिर खुलेगा और वापस भेजा गया गिना जाएगा।' },
+    rwNobody: { en: 'It opens again. Nobody is on it yet.', hi: 'यह फिर खुलेगा। अभी इस पर कोई नहीं है।' },
+    rwDone: { en: 'Sent back. The job is open again.', hi: 'वापस भेजा। काम फिर खुल गया।' },
+    rwGone: { en: 'This job is open again already.', hi: 'यह काम पहले ही फिर खुल चुका है।' },
+    rwBadge: { en: 'Sent back', hi: 'वापस आया' },
+    rwTimes: { en: 'Sent back {0} times', hi: '{0} बार वापस आया' },
+    rwOnce: { en: 'Sent back once', hi: 'एक बार वापस आया' },
+    rwWho: { en: 'Sent back by {0} on {1}: {2}', hi: '{0} ने {1} को वापस भेजा: {2}' },
+    rwHours: { en: '{0} hours are from before. Give the total.', hi: '{0} घंटे पहले के हैं। कुल घंटे चुनें।' },
+    rwWhyPhotos: { en: 'Take new after photos, then close', hi: 'बाद की नई फ़ोटो लें, फिर बंद करें' }
+  });
+
   var HOUR = 3600000, DAY = 86400000, IST = 19800000;
   var PHOTOS_NEEDED = 2;       // v2/screens/jobcard.js PHOTOS_NEEDED: two before and two after, the gate line's own promise
   var BILL_MAX = 4;            // v2/screens/jobcard.js BILL_MAX (contract 4.2)
@@ -245,6 +264,17 @@ var NextJob = (function (root) {
     return onJob(card, me.id);
   }
   function closed(c) { return !!c && (c.status === 'done' || c.status === 'verified'); }
+  /* The last time the card was sent back, or null: `reworks` is in the order it happened. */
+  function lastRework(c) {
+    var r = c && c.reworks;
+    return r && r.length ? r[r.length - 1] || null : null;
+  }
+  /* How often, as the card says it. The first app raises `reworkCount` with no entry, so the larger of the two. */
+  function reworkTimes(c) {
+    var n = Number(c && c.reworkCount), list = (c && c.reworks) || [];
+    return Math.max(isFinite(n) && n > 0 ? n : 0, list.length || 0);
+  }
+  function sentBack(c) { return !!c && !closed(c) && reworkTimes(c) > 0; }
   /* v2/screens/jobcard.js stage(): from `status` and the old app's dates, not from `startAt` alone. */
   function stage(c) {
     c = c || {};
@@ -258,7 +288,13 @@ var NextJob = (function (root) {
   function isOutside(c) { var O = root.Outside; return !!(O && O.isOutside(c)); }
   /* v2/screens/jobs.js matches(): the yard is what stands in OUR yard; a card away is the Away segment's. */
   function inYard(c) { return !closed(c) && !away(c); }
-  function cardAt(c) { return num(c.enterAt) !== null ? c.enterAt : (num(c.createdAt) !== null ? c.createdAt : null); }   // v2/screens/today.js cardAt()
+  /* v2/screens/today.js cardAt(), and no older than the day a card was sent back: its bus has not stood in the queue
+     since the first repair. */
+  function cardAt(c) {
+    var at = num(c.enterAt) !== null ? c.enterAt : (num(c.createdAt) !== null ? c.createdAt : null);
+    var last = lastRework(c), back = last ? num(last.at) : null;
+    return back === null ? at : (at === null ? back : Math.max(at, back));
+  }
   function waitingRequest(c) {
     var r = (c && c.partRequests) || [];
     for (var i = 0; i < r.length; i++) if (r[i] && (r[i].status === 'requested' || !r[i].status)) return r[i];
@@ -283,10 +319,16 @@ var NextJob = (function (root) {
   function gateReady(c, passes) {
     if (!c) return false;
     if (isOutside(c)) return root.Outside.gateMet(c, passes || []);
-    return photoN(c.beforePhotos) >= PHOTOS_NEEDED && photoN(c.afterPhotos) >= PHOTOS_NEEDED;
+    var m = missingPhotos(c);
+    return !m.before && !m.after;
+  }
+  /* A card sent back closes on new after photos: the ones it had then are of the repair that was not right. */
+  function newAfterN(c) {
+    var last = lastRework(c), old = last ? Number(last.after) : 0;
+    return Math.max(photoN(c && c.afterPhotos) - (old > 0 ? old : 0), 0);
   }
   function missingPhotos(c) {
-    return { before: Math.max(PHOTOS_NEEDED - photoN(c && c.beforePhotos), 0), after: Math.max(PHOTOS_NEEDED - photoN(c && c.afterPhotos), 0) };
+    return { before: Math.max(PHOTOS_NEEDED - photoN(c && c.beforePhotos), 0), after: Math.max(PHOTOS_NEEDED - newAfterN(c), 0) };
   }
   /* v2/screens/jobcard.js mayVerify(): nobody signs off their own close, every role, the owner included (server:
      "you closed this job -- someone else must verify it"). `_closedHere` is the close this device made that the server
@@ -520,6 +562,7 @@ var NextJob = (function (root) {
     else if (st.key === 'done') out += KT.badge(tt('flJWaiting'), 'blue');
     else if (st.key === 'working') out += KT.badge(tt('flJStarted'), 'green');
     else out += KT.badge(tt('flJNotStarted'), 'red');
+    if (sentBack(c)) out += KT.badge(tt('rwBadge'), 'orange');
     if (!st.closed && hasRequested(c)) out += KT.badge(tt('flJWaitPart'), 'orange');
     if (c.priority === 'high') out += KT.badge(tt('flJHigh'), 'red');
     if (away(c) && ctx.can('outsideJob')) out += KT.badge(tt('flJAway'), 'grey');
@@ -581,6 +624,18 @@ var NextJob = (function (root) {
     return block(tt('flJParts'), rows);
   }
 
+  /* Under the badges: while the card is open, who sent it back, when and why; closed again, only how often. */
+  function reworkLine(c, users) {
+    if (!closed(c)) {
+      var last = lastRework(c);
+      if (!last) return '';
+      var day = K().day(num(last.at) === null ? NaN : last.at);
+      return '<div class="fl-callout fl-callout-warn">' + esc(tt('rwWho', [nameOf(users, last.by) || last.by || '', day, last.reason || ''])) + '</div>';
+    }
+    var n = reworkTimes(c);
+    return n ? '<p class="fl-fact">' + esc(n === 1 ? tt('rwOnce') : tt('rwTimes', [n])) + '</p>' : '';
+  }
+
   /* ===== The job card sheet ================================================================================= */
 
   function jobBodyHtml(ctx, c, bad) {
@@ -588,7 +643,7 @@ var NextJob = (function (root) {
     var me = ctx.user, isMech = ctx.role === 'mechanic';
     var mayAsk = isMech || ctx.can('requestPart');
     var photoCap = mayPhoto(ctx) && !closed(c);
-    var out = badgesFor(c, ctx) + personLine(c, users, now);
+    var out = badgesFor(c, ctx) + reworkLine(c, users) + personLine(c, users, now);
     out += timeline(c, now, ctx.can);
     out += crewBlock(c, users, ctx.can);
     out += partsBlock(c, parts, ctx.can, mayAsk);
@@ -616,6 +671,7 @@ var NextJob = (function (root) {
 
     /* the card's own actions: each only with its cap; the footer carries the one primary step */
     var acts = '';
+    if (closed(c) && ctx.can('verifyJob')) acts += K().row({ act: 'jRework', title: tt('rwRow'), icon: { name: 'back', tone: 'amber' }, chevron: true, control: 'job-rework' });
     if (ctx.can('outsideJob') && !closed(c)) {
       acts += c.outside
         ? K().row({ act: 'jBack', title: tt('flJBackInYard'), icon: { name: 'check-circle', tone: 'green' }, control: 'job-back' })
@@ -720,6 +776,7 @@ var NextJob = (function (root) {
       } });
     });
     KT.on(el, 'jPart', function (b) { A().sheet('needPart', { id: id }, b); });
+    KT.on(el, 'jRework', function (b) { A().sheet('jobRework', { id: id }, b); });
     KT.on(el, 'jTime', function (b) { A().sheet('jobTime', { id: id }, b); });
     KT.on(el, 'jAway', function (b) { A().sheet('jobAway', { id: id }, b); });
     KT.on(el, 'jMove', function (b) { A().sheet('jobMove', { id: id }, b); });
@@ -1073,7 +1130,9 @@ var NextJob = (function (root) {
         '<button type="button" class="fl-step-b" data-act="hrLess" aria-label="' + esc(tt('flJHoursLess')) + '"' + (n <= floor ? ' aria-disabled="true"' : '') + '>&minus;</button>' +
         '<output class="fl-hours">' + esc(tt('flJHoursValue', [fmtH(n)])) + '</output>' +
         '<button type="button" class="fl-step-b" data-act="hrMore" aria-label="' + esc(tt('flJHoursMore')) + '">+</button></div>' +
-        '<p class="fl-note">' + esc(tt('flJHoursHint')) + '</p>';
+        '<p class="fl-note">' + esc(tt('flJHoursHint')) + '</p>' +
+        /* the hours held are the first repair's as well: the figure given now is the whole job's */
+        (lastRework(c) && held > 0 ? '<p class="fl-note">' + esc(tt('rwHours', [fmtH(held)])) + '</p>' : '');
     }
     return {
       name: 'jobHours', title: tt('flJClose'), sub: regOf(ctx.rows('buses'), c.busId), detent: 'large', body: body(),
@@ -1113,6 +1172,55 @@ var NextJob = (function (root) {
             if (!r) { unbusy(b, tt('flJClose')); KT.toast(tt('flJNotDone')); return; }
             h.close(); KT.toast(tt('flJClosed'));
             if (args && args.onClosed) args.onClosed();
+          });
+        });
+      }
+    };
+  }
+
+  /* The card as it is sent back (UI section 1): open again with its closing, sign-off and times off, all seven kept in
+     the entry. The server writes the entry again from the card it holds; this is what the phone shows until then. */
+  var SENT_OFF = ['closedAt', 'closedBy', 'verifiedAt', 'verifiedBy', 'startAt', 'completeAt', 'outAt'];
+  function sendBack(card, reason, me, now) {
+    var entry = { id: 'rw-' + now.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36), reason: clip(reason, 200), at: now,
+      by: me && me.id ? me.id : null, from: card.status, crew: crew(card).map(function (x) { return x.userId; }),
+      after: photoN(card.afterPhotos), labourHours: card.labourHours === undefined ? null : card.labourHours };
+    var count = Number(card.reworkCount);
+    SENT_OFF.forEach(function (k) { entry[k] = card[k] === undefined ? null : card[k]; card[k] = null; });
+    card.reworks = (card.reworks || []).concat([entry]);
+    card.reworkCount = (isFinite(count) && count > 0 ? count : 0) + 1;
+    card.status = 'open';
+    delete card._closedHere;
+    return card;
+  }
+
+  function reworkSpec(args, ctx) {
+    var c = byId(ctx.rows('jobcards'), args && args.id);
+    if (!c || !ctx.can('verifyJob')) return null;
+    var KT = K(), id = c.id, users = ctx.rows('users');
+    var names = crew(c).map(function (m) { return nameOf(users, m.userId) || m.userId; }).join(', ');
+    return {
+      name: 'jobRework', title: tt('rwTitle'), sub: regOf(ctx.rows('buses'), c.busId), detent: 'large',
+      body: areaField('fl-rw', tt('rwAsk'), '', '', 3) + '<p class="fl-err" id="fl-rw-err" hidden>' + esc(tt('rwNeed')) + '</p>' +
+        '<p class="fl-note">' + esc(names ? tt('rwNote', [names]) : tt('rwNobody')) + '</p>',
+      actions: [KT.button({ label: tt('rwTitle'), kind: 'primary', act: 'rwSave', control: 'job-rework-save' })],
+      onOpen: function (h) {
+        KT.on(h.el, 'rwSave', function (b) {
+          if (b.getAttribute('aria-disabled') === 'true') return;
+          var reason = ptext(h.el.querySelector('#fl-rw').value);
+          h.el.querySelector('#fl-rw-err').hidden = reason !== '';
+          if (!reason) return;
+          setBusy(b, tt('rwBusy'));
+          var gone = false;
+          edit(ctx, id, function (card) {
+            gone = !closed(card);                     // sent back from another phone meanwhile: nothing is written
+            if (gone || !ctx.can('verifyJob')) return false;
+            sendBack(card, reason, ctx.user, Date.now());
+          }).then(function (r) {
+            if (!r && !gone) { unbusy(b, tt('rwTitle')); KT.toast(tt('n4NotSaved')); return; }
+            h.close();
+            KT.toast(tt(gone ? 'rwGone' : (root.navigator && root.navigator.onLine === false ? 'n4SavedPhone' : 'rwDone')));
+            refreshJob();
           });
         });
       }
@@ -1512,12 +1620,14 @@ var NextJob = (function (root) {
     App.defineSheet('jobTime', timeSpec);
     App.defineSheet('jobHours', hoursSpec);
     App.defineSheet('jobNoBill', noBillSpec);
+    App.defineSheet('jobRework', reworkSpec);
   }
 
   var api = {
     crew: crew, onJob: onJob, guard: guard, stage: stage, closed: closed, away: away, inYard: inYard, cardAt: cardAt,
     isOutside: isOutside, hasRequested: hasRequested, waitingRequest: waitingRequest, photoN: photoN, gateReady: gateReady,
     mayVerify: mayVerify, mayMove: mayMove, footer: footer, closeHint: closeHint, missingPhotos: missingPhotos,
+    lastRework: lastRework, reworkTimes: reworkTimes, sentBack: sentBack, sendBack: sendBack,
     ageText: ageText, ageTone: ageTone, newRecord: newRecord, requestRecord: requestRecord, clock: clock, istDay: istDay,
     byId: byId, live: live, nameOf: nameOf, regOf: regOf, shrink: shrink, ensure: ensure, durWords: durWords, edit: edit,
     pickView: pickView, pickInto: pickInto, drawLater: drawLater, setBusy: setBusy, unbusy: unbusy, areaField: areaField, inputField: inputField, block: block,

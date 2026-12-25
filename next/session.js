@@ -457,7 +457,12 @@ var Session = (function (root) {
         /* Only when somebody is signed in: a signed-out device used to read every first store into memory for a
            sign-in that reads users and meta itself. FIRST_STORES is v2/pullapply.js's list, not restated here. */
         if (c && pa && pa.FIRST_STORES && S.user) return c.load(pa.FIRST_STORES).catch(function () {});
-      }).then(function () { redraw(); return S.user; });
+      }).then(function () {
+        redraw();
+        var al = pick('NextAlerts');        // this phone's alerts are this person's, or nobody's; and a tapped one opens
+        if (al && S.user) al.entered();
+        return S.user;
+      });
     });
   }
 
@@ -528,6 +533,10 @@ var Session = (function (root) {
     var was = S.user && S.user.id ? String(S.user.id) : '';
     var who = S.user;
     var role = S.user && S.user.role ? String(S.user.role) : '';
+    /* before the session goes: the server is told under it. The next person gets none of this one's alerts, or notes. */
+    var al = pick('NextAlerts'), mine = pick('NextMine');
+    try { if (al) al.leaving(); } catch (e) { /* a sign-out goes through whatever they say */ }
+    try { if (mine && mine.forget) mine.forget(); } catch (e) { /* as above */ }
     if (s && typeof s.logout === 'function') s.logout();
     if (s && typeof s.setActor === 'function') s.setActor('');      // the next person's work must not go out under this name
     profile('forgetSaid');

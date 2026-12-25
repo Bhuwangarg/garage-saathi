@@ -38,18 +38,18 @@ const { launch } = require('./next_cdp.js');
 const BUS = {
   deskNew: 'b-u2-1', phoneNew: 'b-u2-2', fleetCrew: 'b-u2-3', inboxCrew: 'b-u2-4', busCrew: 'b-u2-5', yardCrew: 'b-u2-6',
   deskCrew: 'b-u2-7', report: 'b-u2-8', fleetNew: 'b-u2-9', deskBusNew: 'b-u2-10', deleted: 'b-u2-11', noBill: 'b-u2-12',
-  moved: 'b-u2-13', moveTo: 'b-u2-14', answerPhone: 'b-u2-15', answerDesk: 'b-u2-16'
+  moved: 'b-u2-13', moveTo: 'b-u2-14', answerPhone: 'b-u2-15', answerDesk: 'b-u2-16', rework: 'b-u2-17'
 };
 const REG = {
   deskNew: 'XX00 RR 0201', phoneNew: 'XX00 RR 0202', fleetCrew: 'XX00 RR 0203', inboxCrew: 'XX00 RR 0204', busCrew: 'XX00 RR 0205',
   yardCrew: 'XX00 RR 0206', deskCrew: 'XX00 RR 0207', report: 'XX00 RR 0208', fleetNew: 'XX00 RR 0209', deskBusNew: 'XX00 RR 0210',
   deleted: 'XX00 RR 0211', noBill: 'XX00 RR 0212', moved: 'XX00 RR 0213', moveTo: 'XX00 RR 0214', answerPhone: 'XX00 RR 0215',
-  answerDesk: 'XX00 RR 0216'
+  answerDesk: 'XX00 RR 0216', rework: 'XX00 RR 0217'
 };
 /* the bus whose odometer is marked not working: the New job card's tick is the bus's own mark */
 const ODO_BROKEN = [BUS.report];
 /* this suite's own cards and reports, each on its own check's bus */
-const CARD = { busCrew: 'j-u2-bus', yardCrew: 'j-u2-yard', deskCrew: 'j-u2-desk', deleted: 'j-u2-del', noBill: 'j-u2-nobill', moved: 'j-u2-move' };
+const CARD = { busCrew: 'j-u2-bus', yardCrew: 'j-u2-yard', deskCrew: 'j-u2-desk', deleted: 'j-u2-del', noBill: 'j-u2-nobill', moved: 'j-u2-move', rework: 'j-u2-rework' };
 const REPORT = { inboxCrew: 'dr-u2-crew', report: 'dr-u2-f4', deleted: 'dr-u2-del', answerPhone: 'dr-u4-phone', answerDesk: 'dr-u4-desk' };
 const SAID = { report: 'Test report: brake judder at speed', deleted: 'Test report: door will not shut',
   answerPhone: 'Test report: horn does not sound', answerDesk: 'Test report: wiper stops mid-sweep' };
@@ -78,6 +78,10 @@ const FIXTURE = '\n# ---- test_next_jobcard.js: a bus for each check, and the ca
   '        "at": now - 4 * HOUR, "status": "open", "jobId": None, "resolvedAt": None})\n' +
   /* C1: a card away for repair with no bill yet (closed with a reason); the signed-off card is AFTER's */
   'card("' + CARD.noBill + '", "' + BUS.noBill + '", "Test fault: gearbox, at the dealer", "in-progress", 1.0, outside=True, outsideCity="Test City C")\n' +
+  /* a closed repair that was not right: two photos of each kind and three hours, closed by the mechanic's login */
+  'card("' + CARD.rework + '", "' + BUS.rework + '", "Test fault: clutch slips", "done", 2, assignedTo="u-m1", assignees=[{"userId": "u-m1", "task": "Engine"}],\n' +
+  '     beforePhotos=[PHOTO("' + RR.R.photos[0] + '"), PHOTO("' + RR.R.photos[1] + '")], afterPhotos=[PHOTO("' + RR.R.photos[2] + '"), PHOTO("' + RR.R.photos[3] + '")],\n' +
+  '     labourHours=3, closedAt=now - DAY, closedBy="u-m1", completeAt=now - DAY, startAt=now - DAY - HOUR)\n' +
   /* more mechanics than the phone's sheet shows at once, as a garage has: the list of "Who is on it?" scrolls */
   'for i in range(6):\n' +
   '    make_user("mech%d" % i, "Test Mechanic %s" % "ABCDEF"[i], "mechanic")\n';
@@ -723,6 +727,51 @@ check('C1, desk 1366x768: a signed-off card > Move to another bus: a reason cut 
   const c = await K.srvWait('the card on its new bus, on the server', () => { const x = K.srvRec('jobcards', CARD.moved); return x && x.busId === BUS.moveTo ? x : null; }, 30000);
   const moves = c.busMoves || [], mv = moves[moves.length - 1] || {};
   must(mv.from === BUS.moved && mv.reason === kept, 'the move on the server: ' + json({ from: mv.from, to: mv.to, reason: said(mv.reason) }));
+  noErrors(t);
+});
+
+/* ================================================================= a poor repair goes back (follow-up UI section 1) */
+
+check('Send back, phone 360x640: a closed card opens again with the reason, asks for two new after photos, and closes on them', 'u-sup', PHONE, async (t) => {
+  const p = t.p, id = CARD.rework, top = '.k-sheet[data-sheet="job"]', form = '.k-sheet[data-sheet="jobRework"]', why = 'Test reason: still slips';
+  await p.evaluate((x) => { App.sheet('job', { id: x }); return true; }, id);
+  await p.click(top + ' [data-control="job-rework"]');
+  await waitTop(p, 'jobRework');
+  await p.click(form + ' [data-act="rwSave"]');
+  must(await p.evaluate(() => !document.querySelector('#fl-rw-err').hidden), 'nothing typed, and nothing is asked for');
+  must((await devRec(p, 'jobcards', id)).status === 'done', 'the card was opened without a reason');
+  await p.type(form + ' #fl-rw', why);
+  await p.click(form + ' [data-act="rwSave"]');
+  await waitTop(p, 'job');
+  await waitFor(p, (a) => { const s = document.querySelector('.k-sheet[data-sheet="job"]'); return !!s && s.textContent.indexOf(a) >= 0 && !!s.querySelector('.fl-callout-warn'); }, why, 8000, 'the card does not say why it was sent back');
+  const d = await devRec(p, 'jobcards', id);
+  must(d.status === 'open' && d.closedAt === null && d.completeAt === null && d.reworkCount === 1 && d.reworks.length === 1 && d.reworks[0].reason === why,
+    'the card on the phone: ' + json({ status: d.status, closedAt: d.closedAt, n: d.reworkCount, reworks: d.reworks }));
+  await K.srvWait('the card open again on the server', () => { const x = K.srvRec('jobcards', id); return x && x.status === 'open' && x.reworkCount === 1; }, 30000);
+  must(await p.evaluate(() => document.querySelector('.k-sheet[data-sheet="job"] [data-control="job-close"]').getAttribute('aria-disabled') === 'true'), 'the old after photos close the card');
+
+  const pics = [];
+  for (const colour of ['#c33', '#33c']) {
+    const b64 = await p.evaluate((c) => { const cv = document.createElement('canvas'); cv.width = 400; cv.height = 300; const g = cv.getContext('2d'); g.fillStyle = c; g.fillRect(0, 0, 400, 300); return cv.toDataURL('image/png').split(',')[1]; }, colour);
+    const file = require('path').join(require('os').tmpdir(), 'rw-' + process.pid + '-' + pics.length + '.png');
+    require('fs').writeFileSync(file, Buffer.from(b64, 'base64'));
+    pics.push(file);
+  }
+  const box = top + ' label:has(> [data-photo="afterPhotos"])';
+  for (let i = 0; i < 2; i++) {
+    await (await p.camera(box)).take(pics[i]);
+    await waitFor(p, (a) => DB.get('jobcards', a.id).then((c) => c.afterPhotos.length === a.n), { id, n: 3 + i }, 9000, 'new after photo ' + (i + 1) + ' is not on the card');
+  }
+  pics.forEach((f) => require('fs').unlinkSync(f));
+  await waitFor(p, () => document.querySelector('.k-sheet[data-sheet="job"] [data-control="job-close"]').getAttribute('aria-disabled') !== 'true', null, 8000, 'two new after photos, and Close is still grey');
+  await p.click(top + ' [data-control="job-close"]');
+  await waitTop(p, 'jobHours');
+  must(await p.evaluate(() => document.querySelector('.k-sheet[data-sheet="jobHours"]').textContent.indexOf('3 hours are from before') >= 0), 'the hours sheet does not say the hours are from before');
+  await p.click('.k-sheet[data-sheet="jobHours"] [data-act="hrClose"]');
+  await waitTop(p, 'job');
+  const c = await K.srvWait('the card closed again on the server', () => { const x = K.srvRec('jobcards', id); return x && x.status === 'done' && x.afterPhotos.length === 4 ? x : null; }, 45000);
+  must(c.reworkCount === 1 && c.reworks.length === 1, 'the count on the server: ' + json({ n: c.reworkCount, reworks: c.reworks }));
+  await waitFor(p, () => document.querySelector('.k-sheet[data-sheet="job"]').textContent.indexOf('Sent back once') >= 0, null, 8000, 'closed again, the card does not say it was sent back once');
   noErrors(t);
 });
 

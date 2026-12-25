@@ -1096,7 +1096,7 @@ async function main() {
     const good = (o) => !!o.kept && o.kept.at === 2 && o.sent === 0 && o.garage > 0 && !o.left.length;
     const a = await staysHere();
     check('7. the in-service answer is on the device and never pushed; the garage row beside it is', good(a), JSON.stringify(a));
-    const whole = SRC.sync, from = "if (store === 'meta' && id !== 'garage') return;", n = whole.split(from).length - 1;
+    const whole = SRC.sync, from = "if (store === 'meta' && id !== 'garage' && String(id).indexOf('away:') !== 0) return;", n = whole.split(from).length - 1;
     let b = null;
     if (n === 1) { SRC.sync = whole.replace(from, ''); try { b = await staysHere(); } finally { SRC.sync = whole; } }
     check('7. MUTANT must fail: every row of meta put on the list to send', n === 1 && !!b && b.sent > 0, n === 1 ? JSON.stringify(b) : 'the anchor is in sync.js ' + n + ' times, not once');

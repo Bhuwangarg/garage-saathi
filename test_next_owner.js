@@ -69,6 +69,7 @@ global.NextMoney = M;
 const F = require(path.join(NEXT, 'screens', 'fleet.js'));
 global.NextFleet = F;
 
+global.NextChallan = require(path.join(NEXT, 'sheets', 'challan.js'));       // the plates Money matches by
 global.NextBreakdown = require(path.join(NEXT, 'sheets', 'breakdown.js'));      // the words of what failed (parity UI 11.4)
 
 const DAY = 86400000, HOUR = 3600000;
@@ -642,6 +643,20 @@ test('the bus sheet\'s jobs are headed History and the Fuel list Fill history, i
   });
 });
 
+/* saathi-next-follow-up-ui.md section 4. The group itself is test_next_challan.js; here: who the bus sheet draws it to */
+test('the bus sheet has Challans for who may see them, checked or not, and "Check now" for the owner alone', () => {
+  const cache = fixture();
+  const was = global.S.cache;
+  global.S.cache = cache;
+  try {
+    ['owner', 'supervisor', 'office', 'crewmanager'].forEach((role) => {
+      const body = reg.sheets.bus({ id: 'b1' }, ctxOf(role, cache)).body;
+      assert.strictEqual(/>Challans</.test(body), role === 'owner' || role === 'supervisor', role);
+      assert.strictEqual(/data-control="bus-challan-check"/.test(body), role === 'owner', role);
+    });
+  } finally { global.S.cache = was; }
+});
+
 test('the person sheet hides papers from a login without manageDrivers, and draws no NaN', () => {
   const cache = fixture();
   const c = ctxOf('office', cache);
@@ -675,6 +690,50 @@ test('a licence expiry stored as milliseconds (the old app, crewDoc) shows Expir
   assert.ok(/Expired/.test(lic(String(NOW - 5 * DAY))), 'a past number as text is Expired');
   assert.ok(/Expired/.test(lic('2020-01-01')), 'a past date string is Expired');
   assert.ok(!/Expired/.test(lic(NOW + 300 * DAY)) && /300 days|in 300/i.test(lic(NOW + 300 * DAY)), 'a future number shows the days left');
+});
+
+test('Money\'s Challans finds the bus of a padded plate however the bus record writes it, and the row opens it', () => {
+  const cache = fixture();
+  cache.buses = cache.buses.concat([{ id: 'b-pad', regNo: 'MP44ZD471', status: 'active' }]);
+  cache.challans = [{ id: 'MP44ZD0471', rc: 'MP44ZD0471', pendingCount: 1, pendingFine: 500 }];
+  const was = global.S.cache;
+  global.S.cache = cache;
+  try {
+    const body = reg.sheets.n4Challans({}, ctxOf('owner', cache)).body;
+    assert.ok(/data-act="n4Bus"[^>]*data-args="b-pad"/.test(body) && body.indexOf('MP44ZD471') >= 0, body);
+  } finally { global.S.cache = was; }
+});
+
+test('one result per bus on Money and in the Inbox: a check under the official plate stands before an old one under another spelling, and one that found all paid takes the bus off both', () => {
+  const was = global.S.cache, old = { id: 'MP44ZD471', rc: 'MP44ZD471', pendingCount: 3, pendingFine: 4500, total: 3, fetchedAt: NOW - 90 * DAY };
+  const both = (now) => {
+    const cache = fixture();
+    cache.buses = cache.buses.concat([{ id: 'b-pad', regNo: 'MP44ZD471', status: 'active' }]);
+    cache.challans = [old].concat(now ? [Object.assign({ id: 'MP44ZD0471', rc: 'MP44ZD0471', fetchedAt: NOW - DAY }, now)] : []);
+    global.S.cache = cache;
+    const body = reg.sheets.n4Challans({}, ctxOf('owner', cache)).body;
+    return [(body.match(/data-args="b-pad"/g) || []).length, I.index(cache, 'owner', NOW, 'u-sup', []).rows.filter((r) => r.kind === 'challan' && r.busId === 'b-pad').map((r) => r.id)];
+  };
+  try {
+    assert.deepStrictEqual(both({ pendingCount: 1, pendingFine: 500, total: 4 }), [1, ['challan:MP44ZD0471']]);
+    assert.deepStrictEqual(both({ pendingCount: 0, pendingFine: 0, total: 4 }), [0, []], 'the challans of the old result are paid');
+    assert.deepStrictEqual(both(null), [1, ['challan:MP44ZD471']], 'the old result is all there is, and it found some');
+  } finally { global.S.cache = was; }
+});
+
+test('a driver\'s report names the part of the bus in the reader\'s language, and one of today says today', () => {
+  const why = (at) => {
+    const cache = fixture();
+    cache.driverreports = [{ id: 'rep-x', busId: 'b1', category: 'Brakes', problem: 'Test: soft pedal', at, status: 'open' }];
+    const r = I.index(cache, 'owner', NOW, 'u-sup', []).rows.filter((x) => x.id === 'unsafe:rep-x')[0];
+    return [r.why, r.act.text, r.ref.fault];
+  };
+  assert.deepStrictEqual(why(NOW - 3 * 3600000), ['Brakes. Reported today, no job card yet.', '3h', 'Test: soft pedal']);
+  assert.deepStrictEqual(why(NOW - 2 * DAY), ['Brakes. Reported 2 days ago, no job card yet.', '2d', 'Test: soft pedal']);
+  const had = global.NextMe;
+  global.NextMe = require(path.join(NEXT, 'screens', 'me.js'));      // the words of the parts are the report form's
+  W.setLang('hi');
+  try { assert.strictEqual(why(NOW - 3 * 3600000)[0], 'ब्रेक। आज बताया गया, जॉब कार्ड अभी नहीं।'); } finally { W.setLang('en'); global.NextMe = had; }
 });
 
 test('money category sheet lists the records of that category and its total is the category figure', () => {

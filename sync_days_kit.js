@@ -21,6 +21,8 @@
  *   online        false: nothing goes out
  *   onSend        asked with each push before it goes: what it returns, { status, body }, is the answer and the server
  *                 never sees it; what it throws is the line's fault
+ *   onUpload      asked with each picture it sends: what it returns, { status, body }, is the answer. With none, no
+ *                 picture ever gets there, and it waits on the phone
  * and what it has seen: `sent` [{ n, at, took, status, records, answer }], its pushes as the server had them, `n` their
  * order there; `pulled`, what it asked to pull; `told`, the reasons it was given for what was not accepted.
  *
@@ -324,7 +326,7 @@ module.exports = function daysKit(o) {
       v2SyncHeal_pullPaging_v1: '1', v2SyncBackfill_compdefvendtrip_v1: '1' } };
     const d = { w, uid, disk, name: opts.name || uid, client: path.resolve(opts.client || CLIENT), dead: false, asked: 0, txs: [], online: opts.online !== false,
       skew: opts.skew || 0, up: opts.up === undefined ? 100 : opts.up, down: opts.down === undefined ? 100 : opts.down, loseAnswer: 0, neverArrives: 0,
-      sent: opts.sent || [], pulled: opts.pulled || [], told: opts.told || [], onSend: null, onTaken: null };
+      sent: opts.sent || [], pulled: opts.pulled || [], told: opts.told || [], onSend: null, onTaken: null, onUpload: null };
     w.pages.push(d);
     const random = opts.random || rng(uid.length * 7919 + w.pages.length);
     const ms = (v) => (typeof v === 'function' ? v() : v);
@@ -338,6 +340,7 @@ module.exports = function daysKit(o) {
       if (d.dead) return never();
       if (!d.online) throw gone();
       if (p === '/auth/login') { const who = JSON.parse(op.body).userId; return answer({ status: 200, body: { ok: true, token: who + '.sig.x', user: { id: who, role: ROLE[who] } } }); }
+      if (p === '/upload' && d.onUpload) { const a = await d.onUpload(JSON.parse(op.body)); if (a) return answer(a); }
       if (!push && !pull) return answer({ status: 200, body: {} });
       if (pull) d.pulled.push(p);
       const body = push ? JSON.parse(op.body) : undefined;

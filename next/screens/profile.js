@@ -115,6 +115,8 @@ var Profile = (function (root) {
     pfRecClaim: { en: 'Insurance claim', hi: 'बीमा क्लेम' },
     pfRecPolicy: { en: 'Insurance policy', hi: 'बीमा पॉलिसी' },
     pfRecClaimNote: { en: 'Note on a claim', hi: 'क्लेम पर नोट' },
+    pfWhyBackReason: { en: 'Say why the job goes back, then send it.', hi: 'जॉब वापस क्यों जा रहा है, यह लिखकर भेजें।' },
+    pfWhyAwayKept: { en: 'An Inbox row is brought back, not deleted.', hi: 'इनबॉक्स की लाइन वापस लाई जाती है, हटाई नहीं जाती।' },
     pfRecRoute: { en: 'Route', hi: 'रूट' },
     pfRecAlias: { en: 'redBus name', hi: 'redBus नाम' },
     pfSignOutTitle: { en: 'Sign out?', hi: 'लॉगआउट करें?' },
@@ -389,6 +391,7 @@ var Profile = (function (root) {
           Promise.resolve(root.Sync.changePin(st.old, pin)).then(function (r) {
             /* not for a person who has signed out of this phone meanwhile: their kept PIN is forgotten */
             if (r && r.here && root.SignIn) root.SignIn.keepPin(user, pin);
+            if (r && r.here && root.NextAlerts) root.NextAlerts.pinChanged();    // the server dropped the phone's address
             if (st.open) h.close();
             K.toast(W.t('pfPinDone'));
           }).then(null, function (e) {
@@ -442,6 +445,7 @@ var Profile = (function (root) {
     var out = top;
     out += K.group({ head: W.t('pfAttendance'), rows: [attendance] });
     out += K.group({ head: W.t('language'), rows: [lang] });
+    if (root.NextAlerts) out += root.NextAlerts.group(ctx);
     out += K.group({ rows: extra });
 
     var s = root.Sync, info = {}, refused = refusedList();
@@ -460,7 +464,7 @@ var Profile = (function (root) {
   var profileUp = null;    // the open Profile sheet: "Open it" on a refused change leaves it too
 
   function profileSpec(args, ctx) {
-    var K = Ki(), mine = null;
+    var K = Ki(), mine = null, unwatch = null;
     return {
       name: 'profile', title: W.t('pfTitle'),
       /* ui.md 7.2 says the starting detent is medium. The kit (next/kit.js) can leave medium only by a text field
@@ -468,7 +472,7 @@ var Profile = (function (root) {
          the fold -- Sign out among them -- cannot be reached from a medium sheet. Large until the kit has both. */
       detent: 'large',
       body: profileBody(ctx),
-      onClose: function () { if (profileUp === mine) profileUp = null; },
+      onClose: function () { if (profileUp === mine) profileUp = null; if (unwatch) unwatch(); },
       onOpen: function (h) {
         var el = h.el;
         profileUp = mine = h;
@@ -481,9 +485,13 @@ var Profile = (function (root) {
         /* The attendance and the garage row are read now: a device that has not read `attendance` yet must still
            be offered Check in (v2/screens/me.js checkedIn: the right default for both). */
         ctx.load(['attendance', 'meta']).then(again, again);
+        if (root.NextAlerts) unwatch = root.NextAlerts.opened(el, again);
         K.on(el, 'pfCheckIn', function () { checkIn(ctx).then(function () { again(); }); });
         K.on(el, 'pfCheckOut', function () { checkOut(ctx).then(function () { again(); }); });
-        K.on(el, 'pfLang', function (b) { W.setLang(String(b.args)); ctx.redraw(); again(); });
+        K.on(el, 'pfLang', function (b) {
+          W.setLang(String(b.args)); ctx.redraw(); again();
+          if (root.NextAlerts) root.NextAlerts.langChanged();      // the alerts come in the phone's language
+        });
         K.on(el, 'pfOpen', function (b) { A().sheet(String(b.args), undefined, b); });
         K.on(el, 'pfRefusedOpen', function (b) { A().sheet('pfRefused', undefined, b); });
         K.on(el, 'pfSignOut', function () {
@@ -539,7 +547,10 @@ var Profile = (function (root) {
   function other(store, id, field, known) { return row(store, id).then(function (r) { return (r && r[field]) || known; }); }
 
   function nameOf(r) {
-    var k = KINDS[r.store] || ['pfRecOther', 'name', 'bus'], kind = W.t(k[0]);
+    var k = KINDS[r.store] || ['pfRecOther', 'name', 'bus'];
+    /* a row put away from the Inbox is kept with the garage's settings, and is none of them */
+    if (r.store === 'meta' && /^away:/.test(String(r.id))) return Promise.resolve(W.t('inbox'));
+    var kind = W.t(k[0]);
     if (k.length === 1) return Promise.resolve(kind);
     return row(r.store, r.id).then(function (rec) {
       return Promise.all(k.slice(1).map(function (f) { return !rec ? '' : NAMES[f] ? NAMES[f](rec) : rec[f]; }));
@@ -561,6 +572,12 @@ var Profile = (function (root) {
     'a bill cannot be changed after it is entered': 'pfWhyBill',
     'this report is already being dealt with': 'pfWhyReport',
     'only the owner corrects the odometer of a bus': 'pfWhyOdoOwner',
+    /* rw and aw words are jobcard.js's and inbox.js's */
+    'a job sent back needs new after photos to close': 'rwWhyPhotos',
+    'sending a job back needs a reason': 'pfWhyBackReason',
+    "a gate check or a driver's report cannot be put away": 'awWhyKind',
+    'parts you took yourself are for somebody else to put away': 'awWhyOwn',
+    'an Inbox row is brought back, not deleted': 'pfWhyAwayKept',
     'the reading of this bus changed after it was opened': 'pfWhyOdoMoved'
   };
   function whyText(reason) { return WHY.hasOwnProperty(reason) ? W.t(WHY[reason]) : reason; }
@@ -795,7 +812,8 @@ var Profile = (function (root) {
     App.defineSheet('profile', profileSpec, {
       viewAdoption: { id: 'profile-adoption', where: 'sheet:profile' },
       garageSetup: { id: 'profile-setup', where: 'sheet:profile' },
-      manageStaff: { id: 'profile-staff', where: 'sheet:profile' }
+      manageStaff: { id: 'profile-staff', where: 'sheet:profile' },
+      gateDecide: { id: 'profile-alerts', where: 'sheet:profile' }
     });
     App.defineSheet('pfCheck', checkSpec);
     App.defineSheet('pfPin', pinSpec);

@@ -533,11 +533,14 @@ function main() {
    *
    * 50 until the insurance tracker (its UI spec section 0, and the owner's answers 3 and 7 of 15 Dec 2026) added
    * three: `insurance` (owner, supervisor, office), which Policies declares, `notClaim`, the owner's alone, and
-   * `suggestNotClaim`, the owner's and the supervisor's. Their role lists are held in test_v2_caps_insurance.js. */
-  check('53 capabilities: v1\'s 37, four v2 names, the four minted from the '
+   * `suggestNotClaim`, the owner's and the supervisor's. Their role lists are held in test_v2_caps_insurance.js.
+   *
+   * 53 until the follow-up added `checkChallans`, the owner's alone (saathi-next-follow-up-ui.md, F4): the paid lookup
+   * of one bus's challans. Its role list is held in test_next_caps.js. */
+  check('54 capabilities: v1\'s 37, four v2 names, the four minted from the '
         + 'server\'s own rules -- closeJob, moveJobBus, editFuelFill, '
-        + 'writeBusOdometer -- gatePass, sendClaim, busTiming, markPaid, correctOdometer, insurance, notClaim '
-        + 'and suggestNotClaim (got ' + caps.length + ')', caps.length === 53);
+        + 'writeBusOdometer -- gatePass, sendClaim, busTiming, markPaid, correctOdometer, insurance, notClaim, '
+        + 'suggestNotClaim and checkChallans (got ' + caps.length + ')', caps.length === 54);
   {
     const srv = require('fs').readFileSync(require('path').join(__dirname, 'sync_server.py'), 'utf8');
     [['markPaid', 'MARK_PAID_ROLES'], ['correctOdometer', 'ODOMETER_ROLES']].forEach(function (pair) {

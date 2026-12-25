@@ -111,7 +111,7 @@ const EXP = Math.floor(Date.now() / 1000) + 6 * 3600;
 const tok = (uid) => uid + '.' + EXP + '.sig';
 
 /* One signed-in tab of the new app; every request it makes is recorded with its method. */
-function appTab() {
+function appTab(server) {
   const store = { v2Token: tok('u-owner'), v2SyncActor: 'u-owner' };
   const ls = {
     getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
@@ -133,7 +133,9 @@ function appTab() {
     PullApply: require(path.join(ROOT, 'v2/pullapply.js')),
     async fetch(url, opts) {
       const u = new URL(String(url));
-      asked.push({ origin: u.origin, path: u.pathname, method: String((opts && opts.method) || 'GET').toUpperCase() });
+      asked.push({ origin: u.origin, path: u.pathname, search: u.search, method: String((opts && opts.method) || 'GET').toUpperCase() });
+      const own = server && server(u, opts && opts.body ? JSON.parse(opts.body) : null);
+      if (own) return res(own[0], own[1]);
       if (/\/pull$/.test(u.pathname)) return res(200, { records: [], maxRev: 0, more: false, tableMax: 0 });
       if (/\/roster$/.test(u.pathname)) return res(200, { users: [] });
       if (/\/push$/.test(u.pathname)) return res(200, { ok: true, applied: 0, rejected: 0, refused: [], maxRev: 0 });
@@ -148,12 +150,12 @@ function appTab() {
   vm.runInContext(read('v2/db.js'), ctx, { filename: 'v2/db.js' });
   vm.runInContext(read('v2/sync.js'), ctx, { filename: 'v2/sync.js' });
   return {
-    asked, Sync: vm.runInContext('Sync', ctx),
+    asked, Sync: vm.runInContext('Sync', ctx), DB: vm.runInContext('DB', ctx),
     stop: () => { timers.forEach((id) => { clearTimeout(id); clearInterval(id); }); timers.clear(); },
   };
 }
 
-check('every GET the new app makes to its server is asked under /v2/data/: its pulls, coaching, reviews, the three GPS reads, challans, health and the roster', async () => {
+check('every GET the new app makes to its server is asked under /v2/data/: its pulls, coaching, reviews, the three GPS reads, challans, the alerts\' key, health and the roster', async () => {
   const t = appTab();
   try {
     if (typeof t.Sync.settleOwn === 'function') await t.Sync.settleOwn();
@@ -164,6 +166,10 @@ check('every GET the new app makes to its server is asked under /v2/data/: its p
     t.Sync.warmUp();
     await t.Sync.roster();
     await t.Sync.challans('RJ14 PA 0101');
+    await t.Sync.challanCheck('RJ14 PA 0101', 1766600000000);
+    await t.Sync.mine('/my/coaching');
+    await t.Sync.mine('/my/reviews');
+    await t.Sync.alertKey();
     await t.Sync.myCoaching();
     await t.Sync.myReviews();
     await t.Sync.fleet();
@@ -177,8 +183,8 @@ check('every GET the new app makes to its server is asked under /v2/data/: its p
     + JSON.stringify([...new Set(plain.map((r) => r.path))]));
   assert(gets.every((r) => r.origin === ORIGIN), 'a GET went somewhere other than the page\'s own server: ' + JSON.stringify(gets.map((r) => r.origin)));
   const seen = [...new Set(gets.map((r) => r.path.replace(/^\/v2\/data/, '')))].sort();
-  const want = ['/challans', '/gps', '/gps/fleet', '/gps/latest', '/health', '/my/coaching', '/my/reviews', '/pull', '/roster'];
-  assert(JSON.stringify(seen) === JSON.stringify(want), 'the GETs asked are not the nine this app makes: ' + JSON.stringify(seen));
+  const want = ['/challans', '/gps', '/gps/fleet', '/gps/latest', '/health', '/my/coaching', '/my/reviews', '/pull', '/push/vapid', '/roster'];
+  assert(JSON.stringify(seen) === JSON.stringify(want), 'the GETs asked are not the ten this app makes: ' + JSON.stringify(seen));
 });
 
 check('everything else the new app sends its server is a POST, which no worker keeps; and only v2/sync.js asks the server anything', async () => {
@@ -207,6 +213,93 @@ check('the client\'s list of answers is the server\'s: every path the new app as
   const c = clientRoutes();
   assert(s.length, 'sync_server.py has no list of the new app\'s own answers (OWN_ANSWER_ROUTES)');
   assert(JSON.stringify(s) === JSON.stringify(c), 'the two lists differ -- client ' + JSON.stringify(c) + ', server ' + JSON.stringify(s));
+});
+
+/* The calls the follow-up's pages make (saathi-next-follow-up-ui.md, F3 to F5): what each sends, and that each
+ * answers as the bus questions do, { ok, status, body } or { ok: false, kind }. */
+check('the follow-up\'s own calls send what their pages are promised: two reads of one\'s own, a challan check that names the result seen, and alerts on and off', async () => {
+  const sent = [];
+  let status = 200;
+  const t = appTab((u, body) => {
+    if (!/\/(my\/|challans|push\/(vapid|subscribe|unsubscribe))/.test(u.pathname)) return null;
+    sent.push([u.pathname + u.search, body]);
+    return [status, { n: sent.length }];
+  });
+  try {
+    const sub = { endpoint: 'https://push.example/x', keys: { p256dh: 'k', auth: 'a' } };
+    const first = await t.Sync.mine('/my/reviews');
+    await t.Sync.mine('/my/coaching');
+    await t.Sync.challanCheck('RJ14 PA 0101');
+    await t.Sync.challanCheck('RJ14 PA 0101', 1766600000000);
+    await t.Sync.alertKey();
+    await t.Sync.alertsOn(sub, 'hi');
+    await t.Sync.alertsOff(sub.endpoint);
+    assert(first.ok === true && first.status === 200 && first.body.n === 1, 'an answer is not { ok, status, body }: ' + JSON.stringify(first));
+    assert(JSON.stringify(sent) === JSON.stringify([
+      ['/v2/data/my/reviews', null], ['/v2/data/my/coaching', null],
+      ['/v2/data/challans?rc_no=RJ14%20PA%200101', null], ['/v2/data/challans?rc_no=RJ14%20PA%200101&again=1766600000000', null],
+      ['/v2/data/push/vapid', null], ['/push/subscribe', { subscription: sub, lang: 'hi' }], ['/push/unsubscribe', { endpoint: sub.endpoint }],
+    ]), 'what was sent: ' + JSON.stringify(sent));
+    const none = await t.Sync.mine('/changelog');
+    assert(none.ok === false && none.kind === 'bad' && sent.length === 7, 'mine() asked for something that is not one\'s own: ' + JSON.stringify(none));
+    status = 402;
+    const broke = await t.Sync.challanCheck('RJ14 PA 0101');
+    assert(broke.ok === false && broke.kind === 'server' && broke.status === 402, 'no credits is not told apart: ' + JSON.stringify(broke));
+    status = 400;
+    const bad = await t.Sync.alertsOn(sub, 'en');
+    assert(bad.ok === false && bad.kind === 'bad', 'a refused address is not kind bad: ' + JSON.stringify(bad));
+  } finally { t.stop(); }
+});
+
+/* =====================================================================================================================
+ * AN INBOX ROW PUT AWAY (F2) is a row of `meta` keyed `away:`: it has to travel as the garage row does.
+ * ===================================================================================================================== */
+const AWAY = 'away:busPaper:bus-1|permit';       // with a `|`, which the list of what is to be sent splits at first
+const awayRow = (tap) => ({ key: AWAY, kind: 'busPaper', row: 'busPaper:bus-1|permit', state: 'away', tap, was: [0], at: Date.now(), by: 'u-owner', until: Date.now() + 7 * 86400000 });
+
+check('a put-away row is saved, sent, answered, refused and pulled; the other rows of meta stay on the device', async () => {
+  const pushed = [];
+  let refuse = '', down = [];
+  const t = appTab((u, body) => {
+    if (u.pathname === '/push') {
+      pushed.push(...body.records);
+      const refused = refuse ? body.records.map((r) => ({ store: r.store, id: r.id, reason: refuse })) : [];
+      return [200, { ok: true, applied: body.records.length - refused.length, refused, maxRev: 0 }];
+    }
+    if (/\/pull$/.test(u.pathname)) { const records = down; down = []; return [200, { records, maxRev: records.length ? 9 : 0, more: false, tableMax: records.length ? 9 : 0 }]; }
+    return null;
+  });
+  const go = async () => { await t.Sync.tick(); await settle(20); };
+  const owed = () => JSON.stringify(t.Sync.pendingIds('meta'));
+  try {
+    await t.Sync.settleOwn();
+    t.Sync.start({ onStatus() {} });
+    await settle();
+    // saved
+    await t.DB.put('meta', { key: 'seeded', value: true });
+    await t.DB.put('meta', awayRow('t1'));
+    assert(owed() === JSON.stringify([AWAY]), 'the list of what is to be sent: ' + owed());
+    // sent and answered
+    await go();
+    const went = pushed.filter((r) => r.store === 'meta');
+    assert(went.length === 1 && went[0].id === AWAY && went[0].data.tap === 't1' && went[0].data.key === AWAY, 'what was sent: ' + JSON.stringify(went));
+    assert(went[0].base === 0, 'a row made on this phone does not say so (base): ' + JSON.stringify(went[0]));
+    assert(owed() === '[]', 'taken by the server and still to send: ' + owed());
+    // pulled
+    const theirs = Object.assign(awayRow('t2'), { state: 'back', by: 'u-sup', updatedAt: Date.now() + 1000 });
+    down = [{ store: 'meta', id: AWAY, data: theirs, rev: 9, updatedAt: theirs.updatedAt }];
+    await go();
+    const got = await t.DB.get('meta', AWAY);
+    assert(got && got.state === 'back' && got.by === 'u-sup', 'the server\'s row did not land: ' + JSON.stringify(got));
+    // refused
+    refuse = 'a gate check or a driver\'s report cannot be put away';
+    await t.DB.put('meta', Object.assign({}, got, { state: 'away', tap: 't3' }));
+    await go();
+    const no = t.Sync.refused();
+    assert(no.length === 1 && no[0].store === 'meta' && no[0].id === AWAY && no[0].reason === refuse, 'what Profile is given: ' + JSON.stringify(no));
+    // and thrown away by its author: off both lists, off the device until the server's row is read again
+    assert(await t.Sync.discard(no[0].key) === true && !t.Sync.refused().length && owed() === '[]', 'it could not be let go: ' + owed());
+  } finally { t.stop(); }
 });
 
 /* =====================================================================================================================

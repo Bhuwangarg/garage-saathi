@@ -579,6 +579,9 @@ test('a paper on file opens to be SEEN: its photos, number (Aadhaar masked), exp
   assert(v.body.indexOf('RJ1420110012345') < v.body.indexOf('lic-front.jpg'), 'the facts come before the pictures');
   assert(!/type="file"/.test(v.body), 'seeing a paper is not a camera');
   assert(/RJ1420110012345/.test(v.body) && /20 days left/.test(v.body) && /Bhuwan/.test(v.body));
+  cache.drivers[0].docs.medical = { expiry: NOW + 20 * 3600000, at: NOW, photo: '/uploads/med.jpg' };
+  const one = C.specs.crewDocView({ crewId: 'd1', kind: 'medical' }, c).body;
+  assert(/1 day left/.test(one) && !/1 days/.test(one), 'a paper that ends tomorrow has one day left: ' + one);
   assert(/crDocEdit/.test(v.actions.join('')), 'Update is offered under it');
   const a = C.specs.crewDocView({ crewId: 'd1', kind: 'aadhaar' }, c);
   assert(/XXXX XXXX 1234/.test(a.body) && !/123412341234/.test(a.body), 'Aadhaar is masked');

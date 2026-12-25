@@ -22,10 +22,10 @@ def check(name, cond):
         fails.append(name)
 
 
-def put(store, data):
+def put(store, data, at=None):
     c = S.db()
     rev0 = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
-    S._upsert_record(c, store, data["id"], data, S.now_ms(), rev0)
+    S._upsert_record(c, store, data["id"], data, at or S.now_ms(), rev0)
     c.commit()
     c.close()
 
@@ -65,6 +65,18 @@ check("a login with no crew record gets nothing", S.crew_reviews_for("u-owner") 
 # A later change to the data is picked up (the memo is keyed on the stores).
 put("itslookup", {"id": "it-555003", "pnr": "555003", "found": True, "crewId": "d-sym"})
 check("a new ITS match reaches the driver it names", [y["id"] for y in S.crew_reviews_for("u-sym")["reviews"]] == ["rv-x"])
+
+# The reviews are the most of what is read here, and it is read again after any save of a bus, a duty or a gate check.
+put("rbreviews", {"id": "rv-past", "pnr": "555004", "routeId": "9001", "boardAt": ist(now - 150 * day), "stars": 1, "comment": "from long ago"}, now - 149 * day)
+put("rbreviewai", {"id": "ai-rv-past", "en": "read long ago"}, now - 149 * day)
+put("rbreviews", {"id": "rv-edge", "pnr": "555005", "routeId": "9001", "boardAt": ist(now - 89 * day), "stars": 4, "comment": "just inside"}, now - 89 * day)
+put("itslookup", {"id": "it-555005", "pnr": "555005", "found": True, "crewId": "d-sym"}, now - 200 * day)
+read, loads = [], S.json.loads
+S.json.loads = lambda text, *a, **k: (read.append(text), loads(text, *a, **k))[1]
+got = S.crew_reviews_for("u-sym")["reviews"]
+S.json.loads = loads
+check("a review of the 89th day is there, and one older than the days shown is not even read, nor what Claude read in it",
+      [y["id"] for y in got] == ["rv-x", "rv-edge"] and any("just inside" in t for t in read) and not any("long ago" in t for t in read))
 
 print("\n%d failed" % len(fails) if fails else "\nall passed")
 raise SystemExit(1 if fails else 0)

@@ -80,7 +80,9 @@ var NextMe = (function (root) {
     meAreaTyres: { en: 'Tyres', hi: 'टायर' },
     meAreaGearbox: { en: 'Gearbox', hi: 'गियरबॉक्स' },
     meAreaBody: { en: 'Body', hi: 'बॉडी' },
-    meAreaOther: { en: 'Other', hi: 'दूसरा' }
+    meAreaOther: { en: 'Other', hi: 'दूसरा' },
+    meUnsafe: { en: 'The bus is not safe to drive', hi: 'बस चलाना सुरक्षित नहीं है' },
+    meUnsafeSub: { en: 'The office is told at once', hi: 'ऑफ़िस को तुरंत बताया जाएगा' }
   });
 
   /* ===== Small helpers ====================================================================================== */
@@ -172,11 +174,13 @@ var NextMe = (function (root) {
      record and nothing clever. The bus is the one on my crew record, else the one the person picked. */
   function reportRecord(o) {
     var crew = o.crew || null;
-    return {
+    var rec = {
       id: o.id, driverId: (crew && crew.id) || null, busId: (crew && crew.busId) || o.busId || null,
       category: areaValue(o.area), problem: trim(o.text), photo: o.photo || '', at: o.at, status: 'open',
       jobId: null, resolvedAt: null, by: (o.user && o.user.id) || null
     };
+    if (o.unsafe) rec.unsafe = true;            // the tick: there or not there, never false (it alerts people)
+    return rec;
   }
   function reportReady(st) {
     var ok = !!trim(st.text) || !!st.photo;
@@ -309,6 +313,7 @@ var NextMe = (function (root) {
     out += busHtml(b, coming);
     out += actionsHtml(ctx);
     out += weekHtml(cache.attendance, u.id, now, coming);
+    if (root.NextMine) out += root.NextMine.html(ctx, crew, coming);     // their papers, and what is said about them
     out += reportsHtml(cache, u, crew, now);
     return '<div class="ct-screen me-screen">' + out + '</div>';
   }
@@ -344,6 +349,7 @@ var NextMe = (function (root) {
     K.on(el, 'meFuel', function (b) { cur.ctx.open('fuelEntry', undefined, b); });
     K.on(el, 'meTakeBack', function (b) { takeBack(cur.ctx, b.args); });
     K.on(el, 'meRetry', function () { ui.key = null; ui.failed = false; cur.ctx.redraw(); });
+    if (root.NextMine) root.NextMine.wire(el, function () { return cur.ctx; });
   }
 
   function render(el, ctx) {
@@ -374,6 +380,14 @@ var NextMe = (function (root) {
 
   function uid(p) { return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 
+  /* The tick "not safe to drive": a row that is on or off, with a check mark when on. */
+  function unsafeHtml(on) {
+    var K = root.Kit;
+    return '<div id="me-unsafe"><div class="ct-gap"></div><div class="k-group">' + K.row({ act: 'meUnsafe', title: W.t('meUnsafe'), sub: W.t('meUnsafeSub'),
+      right: { html: on ? '<span class="ct-red">' + Icon('check', 20) + '</span>' : '' } })
+      .replace('<button ', '<button aria-pressed="' + !!on + '" ') + '</div></div>';
+  }
+
   function reportBody(st, ctx, cache) {
     var K = root.Kit, b = bus(cache, ctx.user), out = '';
     if (b) out += '<h3 class="me-rep-bus">' + esc(b.reg) + '</h3>';
@@ -385,14 +399,14 @@ var NextMe = (function (root) {
     out += '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('meWhichPart')) + '</h2></div>' +
       K.chips({ id: 'meArea', on: st.area, items: AREAS.map(function (a) { return { id: a.key, label: W.t(a.word) }; }) });
     out += '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('meWrong')) + '</h2></div>' +
-      '<div class="k-group"><textarea class="me-text" id="me-what" rows="4" placeholder="' + esc(W.t('meWrongPh')) + '">' + esc(st.text) + '</textarea></div>';
+      '<div class="k-group"><textarea class="me-text" id="me-what" rows="4" placeholder="' + esc(W.t('meWrongPh')) + '">' + esc(st.text) + '</textarea></div>' + unsafeHtml(st.unsafe);
     out += '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('mePhoto')) + '</h2></div>' + K.photo({ id: 'me-photo', label: '' }) +
       '<p class="sh-err" id="me-bad" role="alert" hidden></p>';
     return out;
   }
 
   function reportSpec(args, ctx) {
-    var K = root.Kit, st = { area: '', text: '', photo: '', busId: '', working: false };
+    var K = root.Kit, st = { area: '', text: '', photo: '', busId: '', unsafe: false, working: false };
     var cache = cacheOf(ctx), r = reportReady(st);
     return {
       name: 'reportProblem', title: W.t('meReport'), detent: 'large', body: reportBody(st, ctx, cache),
@@ -405,6 +419,11 @@ var NextMe = (function (root) {
           if (hint) hint.hidden = rr.ok;
         };
         K.on(el, 'meArea', function (b) { st.area = String(b.args); });
+        K.on(el, 'meUnsafe', function () {
+          st.unsafe = !st.unsafe;
+          var box = el.querySelector('#me-unsafe');            // this row only: the words and the photo stay as they are
+          if (box) box.outerHTML = unsafeHtml(st.unsafe);
+        });
         K.on(el, 'meBusPick', function () {
           var buses = ctx.rows('buses').filter(function (x) { return x && !x._deleted; }).map(function (x) { return { id: String(x.id), title: String(x.regNo || x.id), sub: String(x.model || '') }; });
           K.picker({ title: W.t('meBus'), items: buses, search: true }).then(function (it) {
@@ -448,7 +467,7 @@ var NextMe = (function (root) {
           var bt = el.querySelector('[data-act="meSend"]');
           if (bt) bt.querySelector('span').textContent = W.t('meSending');
           var c = cacheOf(ctx), crew = crewOf(c, ctx.user && ctx.user.id);
-          var rec = reportRecord({ id: uid('dr-'), crew: crew, user: ctx.user, area: st.area, text: st.text, photo: st.photo, at: ctx.now(), busId: st.busId });
+          var rec = reportRecord({ id: uid('dr-'), crew: crew, user: ctx.user, area: st.area, text: st.text, photo: st.photo, at: ctx.now(), busId: st.busId, unsafe: st.unsafe });
           ctx.write('driverreports', rec).then(function () {
             var off = root.navigator && root.navigator.onLine === false;
             K.toast(W.t(off ? 'meSavedOffline' : 'reportSent'));
@@ -474,7 +493,7 @@ var NextMe = (function (root) {
     App.defineSheet('reportProblem', reportSpec);
   }
 
-  var api = { bus: bus, week: week, reports: reports, reportRecord: reportRecord, reportReady: reportReady, check: check, html: html, _reset: function () { ui = { key: null, ready: false, failed: false }; busy = false; } };
+  var api = { bus: bus, week: week, reports: reports, areaWord: areaWord, reportRecord: reportRecord, reportReady: reportReady, check: check, html: html, _reset: function () { ui = { key: null, ready: false, failed: false }; busy = false; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

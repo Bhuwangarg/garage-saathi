@@ -150,6 +150,16 @@ cp = CT.crew_copy({"id": "rv-1", "pnr": "123456", "seats": ["L4"], "boardAt": "2
                   {"bus": {"regNo": "MP44ZD0471"}})
 check("no PNR, seat or boarding time", "pnr" not in cp and "seats" not in cp and cp["date"] == "2026-10-07")
 check("a phone number in the comment is masked", "98290" not in cp["comment"] and "rash" in cp["comment"])
+told = lambda text, ai=None: CT.crew_copy({"id": "rv-2", "boardAt": "2026-10-07 06:15:00", "comment": text}, {"bus": None}, ai)
+seen = [n for n in ("9829012345", "98290-12345", "98290.12345", "98290/12345", "98290, 12345", "(98290) 12345", "98290 \u2013 12345",
+                    "+91-98290-12345", "982-901-2345", "98 29 01 23 45", "98290_12345", "0141 2345678", "\u096f\u096e\u0968\u096f\u0966 \u0967\u0968\u0969\u096a\u096b")
+        if told("ring me on %s please" % n)["comment"].replace("(", "").replace("+", "") != "ring me on \u2022\u2022\u2022\u2022 please"]
+check("however it is written: %s" % (seen or "all of them"), not seen)
+lost = [n for n in ("25/12/2026", "Rs 1,20,000", "1500.50", "RJ14 PA 5054", "10:30 - 11:45", "seats 12, 13, 14, 15", "4.5/5")
+        if told("it was %s then" % n)["comment"] != "it was %s then" % n]
+check("a day, an amount, a time, a bus and a mark stay readable: %s" % (lost or "all of them"), not lost)
+both = told("", {"faults": ["driver"], "topics": [], "hi": "98290.12345 \u092a\u0930 \u092c\u0924\u093e\u090f\u0901", "en": "Asks to be rung on 98290/12345"})
+check("and in what Claude wrote of it, in both languages", both["hi"].startswith("\u2022\u2022\u2022\u2022 ") and both["en"] == "Asks to be rung on \u2022\u2022\u2022\u2022")
 
 print("\n%d failed" % len(fails) if fails else "\nall passed")
 raise SystemExit(1 if fails else 0)

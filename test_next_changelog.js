@@ -85,6 +85,19 @@ test('who: the login\'s name now, else the name in the line, else "A login that 
   has(t, 'A login that is gone changed'); hasNot(t, 'u-x');
 });
 
+test('a job sent back, an Inbox row put away and the crew\'s tick read in words, in both languages', () => {
+  const job = row({ store: 'jobcards', about: { busId: 'bus-1' }, fields: { reworks: [[], ['Test: still leaking']], reworkCount: [null, 1] } }, true);
+  has(job, 'Why it was sent back: added Test: still leaking'); has(job, 'Times sent back: 1');
+  const away = { store: 'meta', action: 'add', about: { kind: 'busPaper', busId: 'bus-1' }, fields: { state: [null, 'away'], until: [null, AT] } };
+  const t = row(away, true);
+  has(t, 'Test Vajid added an Inbox row'); has(t, 'bus paper'); has(t, 'State: put away'); has(t, 'Away until: 16 Dec'); hasNot(t, 'garage');
+  const puc = row({ store: 'meta', about: { busId: 'bus-1', type: 'road tax', kind: 'busPaper' }, fields: {} });
+  has(puc, 'XX00 LK 0001 · Road tax · bus paper');
+  has(row({ store: 'meta', about: { kind: 'challan' }, fields: { state: ['away', 'back'] } }, true), 'State: put away → brought back');
+  has(row({ store: 'meta', about: {}, fields: { labourRate: [400, 450] } }, true), 'the garage');
+  has(row({ store: 'driverreports', about: {}, fields: { unsafe: [null, true] } }, true), 'Not safe to drive: yes');
+});
+
 test('the fields people ask about come first, the rest by the alphabet; an unknown one reads in plain letters', () => {
   const t = row({ fields: { zebraCount: [1, 2], vendorRef: ['a', 'b'], status: ['open', 'done'], litres: [1, 2] } }, true);
   const at = ['Litres:', 'Status:', 'Vendor ref: a → b', 'Zebra count:'].map((s) => t.indexOf(s));
