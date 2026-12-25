@@ -145,6 +145,94 @@ test('what was saved here stands until the cache has it: a record, a move to ano
   assert.deepStrictEqual(over, {}, 'the cache has caught up with both');
 });
 
+/* ---------- what the sheets draw, and for whom ---------- */
+
+function cacheOf(fills) {
+  return { fuel: fills, buses: [{ id: 'b1', regNo: 'XX00 AB 0001', model: 'Test Coach' }, { id: 'b2', regNo: 'XX00 AB 0002' }], users: [] };
+}
+function ctxOf(caps, more) {
+  return Object.assign({ user: { id: 'u1' }, now: () => NOW, can: (c) => caps.indexOf(c) >= 0, load: () => Promise.resolve(), arriving: () => '' }, more || {});
+}
+const shown = (fills, caps, args, extra) => {
+  global.S.cache = cacheOf(fills);
+  return D.sheets.dieselCal(Object.assign({ busId: 'b1' }, args || {}), ctxOf(caps, extra));
+};
+const month = () => [fill(1, 1000, 100), fill(8, 1400, 100), fill(8, 0, 40, { noKm: true })];
+
+test('the month draws its figures, the chosen day, its dots and marks', () => {
+  const h = shown([fill(1, 1000, 100), fill(8, 1400, 100), fill(10, 900, 100)], ['editFuelFill', 'money'], { at: at(2026, 12, 10) }).body;
+  assert.ok(/3 fills · 300 L · [\d.]+ km\/l · <span data-control="cal-rupees">₹27,000<\/span>/.test(h), 'figures: ' + (/<p class="dc-fig">.*?<\/p>/.exec(h) || [''])[0]);
+  assert.strictEqual((h.match(/class="dc-d[ "]/g) || []).length, 31);
+  assert.strictEqual((h.match(/class="dc-blank"/g) || []).length, 11);
+  assert.ok(/dc-d dc-has dc-mark dc-sel" data-act="dcDay" data-args="2026-12-10" tabindex="0"/.test(h), 'the day of `at` is chosen and marked');
+  assert.ok(h.indexOf('Reading lower than on 8 Dec: 1,400 km') > 0, 'the trip says what it ran from');
+  assert.ok(h.indexOf('1 day to check') > 0);
+  assert.ok(/data-act="dcMonth" data-args="1"[^>]*aria-disabled="true" data-why="The next month has not started\."/.test(h));
+});
+
+test('C11: without money no rupees in the figures; without editFuelFill neither sheet opens, and no row leads there', () => {
+  const h = shown(month(), ['editFuelFill']).body;
+  assert.ok(h.indexOf('cal-rupees') < 0 && /class="dc-fig">3 fills/.test(h), 'no rupees in the figures line');
+  [D.sheets.dieselCal({ busId: 'b1' }, ctxOf(['money', 'addFuel'])), D.sheets.dieselBus({}, ctxOf(['addFuel']))].forEach((spec) => {
+    assert.ok(spec.body.indexOf('You cannot open this') >= 0 && spec.body.indexOf('dcDay') < 0 && spec.body.indexOf('dcBus') < 0, spec.body.slice(0, 200));
+  });
+  const form = App.registry().sheets.fuelEntry({ from: 'calendar', busId: 'b1', day: '2026-12-01' }, ctxOf(['addFuel']));
+  assert.ok(form.body.indexOf('n4-lit') < 0, 'the calendar\'s form is for who may correct');
+  ['fuelTop', 'busTop'].forEach((slot) => {
+    const rows = (caps) => App.slotRows(slot, ctxOf(caps), { id: 'b1' }).join('');
+    assert.ok(rows(['editFuelFill']).indexOf('Diesel calendar') >= 0, slot);
+    assert.ok(rows(['addFuel', 'money']).indexOf('Diesel calendar') < 0, slot + ' without the capability');
+  });
+});
+
+test('a bus that is not on the register is said so, and no month is drawn', () => {
+  global.S.cache = cacheOf(month());
+  const gone = D.sheets.dieselCal({ busId: 'nope' }, ctxOf(['editFuelFill']));
+  assert.ok(gone.body.indexOf('not on the register') > 0 && gone.body.indexOf('dcDay') < 0);
+});
+
+test('while the fills are arriving a day is not called empty, and Add waits', () => {
+  const h = shown([], ['editFuelFill'], {}, { arriving: () => 'Loading' }).body;
+  assert.ok(h.indexOf('Fills are still arriving. This day may not be empty.') > 0);
+  assert.ok(/data-act="dcAdd"[^>]*aria-disabled="true"/.test(h) && h.indexOf('Wait until all the fills have arrived.') > 0);
+});
+
+test('C10: Put back writes _deleted false, the key present, on the fill as the device holds it now', async () => {
+  const held = { id: 'x', busId: 'b1', at: 1, litres: 5, _deleted: true };
+  const writes = [], seen = [];
+  global.DB = { _rawGet: async () => Object.assign({}, held, { litres: 6 }) };
+  const ctx = { write: async (store, obj, o) => { writes.push([store, obj]); o.early(obj); return obj; } };
+  try {
+    await D.putBack(ctx, held, (r) => seen.push(r));
+    assert.strictEqual(writes.length, 1);
+    assert.strictEqual(writes[0][0], 'fuel');
+    assert.ok(Object.prototype.hasOwnProperty.call(writes[0][1], '_deleted') && writes[0][1]._deleted === false, JSON.stringify(writes[0][1]));
+    assert.strictEqual(writes[0][1].litres, 6, 'the record read now, not the one drawn');
+    assert.strictEqual(seen.length, 1);
+    /* one already put back elsewhere is not written over */
+    global.DB = { _rawGet: async () => ({ id: 'x', litres: 9 }) };
+    await D.putBack(ctx, held, (r) => seen.push(r));
+    assert.strictEqual(writes.length, 1);
+    assert.strictEqual(seen[1].litres, 9);
+  } finally { delete global.DB; }
+});
+
+test('C13: every word of the calendar has English and Hindi and no emoji', () => {
+  const src = fs.readFileSync(path.join(NEXT, 'sheets', 'dieselcal.js'), 'utf8');
+  const ids = src.match(/^      (dc\w+|adPl_diesel\w+):/gm).map((x) => x.trim().slice(0, -1));
+  assert.ok(ids.length > 50, ids.length);
+  ids.forEach((id) => {
+    const w = W.all()[id];
+    assert.ok(w && w.en && w.hi, id + ' needs both');
+    assert.ok(!/[\u{1F000}-\u{1FAFF}\u2600-\u27BF]/u.test(w.en + w.hi), id + ' has a symbol');
+  });
+});
+
+test('C1: dieselcal.css has tokens only: no hex, no rgba(), no inset shorthand', () => {
+  const css = fs.readFileSync(path.join(NEXT, 'sheets', 'dieselcal.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.ok(!/#[0-9a-fA-F]{3,8}\b|rgba?\(|oklch|color-mix|(^|[\s;{])inset\s*:/.test(css));
+});
+
 (async () => {
   let failed = 0;
   for (const t of tests) {
