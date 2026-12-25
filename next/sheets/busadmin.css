@@ -5,3 +5,19 @@
 .ba-locate { margin-top: 4px; }
 .ba-note { min-height: 16px; }
 :lang(hi) .ba-note { min-height: 20px; }
+/* the correction form (diesel calendar, UI 7.6) */
+.ba-km { margin-top: 10px; }
+.ba-tt { margin: 10px 0 2px; font-size: var(--fs-12); line-height: 16px; font-weight: 600; color: var(--ink); }
+.ba-tt:first-child { margin-top: 0; }
+.ba-refused { margin-bottom: 12px; }
+.ba-refused .pf-pills { margin-top: 8px; }
+.ba-refused .pf-pill { position: relative; }
+.ba-refused .pf-pill::before { content: ''; position: absolute; top: -7px; right: -4px; bottom: -7px; left: -4px; }
+:lang(hi) .ba-tt { line-height: 20px; }
+/* the office's line about a past month's bill, above Save; the desk's action bar gives it a row of its own */
+.ba-bill:empty { display: none; }
+.ba-bill .k-foot { margin: 0 4px; text-align: center; }
+.dk .ba-bill { flex-basis: 100%; }
+.dk .ba-bill .k-foot { margin: 0; text-align: left; }
+/* the footer goes while the bus list is drawn in the form's place */
+.k-sheet .k-sheet-act[hidden], .dk-d .k-sheet-act[hidden] { display: none; }

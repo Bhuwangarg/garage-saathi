@@ -389,7 +389,10 @@ test('fuelEdit sheet: fixed bus not tappable, fields filled, no Diesel/AdBlue se
   assert(/RJ14 PA 1023/.test(s.body) && !/data-act="n4PickBus"/.test(s.body) && !/k-seg\b/.test(s.body) && !/data-act="n4Kind"/.test(s.body));
   assert(/id="n4-lit"[^>]*value="80"/.test(s.body) && /id="n4-amt"[^>]*value="7200"/.test(s.body) && /id="n4-odo"[^>]*value="99800"/.test(s.body));
   assert(/id="ba-pump"[^>]*value="HP"/.test(s.body) && /id="ba-place"[^>]*value="x"/.test(s.body));
-  assert(!/delete|remove/i.test(s.body), 'a correction has no delete');
+  /* a diesel fill can be removed here since the diesel calendar (UI 7.2), and only there: AdBlue keeps its old form */
+  assert(/data-control="fuel-remove"/.test(s.body) && /Remove this fill/.test(s.body), 'no Remove on a diesel fill');
+  const ad = BA.sheets.fuelEdit({ kind: 'def', id: 'd1' }, env('owner', { buses: [bus()], def: [{ id: 'd1', busId: 'b1', at: NOW - 3600000, litres: 5, cost: 400 }] }).ctx);
+  assert(ad.actions && !/fuel-remove|delete|remove/i.test(ad.body), 'AdBlue has a delete');
   assert.strictEqual(s.actions.length, 1); assert(/Save the change/.test(s.actions[0]));
   const d = BA.sheets.fuelEdit({ kind: 'def', id: 'nope' }, e.ctx);
   assert(!d.actions, 'a missing fill draws no form');
