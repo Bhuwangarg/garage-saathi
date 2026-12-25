@@ -780,6 +780,9 @@ check('10. item 7: two PINs that differ are refused under the second box and not
   assert(await t.eval(present('dialog.ov-sheet[open] #me-pin2')), 'there is no second box, Confirm PIN');
   const a = randomPin([K.pinOf(uid)]), b = randomPin([K.pinOf(uid), a]);
   const h0 = pinHash(uid);
+  // The first box asks for the PIN they use now (saathi-next-small-rules-ui.md 3): a phone left lying open is no way to a new one.
+  await t.pressEl('document.querySelector("dialog.ov-sheet[open] #me-pin-now")', 'The PIN you use now');
+  await t.type(K.pinOf(uid), 60);
   await t.pressEl('document.querySelector("dialog.ov-sheet[open] #me-pin")', 'New PIN');
   await t.type(a, 60);
   await t.pressEl('document.querySelector("dialog.ov-sheet[open] #me-pin2")', 'Confirm PIN');

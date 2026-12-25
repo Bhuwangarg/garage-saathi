@@ -379,6 +379,7 @@ check('F6, phone 360x640: the note keeps off the tab bar, a toast, the field and
     must(w.note.bottom <= k.keyboard, 'it is behind the keyboard: ' + json(w));
   }
   await p.evaluate(() => { delete window.visualViewport; return true; });
+  await settled();                                   // the keyboard is gone: the note goes back to where it was, and its X with it
   await p.click('.k-note-x');
   await waitFor(p, () => !document.querySelector('.k-note'), null, 2000, 'its X does not take it down');
   /* its time, counted by hand: the kit's own ticks, run here as fast as they go. On a page nobody looks at none of it passes. */
