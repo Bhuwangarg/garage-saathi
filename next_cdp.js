@@ -240,7 +240,17 @@ function makePage(send, b, sessionId, ctx) {
           }
           if (p && still >= 3) {
             /* the press lands on whatever is on top at that point; it must be the element or inside it, or this is not a click on it */
-            const hit = await evaluate((a) => { const e = document.querySelector(a.s), t = document.elementFromPoint(a.x, a.y); return !!t && (e === t || e.contains(t)); }, { s: sel, x: p.x, y: p.y });
+            const hit = await evaluate((a) => {
+              const e = document.querySelector(a.s), t = document.elementFromPoint(a.x, a.y), was = window.__pressed;
+              if (!t || !(e === t || e.contains(t))) return null;
+              const inside = t.closest('.k-sheet, .k-scrim, .k-dialog, .dk-d');
+              window.__pressed = { x: a.x, y: a.y, inside };
+              return { under: !!was && !!was.inside && was.inside !== inside && Math.abs(was.x - a.x) <= 40 && Math.abs(was.y - a.y) <= 40 };
+            }, { s: sel, x: p.x, y: p.y });
+            /* THE PACE OF A PERSON. The app gives nobody the second of two quick taps in one place when a sheet has closed on
+               the first (kit.js, tapAgain). A check that goes on to what stood under that sheet has seen it first, as a
+               person has: that takes longer than the half second the app waits for. */
+            if (hit && hit.under) { await sleep(600); continue; }
             if (hit) {
               await S('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
               await S('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', buttons: 1, clickCount: 1 });
