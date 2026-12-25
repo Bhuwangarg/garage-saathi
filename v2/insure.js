@@ -699,7 +699,8 @@
    * expiry the old record's tombstone, and on a new term the in-hand mark cleared. Then, online only and with an
    * insurer chosen, the garage row's link for the number (linkAfter). Then a sync turn.
    * o: { mode, busId, vals, now, who }, vals as formReason takes them with `doc` takeDoc's. Resolves { ok, record, paper,
-   * linked }, or { ok: false, reason: { code, field? } }: formReason's, or 'notSaved'. */
+   * linked, insurerLost: an insurer was chosen and could not be written with it }, or { ok: false, reason: { code, field? } }:
+   * formReason's, or 'notSaved'. */
   function save(o) {
     o = o || {};
     var mode = o.mode, busId = o.busId, vals = o.vals || {};
@@ -767,7 +768,7 @@
         for (i = 0; i < docs.length; i++) if (docs[i] && !docs[i].removedAt && text(docs[i].type).toLowerCase() === 'insurance' && samePaperNumber(docs[i].number, number)) paper = docs[i];
         return linkAfter(online, vals, number, garage).then(function (linked) {
           kick();
-          return { ok: true, record: rec, paper: paper, linked: linked };
+          return { ok: true, record: rec, paper: paper, linked: linked === true, insurerLost: linked === false };
         });
       }, function () { return { ok: false, reason: { code: 'notSaved' } }; });
     }, function () { return { ok: false, reason: { code: 'notSaved' } }; });
@@ -775,11 +776,12 @@
   /* The insurer link (contract 5.2): online only, never as a second copy on the record. A new insurer is added to the
    * garage's list by name only; if the list already holds that name by now, the link goes to that one. Written by
    * ClaimRules.writeGarage, the one writer of meta/garage -- but for the office's copy, which writeGarage refuses (its money
-   * fields are out): there the link, and nothing else, is changed on the copy as it is (partOf says why that is safe). */
+   * fields are out): there the link, and nothing else, is changed on the copy as it is (partOf says why that is safe).
+   * Resolves true when it is written, null when none was chosen, false when one was and it is not: the form says so. */
   function linkAfter(online, vals, number, garage) {
     var C = claim(), choice = vals.insurer;
-    if (!online || !choice || choice === INS_NK || !text(number)) return Promise.resolve(false);
-    if (choice === INS_NEW && !mayAddInsurer()) return Promise.resolve(false);
+    if (!choice || choice === INS_NK || !text(number)) return Promise.resolve(null);
+    if (!online || (choice === INS_NEW && !mayAddInsurer())) return Promise.resolve(false);
     var key = C.policyKey(number);
     if (choice !== INS_NEW && garage && garage.policyInsurer && garage.policyInsurer[key] === choice) return Promise.resolve(true);
     return get('meta', 'garage').then(function (g0) {

@@ -405,6 +405,29 @@ def _papers_from(sent, seen, stored, newer, actor, now_ms):
     return docs, None
 
 
+def left_behind(data, bus):
+    """Whether this is the policy of a change that `bus` was refused (STALE, above): one the office corrects or renews,
+    of a paper that somebody has moved meanwhile.
+
+    The save is one and comes as two records, the policy often in a later push, once its document is up. Taken by itself
+    it stood beside the right one, a second policy that is on no bus (25 Dec 2026). The bus tells: its paper of this
+    number stands at a day that is neither the policy's nor the one the change was made from, which is in the name of the
+    record that is corrected or renewed. Where the number was corrected too there is no such paper, and it is the paper
+    it was that has moved. (A renewal under a number of its own is a paper more, whatever became of the old one.)"""
+    src = data.get("correctedFrom") or data.get("renews")
+    if data.get("kind") != "policy" or not _live(bus) or not _term_of(src, str(data.get("busId"))):
+        return False
+    days = {}
+    for d in bus.get("docs") if isinstance(bus.get("docs"), list) else []:
+        if v2_perms.is_insurance_paper(d) and not d.get("removedAt"):
+            ends = claim_mail.day_ms(d.get("expiry"))
+            days.setdefault(claim_mail.norm_policy(d.get("number")), set()).add(None if ends is None else claim_mail.iso_day(ends))
+    here = days.get(claim_mail.norm_policy(data.get("number")))
+    if here is None and data.get("correctedFrom"):
+        here = set().union(*days.values())
+    return here is not None and not here & {data.get("expiry"), src[-10:]}
+
+
 # ------------------------------------------------------------------ claimnotes
 
 def guard_claimnote(rid, data, actor, old, read, now_ms):

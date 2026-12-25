@@ -304,6 +304,37 @@ docs = (row("buses", "b-twin")[0] or {}).get("docs")
 check("a paper left out of the list and not named is still there, as before", landed(r) and len(docs) == 3
       and [d["expiry"] for d in docs if d["type"] == "Insurance"] == [6], str(docs))
 
+print("\nTwo people put two different papers of one driver right: the same, and his papers are a map by kind")
+
+
+def crew_with(rid, **docs):
+    assert landed(push(OWNER, "drivers", {"id": rid, "name": "Papers", "phone": "9000000013", "docs": docs}, stamp()))
+    return row("drivers", rid)
+
+
+LIC, POL, MED = {"number": "DL-1", "expiry": 1}, {"number": "PV-1", "expiry": 1}, {"expiry": 1}
+copy, base = crew_with("d-two", license=LIC, police=POL, medical=MED)
+assert landed(push(SUP, "drivers", dict(copy, docs={"license": dict(LIC, expiry=2), "police": POL, "medical": MED}), stamp(),
+                   base=base, touched=["docs"], papers=[["license", None]]))
+r = push(CM, "drivers", dict(copy, docs={"license": LIC, "police": dict(POL, expiry=5), "medical": MED, "aadhaar": {"number": "1"}}),
+         stamp(), base=base, touched=["docs"], papers=[["police", None], ["aadhaar", None]])
+got = (row("drivers", "d-two")[0] or {}).get("docs") or {}
+check("a police check put right on a copy from before the desk corrected the licence day: lands, with the paper added",
+      landed(r) and got.get("police", {}).get("expiry") == 5 and got.get("aadhaar") == {"number": "1"}, "%s %s" % (r, got))
+check("  ...and the licence keeps the desk's day, the medical its own", got.get("license", {}).get("expiry") == 2 and got.get("medical") == MED, str(got))
+check("  ...with nothing of what the push said beside it in the record", not ({"papers", "base", "touched"} & set(row("drivers", "d-two")[0])))
+r = push(OWNER, "drivers", dict(copy, docs={"license": dict(LIC, expiry=7), "police": POL}), stamp(), base=base, touched=["docs"], papers=[["license", None]])
+got = (row("drivers", "d-two")[0] or {}).get("docs") or {}
+check("the same paper by both: the later push wins, and one left out of the map is still there",
+      landed(r) and got["license"]["expiry"] == 7 and got["police"]["expiry"] == 5 and got.get("medical") == MED, "%s %s" % (r, got))
+r = push(OWNER, "drivers", dict(copy, docs={"license": LIC, "police": dict(POL, expiry=6)}), stamp(), base=base, touched=["docs"])
+got = (row("drivers", "d-two")[0] or {}).get("docs") or {}
+check("a phone from before this, which does not say which papers: taken whole, as before",
+      landed(r) and got["license"]["expiry"] == 1 and got["police"]["expiry"] == 6, "%s %s" % (r, got))
+r = push(OWNER, "drivers", dict(copy, docs=None), stamp(), base=base, touched=["docs"], papers=[["license", None]])
+got = (row("drivers", "d-two")[0] or {}).get("docs")
+check("  ...and one that empties them, as no phone of ours does, takes nothing off", isinstance(got, dict) and got["license"]["expiry"] == 1, "%s %s" % (r, got))
+
 assert landed(push(OWNER, "drivers", {"id": "d-back", "name": "Mohan", "phone": "9000000011", "status": "left",
                                       "leftAt": stamp(), "leftReason": "Resigned"}, stamp()))
 copy, base = row("drivers", "d-back")                     # a crew manager's copy, from while Mohan was away

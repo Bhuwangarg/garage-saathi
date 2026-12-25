@@ -339,6 +339,20 @@ check('7.6 an insurer linked, and a new one added by name', async () => {
   const g = h.stores.meta.get('garage');
   same([g.insurers.length, g.insurers[1].name, g.policyInsurer['AB12/34'] === g.insurers[1].id], [2, 'Third Co', true]);
 });
+const lostCheck = async (src) => {
+  const said = async (o, v, full) => {
+    const h = load(Object.assign({ src, rows: seed() }, o)), put = h.sb.DB.put;
+    if (full) h.sb.DB.put = (s, r) => (s === 'meta' ? Promise.reject(new Error('the disk is full')) : put(s, r));
+    const r = await h.I.save({ mode: 'renew', busId: 'b1', vals: vals(Object.assign({ number: 'NEW 1' }, v)) });
+    return [r.ok, r.linked, r.insurerLost];
+  };
+  same(await said({}, { insurer: 'ins1' }), [true, true, false], 'saved with it');
+  same(await said({}, { insurer: 'ins1' }, true), [true, false, true], 'the garage\'s row could not be written');
+  same(await said({ offline: true }, { insurer: 'ins1' }), [true, false, true], 'the signal went between the choice and the save');
+  same(await said({ offline: true }, { insurer: '' }), [true, false, false], 'none was chosen');
+};
+check('7.6b an insurer that was chosen and could not be saved with its policy is said to be so', lostCheck);
+mutant('7.6c without a signal, a chosen insurer dropped without a word', 'if (!online || (choice === INS_NEW && !mayAddInsurer())) return Promise.resolve(false);', 'if (!online || (choice === INS_NEW && !mayAddInsurer())) return Promise.resolve(null);', lostCheck);
 check('7.7 a document attached to the policy in force: the record, never the bus', async () => {
   const h = load({ rows: seed({ policies: [] }) });
   await h.I.attachDoc('b1', { url: LINK });

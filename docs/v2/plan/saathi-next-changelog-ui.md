@@ -72,6 +72,8 @@ is read:
 - An `edit` whose `fields` come out empty (only stamps moved) writes no row.
 - `add` keeps the new record's fields as `[null, now]`, at most 30. `delete` keeps what the record held as
   `[was, null]`, `restore` what it holds again as `[null, now]`, each up to 30 beside the fields that moved.
+- A picture deleted for good (`/upload/delete`, 25 Dec) writes a line of the store `uploads`, whose `recId` is its file's
+  name: a picture is no record, and it cannot be had back.
 - A login made, renamed or deleted, or given a new PIN, writes a line of the store `users` from the request that did it
   (`/auth/users`, `/auth/users/rename`, `/auth/users/delete`, `/auth/setpin`, `/auth/roster`). A new PIN is
   `{ "pin": [null, "(changed)"] }`, never the PIN.
@@ -169,6 +171,7 @@ Every store a person writes has a word, then what the line is about (`about`, se
 | `routes` | a route | रूट |
 | `meta` | the garage's settings | गैराज की सेटिंग |
 | `users` | a login | लॉगिन |
+| `uploads` | a stored photo or paper | रखी हुई फ़ोटो या काग़ज़ |
 | `rbalias` | a name on redBus | redBus पर नाम |
 | `triplog` | a trip entry | ट्रिप एंट्री |
 | any other | something else | कुछ और |

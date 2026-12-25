@@ -73,11 +73,13 @@ function next(d, how) {
   };
   return seen;
 }
-/* The signal back, and the app at work until nothing waits. */
-async function drain(d) {
+/* The signal back, and the app at work until nothing waits. `first`, the push that is waited for in vain, has its whole
+ * time: a signal that comes back once more while it is out would cut it to four seconds (test_sync_line.js L12). After it
+ * the signal comes back each time, so that no wait after a failure is sat out here. */
+async function drain(d, first) {
   const from = d.pushes().length, end = Date.now() + 40000;
   d.online();
-  while (d.owes().waiting && Date.now() < end) { await d.Sync.tick(); await d.quiet(); if (d.owes().waiting) { d.online(); await kit.sleep(20); } }
+  while (d.owes().waiting && Date.now() < end) { await d.Sync.tick(); await d.quiet(); if (d.owes().waiting) { if (first.held) d.online(); await kit.sleep(20); } }
   return d.pushes().slice(from).map((e) => JSON.parse(e.body).records.map((r) => r.store + '|' + r.id));
 }
 
@@ -100,7 +102,7 @@ K.run([
       await sup.edit('j-ln-o' + n, (c) => { c.status = 'done'; c.closedAt = now; });
     }
     firsts.taken = next(taken, 'taken'); firsts.lost = next(lostOne, 'lost'); firsts.sup = next(sup, 'lost');
-    [went.taken, went.lost, went.sup] = await Promise.all([taken, lostOne, sup].map(drain));
+    [went.taken, went.lost, went.sup] = await Promise.all([drain(taken, firsts.taken), drain(lostOne, firsts.lost), drain(sup, firsts.sup)]);
     for (const [name, f, list] of [['the push that was taken', firsts.taken, went.taken.slice(1)], ['the push that never came', firsts.lost, went.lost], ['the supervisor\'s', firsts.sup, went.sup]]) {
       check(name + ' was given up on after fifteen seconds, with everything in it', f.held >= 14900 && f.held < 17000 && f.keys.length >= 32, { held: f.held, records: f.keys && f.keys.length });
       check('...and went again in smaller ones, the first of them no more than half', list.length >= 2 && list[0].length <= f.keys.length / 2, list.map((x) => x.length));

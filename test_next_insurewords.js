@@ -292,6 +292,12 @@ test('a refusal for any other reason is plain, with the server\'s sentence as it
   assert.strictEqual(rows[2].kind, 'plain');
 });
 
+test('the garage\'s settings are an insurer choice only when it was the insurers that were changed', () => {
+  const said = (fields) => IW.refusals([Object.assign(R('meta|garage', 'only the owner sets the rates'), { fields })], buses, 'owner', 'u1').length;
+  assert.deepStrictEqual([['rates'], ['name', 'phone'], ['insurers'], ['policyInsurer/AB12'], ['rates', 'insurers']].map(said), [0, 0, 1, 1, 1]);
+  assert.deepStrictEqual([null, []].map(said), [1, 1], 'one kept from before the fields were');
+});
+
 test('a refused meta|garage never draws an empty registration: stale or not, its line names the insurers, not a bus', () => {
   const stale = IW.refusals([R('meta|garage')], buses, 'owner', 'u1')[0];
   const other = IW.refusals([R('meta|garage', 'invalid: bad address')], buses, 'owner', 'u1')[0];

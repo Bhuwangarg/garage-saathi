@@ -494,20 +494,29 @@ var NextTonight = (function (root) {
     return '<div class="fl-cards">' + list.map(function (r) { return cardHtml(r, ctx); }).join('') + '</div>';
   }
 
-  var asked = {};
+  var asked = {}, askedOf = null;              // of this copy in memory: a sign-in begins a new one on the same open page (today.js asksNow)
+  function copyNow() { return (typeof S !== 'undefined' && S && S.cache) || null; }
+  /* -> true while they are being read and one of them is not in memory yet (today.js ensureLoaded says why that is asked) */
   function ensureLoaded(ctx) {
     var key = ctx.user ? ctx.user.id : '';
-    if (asked[key]) return;
-    asked[key] = true;
-    ctx.load(STORES).then(function () { ctx.redraw(); }, function () { asked[key] = false; });
+    if (askedOf !== copyNow()) asked = {};
+    if (!asked[key]) {
+      var here = asked, load = ctx.load(STORES);
+      here[key] = 'out';
+      askedOf = copyNow();                     // after the asking: that begins a new copy itself when another person's was open
+      load.then(function () { here[key] = 'in'; ctx.redraw(); }, function () { here[key] = ''; });
+    }
+    var c = cacheNow();
+    return asked[key] === 'out' && STORES.some(function (n) { return c[n] === undefined; });
   }
   function cacheNow() { return (typeof S !== 'undefined' && S && S.cache) || {}; }
 
   function render(el, ctx) {
-    var K1 = K(), cache = cacheNow(), now = ctx.now(), u = ctx.user || {};
-    ensureLoaded(ctx);
+    var K1 = K(), now = ctx.now(), u = ctx.user || {};
+    /* until all of it is read nothing below the title is drawn that can be pressed: the rows, and what stands under them, moved when the rest came */
+    var reading = ensureLoaded(ctx), cache = cacheNow();
     var opts = { q: view.q, chip: view.chip === 'all' ? null : view.chip };
-    var list = rows(cache, now, opts), state = list.state;
+    var list = rows(cache, now, opts), state = reading ? 'loading' : list.state;
     var sub = state === 'ready' ? (list.figures.total === 1 ? tt('flTSubOne', [dateLine(list.date)]) : tt('flTSub', [dateLine(list.date), list.figures.total])) : dateLine(list.date);
     var html = '<div class="fl fl-tonight">' + K1.header({ title: tt('tonight'), sub: sub, avatar: { id: u.id, name: u.name } });
 
@@ -531,7 +540,7 @@ var NextTonight = (function (root) {
       if (ctx.can('assignDriver')) html += K1.group({ rows: [K1.row({ act: 'flList', title: { html: '<span class="fl-tinttext">' + esc(tt('flTChange')) + '</span>' }, chevron: true })] });
     }
     /* tonightFoot: its own group at the very foot, whatever Tonight is showing */
-    if (typeof App !== 'undefined' && App.slotRows) html += App.slotGroup('tonightFoot', ctx);
+    if (!reading && typeof App !== 'undefined' && App.slotRows) html += App.slotGroup('tonightFoot', ctx);
     html += '</div>';
     el.innerHTML = html;
 

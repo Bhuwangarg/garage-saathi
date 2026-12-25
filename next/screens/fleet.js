@@ -377,16 +377,17 @@ var NextFleet = (function (root) {
   function slotGroup(name, ctx, rec, head) { return typeof App !== 'undefined' && App.slotRows ? App.slotGroup(name, ctx, rec, head) : ''; }
 
   function busesBody(ctx) {
-    var K = Kt(), u = T(), cache = u.cacheNow(), now = ctx.now();
-    u.ensureLoaded(ctx, BUS_STORES);
-    if (ctx.can('insurance')) u.ensureLoaded(ctx, ['policies']);    /* apart from the rest: the list never waits for a policy */
+    var K = Kt(), u = T(), now = ctx.now();
+    /* grey rows until all of them are read, which is a moment (today.js ensureLoaded): job cards, papers and policies put the
+       buses in another order. The policies are asked for apart: when they cannot be read, the list is here without them. */
+    var reading = [u.ensureLoaded(ctx, BUS_STORES), ctx.can('insurance') && u.ensureLoaded(ctx, ['policies'])].some(Boolean), cache = u.cacheNow();
     var coming = arriving(ctx), m = busRows(cache, now, coming, insuranceStates(ctx, cache));
     var count = coming || (m.known && m.onRoad !== null ? W.t('n4FlBusesRoad', [u.group(m.total), u.group(m.onRoad)]) : W.t('n4FlBuses', [u.group(m.rows.length)]));
     var legend = '<div class="n4-legend">' + ['road', 'shop', 'away'].map(function (w) {
       return '<button type="button" class="n4-lg' + (state.chip === w ? ' on' : '') + '" data-act="n4Chip" data-args="' + w + '" aria-pressed="' + (state.chip === w) + '">' +
         '<span class="k-dot-s k-bg-' + WHERE_DOT[w] + '"></span>' + esc(W.t(WHERE_WORD[w])) + '</button>';
     }).join('') + '</div>';
-    if (!cache.buses) return K.skeleton(5);
+    if (reading || !cache.buses) return K.skeleton(5);
     return toolbar(K.search({ id: 'n4-fq', placeholder: W.t('n4FlSearchBus') }), ctx, 'busesTool') +
       slotGroup('busesTop', ctx) +
       '<p class="n4-count">' + esc(count) + '</p>' + (m.known ? legend : '') + '<div data-n4-list>' + busListHtml(m, coming) + '</div>';
@@ -528,8 +529,9 @@ var NextFleet = (function (root) {
         gpsOfCopy.set(now, mine);
         delete now.gpsevents;
       }
-      ctx.redraw();
-    }, function () { g.busy = false; ctx.redraw(); });
+      /* a list that stands is put in another order by this, a second after it was drawn on a slow PC: not under a hand */
+      ctx.redraw({ arrived: !g.waits });
+    }, function () { g.busy = false; ctx.redraw({ arrived: !g.waits }); });
   }
   /* The first read for this copy is still out, and People had no crew to draw when it asked for it. People waits for the
      read then, as it did when the events were one of the stores it asked for together and the one redraw brought the
@@ -677,12 +679,11 @@ var NextFleet = (function (root) {
   }
 
   function peopleBody(ctx) {
-    var K = Kt(), u = T(), cache = u.cacheNow(), now = ctx.now();
-    u.ensureLoaded(ctx, CREW_STORES);
+    var K = Kt(), u = T(), now = ctx.now(), reading = u.ensureLoaded(ctx, CREW_STORES), cache = u.cacheNow();
     if (gpsWanted(cache)) gpsRead(ctx);
     gpsWatch(ctx);
     if (ctx.can('crewPerf') && root.CrewRv && root.CrewRv.ensure) { try { root.CrewRv.ensure(); } catch (e) { /* the score waits for it */ } }
-    if (!cache.drivers || gpsFirst(cache)) return K.skeleton(5);
+    if (reading || !cache.drivers || gpsFirst(cache)) return K.skeleton(5);
     var coming = arriving(ctx), rows = crewRows(cache, now, ctx.can, coming);
     var chips = [{ id: 'worst', label: W.t('n4FlChipWorst') }];
     if (ctx.can('manageDrivers')) chips.push({ id: 'expiring', label: W.t('n4FlChipExpiring') }, { id: 'docs', label: W.t('n4FlChipDocs') });
@@ -824,9 +825,8 @@ var NextFleet = (function (root) {
   }
 
   function fuelBody(ctx) {
-    var K = Kt(), u = T(), cache = u.cacheNow(), now = ctx.now();
-    u.ensureLoaded(ctx, FUEL_STORES);
-    if (!cache.fuel || !cache.buses) return K.skeleton(4);
+    var K = Kt(), u = T(), now = ctx.now(), reading = u.ensureLoaded(ctx, FUEL_STORES), cache = u.cacheNow();
+    if (reading || !cache.fuel || !cache.buses) return K.skeleton(4);
     var regOf = {};
     (list(cache.buses) || []).forEach(function (b) { if (live(b)) regOf[b.id] = String(b.regNo || b.id); });
     var coming = arriving(ctx), st = fuelStats(coming ? {} : cache, now);
@@ -1143,10 +1143,9 @@ var NextFleet = (function (root) {
     try { return CR && CR.ensure ? CR.ensure() : null; } catch (e) { return null; }
   }
   function reviewsBody(ctx) {
-    var K = Kt(), u = T();
-    u.ensureLoaded(ctx, ['drivers']);
+    var K = Kt(), u = T(), reading = u.ensureLoaded(ctx, ['drivers']);
     var a = reviewsAnswer();
-    if (!a || !a.body || !Array.isArray(a.body.reviews)) {
+    if (reading || !a || !a.body || !Array.isArray(a.body.reviews)) {
       var why = a && a.state === 'offline' ? 'n4FlRvOffline' : (a && a.state === 'failed' ? 'n4FlRvFailed' : 'n4FlRvAsking');
       return (a && (a.state === 'offline' || a.state === 'failed')) ? K.empty({ icon: 'cloud-off', title: W.t(why) }) : K.skeleton(3) + '<p class="k-foot">' + esc(W.t('n4FlRvAsking')) + '</p>';
     }

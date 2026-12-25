@@ -164,6 +164,10 @@ def first_app(copy):
     return dict(copy, status="in-progress", closedAt=None, reworkCount=(copy.get("reworkCount") or 0) + 1)
 
 
+def reason_of(rid):
+    return row(rid)[0]["reworks"][-1]["reason"]
+
+
 def is_open(d, n=1):
     """Open, with nothing of a round before on it and `n` entries, as many as it counts."""
     return (d.get("status") in ("open", "in-progress") and all(d.get(f) is None for f in CLOSING)
@@ -419,8 +423,18 @@ theirs = wire(NEXT, back(c["done"][0], "the second to press", rid="rw-2"), c["do
 must(NEXT, SUP, back(c["done"][0], "the first to press", rid="rw-1"))
 r = push(SUP2, theirs)
 d, at = row("j-two")
-check("both send it back: the first entry stands, counted once", landed(r) and is_open(d)
-      and [e["reason"] for e in d["reworks"]] == ["the first to press"], "%s %s" % (r, d))
+JOINED = "the first to press / %s: the second to press" % SUP2["name"]
+check("both send it back: the first entry stands, counted once, and says what both of them found", landed(r) and is_open(d)
+      and [(e["id"], e["by"], e["reason"]) for e in d["reworks"]] == [("rw-1", SUP["id"], JOINED)], "%s %s" % (r, d))
+before = row("j-two")
+r = push(SUP2, theirs)
+check("  ...sent again, the answer having been lost: said once", landed(r) and row("j-two") == before, "%s %s" % (r, row("j-two")))
+r = save(NEXT, SUP2, back(c["done"][0], "The First to Press", rid="rw-3"), c["done"])
+check("  ...and the same words of another phone are not said twice", landed(r) and reason_of("j-two") == JOINED, row("j-two")[0])
+r = save(NEXT, OWNER, back(c["done"][0], "leaks too", rid="rw-4"), c["done"])
+check("  ...a third one joins as well", landed(r) and is_open(row("j-two")[0]) and reason_of("j-two") == JOINED + " / %s: leaks too" % OWNER["name"], row("j-two")[0])
+r = save(NEXT, MECH, dict(row("j-two")[0], reworks=[dict(row("j-two")[0]["reworks"][0], id="rw-5", reason="it is fine")]))
+check("  ...a mechanic says nothing there", reason_of("j-two") == JOINED + " / %s: leaks too" % OWNER["name"], "%s %s" % (r, row("j-two")[0]))
 c = job("j-two-late")
 theirs = wire(PAIR, back(c["done"][0], "the second to press"), c["done"])
 must(NEXT, SUP, back(c["done"][0], "the first to press"))
@@ -428,9 +442,9 @@ must(NEXT, SUP, dict(row("j-two-late")[0], status="done", closedAt=stamp(), afte
 shut, _ = row("j-two-late")
 r = push(SUP2, theirs)
 d, _ = row("j-two-late")
-check("  ...and when the second comes after the job was closed again: it was about the first closing, so this one stays",
-      landed(r) and d["reworkCount"] == 1 and all(d.get(f) == shut.get(f) for f in ("status", "reworks") + CLOSING),
-      "%s %s" % (r, d))
+check("  ...and when the second comes after the job was closed again: it was about the first closing, so this one stays, and says it",
+      landed(r) and d["reworkCount"] == 1 and all(d.get(f) == shut.get(f) for f in ("status",) + CLOSING)
+      and d["reworks"] == [dict(shut["reworks"][0], reason=JOINED)], "%s %s" % (r, d))
 c = job("j-sign-before")
 theirs = wire(NEXT, back(c["done"][0], "leaks"), c["done"])
 must(NEXT, OWNER, dict(c["done"][0], status="verified", verifiedBy=OWNER["id"], verifiedAt=stamp()))
@@ -522,8 +536,8 @@ must(NEXT, MECH, dict(row("j-both-back")[0], startAt=stamp()))
 begun = row("j-both-back")[0]["startAt"]
 r = save(NEXT, SUP2, theirs, c["done"])
 d, _ = row("j-both-back")
-check("sent back by two, and one has repaired and closed it since: the first entry stands, and so does that closing", landed(r)
-      and [x["reason"] for x in d["reworks"]] == ["the first to press"] and d["status"] == "done" and d["closedBy"] == SUP2["id"]
+check("sent back by two, and one has repaired and closed it since: the first entry stands, with both reasons, and so does that closing", landed(r)
+      and [x["reason"] for x in d["reworks"]] == [JOINED] and d["status"] == "done" and d["closedBy"] == SUP2["id"]
       and d["closedAt"] == theirs["closedAt"] and d["startAt"] == begun, "%s %s" % (r, d))
 
 for kind in (NEXT, OLD):

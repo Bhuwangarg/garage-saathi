@@ -355,12 +355,22 @@ var NextCounter = (function (root) {
     return null;
   }
 
-  function vendorOf(vendors, name) {
-    var want = sameName(name), l = arr(vendors), i;
+  /* Two shops can have one name. The one that was picked is meant (`id`), else the one with the bill's GST number, else
+     the first: a bill always went to the first, and what the second is owed stood under the other. */
+  function vendorOf(vendors, name, gstin, id) {
+    var want = sameName(name), no = taxNo(gstin), l = arr(vendors), first = null, theirs = null, i, v;
     if (!want) return null;
-    for (i = 0; i < l.length; i++) if (l[i] && !l[i]._deleted && sameName(l[i].name) === want) return l[i];
-    return null;
+    for (i = 0; i < l.length; i++) {
+      v = l[i];
+      if (!v || v._deleted) continue;
+      if (id && String(v.id) === String(id)) return v;      // renamed since it was picked, too
+      if (sameName(v.name) !== want) continue;
+      if (!first) first = v;
+      if (!theirs && no && taxNo(v.gstin) === no) theirs = v;
+    }
+    return theirs || first;
   }
+  function taxNo(s) { return String(s === null || s === undefined ? '' : s).toUpperCase().replace(/[^0-9A-Z]/g, ''); }
 
   /* ===== The writes (v2's records, field for field) ========================================================= */
 
@@ -421,7 +431,7 @@ var NextCounter = (function (root) {
      stock line, alone or together, there is nothing to explain. */
   function receiveWrites(draft, parts, vendors, who, now) {
     var B = root.NextBillRead, supplier = trim(draft.supplier) || trim(draft.newSupplier);
-    var vendor = vendorOf(vendors, supplier), newVendor = null, i, k;
+    var vendor = vendorOf(vendors, supplier, draft.gstin, draft.supplierId), newVendor = null, i, k;
     if (!vendor && supplier) {
       /* Vendor ids are stable by design, so an existing supplier is matched and never duplicated. */
       newVendor = { id: 'vend-' + now.toString(36), name: supplier, category: '', isRepairVendor: false, phone: '', email: '',
@@ -665,6 +675,9 @@ var NextCounter = (function (root) {
 
     /* counterMore (UI 2.2): the slices' rows by their orders, around the screen's own two: Count a shelf at 80, Bills
        at 90 (parity UI 2.4: Suppliers, 95, stands next to Bills) */
+    /* Not before the stores are read: who is waiting and what runs low come in above these, and they went down by half a
+       screen under a finger on its way ("Log diesel" pressed, a job card opened). The two tiles never wait. */
+    if (!ready) return '<div class="ct-screen ct-counter">' + out + '</div>';
     var slot = function (from, below) { return typeof App !== 'undefined' && App.slotRows ? App.slotRows('counterMore', ctx, undefined, [from, below]) : []; };
     var more = slot(-Infinity, 80);
     if (ctx.can('viewStore')) more.push(K.row({ act: 'ctCount', title: W.t('ctCountShelf'), icon: { name: 'box', tone: 'grey' }, chevron: true, control: 'counter-count' }));
@@ -676,12 +689,15 @@ var NextCounter = (function (root) {
   }
 
   /* The stores are read once per person; a failed read is said (a retry row), never an empty list. */
+  function copyNow() { return (typeof S !== 'undefined' && S && S.cache) || null; }
   function ensure(ctx) {
     var key = (ctx.user && ctx.user.id) || '';
-    if (ui.key === key) return;
+    /* of this copy in memory: a sign-in begins a new one on the same open page (today.js asksNow), the same person's too */
+    if (ui.key === key && ui.of === copyNow()) return;
     ui.key = key; ui.ready = false; ui.failed = false;
-    Promise.resolve(ctx.load(STORES)).then(function () { ui.ready = true; ui.failed = false; ctx.redraw(); },
-      function () { ui.failed = true; ui.ready = true; ctx.redraw(); });
+    var load = Promise.resolve(ctx.load(STORES)), mine = ui.of = copyNow();      // after the asking: that begins a new copy itself when another person's was open
+    load.then(function () { if (ui.of !== mine) return; ui.ready = true; ui.failed = false; ctx.redraw(); },
+      function () { if (ui.of !== mine) return; ui.failed = true; ui.ready = true; ctx.redraw(); });
   }
 
   var cur = { ctx: null };
@@ -1243,7 +1259,7 @@ var NextCounter = (function (root) {
      reading may change in it. `totalBy`: the total follows the sum of the items until somebody types one or a bill is
      read, and is theirs from then on. */
   function newDraft(now) {
-    return { photo: '', supplier: '', newSupplier: '', gstin: '', billNo: '', date: ymd(now), today: ymd(now), total: '', totalBy: 'sum',
+    return { photo: '', supplier: '', supplierId: '', newSupplier: '', gstin: '', billNo: '', date: ymd(now), today: ymd(now), total: '', totalBy: 'sum',
       typed: {}, items: [], lines: [], newParts: [], openKey: null, read: null, rd: { state: 'idle', since: 0 }, working: false };
   }
   function num(v) { return root.NextBillRead.num(v); }
@@ -1403,7 +1419,7 @@ var NextCounter = (function (root) {
     var K = root.Kit, w = null;
     /* the parts and suppliers as they stand now: a part issued since the sheet opened has its new count */
     return Promise.all([freshRows('parts', ctx), freshRows('vendors', ctx)]).then(function (r) {
-      w = receiveWrites({ supplier: st.supplier, newSupplier: st.newSupplier, gstin: st.gstin, billNo: st.billNo, date: st.date, total: totalOf(st),
+      w = receiveWrites({ supplier: st.supplier, supplierId: st.supplierId, newSupplier: st.newSupplier, gstin: st.gstin, billNo: st.billNo, date: st.date, total: totalOf(st),
         items: st.items.map(function (it) { var p = it.newKey ? newPartOf(st, it.newKey) : byId(ctx.rows('parts'), it.partId); return { partId: it.partId, newKey: it.newKey, name: p ? p.name : it.name, qty: it.qty, rate: it.rate }; }),
         newParts: st.newParts, lines: st.lines, read: st.read }, r[0], r[1], ctx.user, ctx.now());
       w.purchase.billPhoto = st.photo || '';
@@ -1702,7 +1718,7 @@ var NextCounter = (function (root) {
           if (id === 'ct-new-supplier') {
             st.newSupplier = v; st.typed.supplier = true;
             if (trim(v) && st.supplier) {        // the one named last is the supplier, and the form shows one
-              st.supplier = '';
+              st.supplier = st.supplierId = '';
               box = el.querySelector('[data-act="ctPickSupplier"] .ct-val');
               if (box) { box.textContent = W.t('ctChoose'); box.className = 'ct-val ct-val-empty'; }
             }
@@ -1718,16 +1734,20 @@ var NextCounter = (function (root) {
           whenRead(function () {
             mark();
             pickSheet(W.t('ctSupplier'), function () {
-              var vendors = arr(ctx.rows('vendors')).filter(function (v) { return v && !v._deleted; });
+              var vendors = arr(ctx.rows('vendors')).filter(function (v) { return v && !v._deleted; }), named = Object.create(null);
+              vendors.forEach(function (v) { var n = sameName(v.name); named[n] = (named[n] || 0) + 1; });
               return { placeholder: W.t('ctSupplier'), find: function (q) {
                 var n = trim(q).toLowerCase();
                 return { more: false, rows: vendors.filter(function (v) { return !n || String(v.name || '').toLowerCase().indexOf(n) >= 0; }).slice(0, 50)
-                  .map(function (v) { return { id: v.id, title: String(v.name), sub: String(v.category || '') }; }) };
+                  .map(function (v) {              // two of one name are told apart by what the first line of each does not say
+                    var more = named[sameName(v.name)] > 1 ? trim(v.gstin) || trim(v.city) || trim(v.phone) : '';
+                    return { id: v.id, title: String(v.name), sub: [trim(v.category), more].filter(Boolean).join(' \u00b7 ') };
+                  }) };
               } };
             }, ctx).then(function (it) {
               if (!it) return;
               var v = byId(ctx.rows('vendors'), it.id);
-              st.supplier = v ? String(v.name) : ''; st.newSupplier = '';
+              st.supplier = v ? String(v.name) : ''; st.supplierId = v ? String(v.id) : ''; st.newSupplier = '';
               st.typed.supplier = true;
               h.dirty(true);
               redraw();

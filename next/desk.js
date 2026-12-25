@@ -220,6 +220,7 @@ var Desk = (function (root) {
     if (i < 0) return;
     var top = i === up.stack.length - 1;
     up.stack.splice(i, 1);
+    if (entry.h) K().shut(entry.h.el);                // two quick clicks on its Save: the second is for nothing that stands there now
     if (entry.spec.onClose) { try { entry.spec.onClose(); } catch (e) { /* a close hook must not stop the pane */ } }
     if (!top) return;
     showTop();

@@ -129,7 +129,7 @@ c.commit(); c.close()`);
     App.slot('moneyOwed', { cap: 'bills', sheet: 'bills', title: 'From the Money test', order: 1 });
     const ctx = App.context(), out = {};
     for (const seg of ['yard', 'done']) { const d = document.createElement('div'); await ctx.load(NextYard.STORES); NextYard.body(d, ctx, { view: { seg, filter: null, q: '' }, redraw() {} }); out[seg] = /From the Yard test/.test(d.textContent); }
-    await ctx.load(NextMoney.STORES); out.money = /From the Money test/.test(NextMoney.body(ctx)); return out;
+    await ctx.load(NextMoney.STORES.concat('claims')); out.money = /From the Money test/.test(NextMoney.body(ctx)); return out;
   });
   check('H1 the Yard draws its row under Done today only, and Money under what is owed', hosts.done && !hosts.yard && hosts.money, hosts);
 

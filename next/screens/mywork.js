@@ -218,12 +218,16 @@ var NextMyWork = (function (root) {
     return '<section class="fl-msec"><p class="fl-section">' + esc(tt('flMDoneToday', [coming ? '…' : st.done.length])) + '</p>' + body + '</section>';
   }
 
-  var asked = {};
+  var asked = {}, askedOf = null;              // of this copy in memory: a sign-in begins a new one on the same open page (today.js asksNow)
+  function copyNow() { return (typeof S !== 'undefined' && S && S.cache) || null; }
   function ensureLoaded(ctx) {
     var key = ctx.user ? ctx.user.id : '';
+    if (askedOf !== copyNow()) asked = {};
     if (asked[key]) return;
-    asked[key] = true;
-    ctx.load(STORES).then(function () { ctx.redraw(); }, function () { asked[key] = false; });
+    var here = asked, load = ctx.load(STORES);
+    here[key] = true;
+    askedOf = copyNow();                       // after the asking: that begins a new copy itself when another person's was open
+    load.then(function () { ctx.redraw(); }, function () { here[key] = false; });
   }
   function cacheNow() { return (typeof S !== 'undefined' && S && S.cache) || {}; }
 

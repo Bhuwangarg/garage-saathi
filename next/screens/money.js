@@ -347,9 +347,9 @@ var NextMoney = (function (root) {
   /* The body both places draw: period, total, six rows, cost per km, the costliest, what is owed, the extras. */
   function body(ctx) {
     var K = Kt(), u = T();
-    var names = STORES.slice();
-    u.ensureLoaded(ctx, names);
-    if (ctx.can('logIncident')) u.ensureLoaded(ctx, ['claims']);   /* apart from its own stores: the total never waits for a claim (insurance UI 3) */
+    /* claims apart from its own stores: the total never waits for a claim (insurance UI 3), the rows at the foot do */
+    var reading = u.ensureLoaded(ctx, STORES.slice());
+    if (ctx.can('logIncident') && u.ensureLoaded(ctx, ['claims'])) reading = true;
     var cache = u.cacheNow(), now = ctx.now(), coming = u.arriving(ctx);
     var m = totals(cache, state.period, now), total = totalCard(m, now, coming);
     var html = '<div class="n4-seg-wrap" data-control="money-period">' + periodBar() + '</div>' +
@@ -366,7 +366,8 @@ var NextMoney = (function (root) {
       }
       html += pitGroup(m, ctx);
     }
-    html += owedGroup(m, ctx, cache, now, coming) + moreGroup(ctx);
+    /* what is owed and the links at the foot: not before all of it is read, or they go down by a screen under a finger */
+    if (!reading) html += owedGroup(m, ctx, cache, now, coming) + moreGroup(ctx);
     return html;
   }
 
@@ -389,9 +390,10 @@ var NextMoney = (function (root) {
   /* After a tap on "Owed" in Today: the owed group is brought into view once. */
   function settle(el) {
     if (state.focus !== 'owed') return;
-    state.focus = null;
     var t = el.querySelector('#n4-owed');
-    if (t && t.scrollIntoView) { try { t.scrollIntoView({ block: 'center' }); } catch (e) { t.scrollIntoView(); } }
+    if (!t) return;                            // still being read: with the drawing that has it
+    state.focus = null;
+    if (t.scrollIntoView) { try { t.scrollIntoView({ block: 'center' }); } catch (e) { t.scrollIntoView(); } }
   }
 
   function render(el, ctx) {

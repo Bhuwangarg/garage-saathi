@@ -1302,7 +1302,7 @@ def _upsert_record(c, store, rid, data, updated, base_rev, heard=None):
     through to the server and stayed hidden on the floor for a day. Stamped
     here rather than at each call site, so the next one cannot forget."""
     rev = base_rev + 1
-    if isinstance(data, dict) and (data.get("updatedAt") or 0) < updated:
+    if isinstance(data, dict) and not (_number(data.get("updatedAt")) or 0) >= updated:
         data["updatedAt"] = updated
     if heard is None:
         c.execute("""INSERT INTO records(store,id,data,updatedAt,rev) VALUES(?,?,?,?,?)
@@ -2192,6 +2192,8 @@ APPEND_ONLY_FOR_STAFF = ("audits", "fuel", "def")
 FILL_EDITORS = {"fuel": ("crewmanager",), "def": ("crewmanager",)}
 # What somebody is told who corrected a fill that was removed meanwhile (next/screens/profile.js WHY has its words).
 FILL_GONE = "this fill was removed, so the change to it was not saved"
+# And who changed a part that was deleted meanwhile. No app deletes one: that is done by hand, for a part entered twice.
+PART_GONE = "this part was deleted, so the change to it was not saved"
 # What marking a supplier's bill as paid changes, and nothing else does.
 PURCHASE_STAFF_FIELDS = ("paymentStatus", "paidAt", "paidBy")
 # Who marks a supplier's bill as paid, and who puts a bus's own reading right that was typed too high (owner, 22 Dec).
@@ -2711,6 +2713,8 @@ def _guard_undelete(store, rid, data, actor, existing, c):
         return None
     if not isinstance(existing, dict) or not existing.get("_deleted"):
         return None
+    if store == "parts" and data.get("_deleted") is not False:      # a phone that has not heard of it: the part was back in stock
+        return PART_GONE
     # Copies: a rule may stamp the body it is shown, and the stored copy is still to be merged.
     was = json.loads(json.dumps(existing))
     was.pop("_deleted", None)
@@ -4155,6 +4159,11 @@ def _ist_day(ms):
     return time.strftime("%Y-%m-%d", time.gmtime(ms / 1000 + 5.5 * 3600))
 
 
+def _listed(v):
+    """A list as it is, and nothing for what is none: one odd row of the collector's page lost all the others."""
+    return v if isinstance(v, list) else []
+
+
 def _clean_review(r):
     rid = _s(r.get("reviewId") or r.get("tin"), 60)
     if not rid or _UNSAFE_ID.search(rid):
@@ -4163,10 +4172,10 @@ def _clean_review(r):
     return {"id": "rv-" + rid, "reviewId": rid, "tin": _s(r.get("tin"), 40), "pnr": _s(r.get("pnr"), 30),
             "routeId": _s(r.get("routeId"), 30), "source": _s(r.get("source"), 80), "dest": _s(r.get("dest"), 80),
             "boardAt": _s(r.get("boardAt"), 25), "fare": _s(r.get("fare"), 20),
-            "seats": [_s(x, 10) for x in (r.get("seats") or [])][:12],
+            "seats": [_s(x, 10) for x in _listed(r.get("seats"))][:12],
             "stars": stars if isinstance(stars, (int, float)) and 1 <= stars <= 5 else None,
             "submittedOn": _s(r.get("submittedOn"), 25), "comment": _s(r.get("comment"), 2000),
-            "tags": [_s(x, 60) for x in (r.get("tags") or [])][:12],
+            "tags": [_s(x, 60) for x in _listed(r.get("tags"))][:12],
             "reviewStatus": _s(r.get("reviewStatus"), 30), "replied": bool(r.get("replied"))}
 
 
@@ -4181,7 +4190,7 @@ def _clean_complaint(r):
             "resolution": _s(r.get("resolution"), 200), "refundStatus": _s(r.get("refundStatus"), 80),
             # Agent notes only: who wrote them is dropped (agents are people too).
             "notes": [{"at": _s(n.get("at"), 25), "text": _s(n.get("text"), 1000)}
-                      for n in (r.get("notes") or []) if isinstance(n, dict)][:30]}
+                      for n in _listed(r.get("notes")) if isinstance(n, dict)][:30]}
 
 
 def _clean_assign(r):
@@ -4202,7 +4211,7 @@ def _clean_service(r):
     out = {"serviceNo": _s(r.get("serviceNo"), 80), "origin": _s(r.get("origin"), 80), "dest": _s(r.get("dest"), 80),
            "startTime": _s(r.get("startTime"), 8), "label": _s(r.get("label"), 120)}
     out = {k: v for k, v in out.items() if v}
-    rids = [_s(x, 30) for x in (r.get("routeIds") or []) if _s(x, 30)]
+    rids = [_s(x, 30) for x in _listed(r.get("routeIds")) if _s(x, 30)]
     if rids:
         # The biggest services carry ~400 via-routes (16 Oct 2026); leave room.
         out["routeIds"] = rids[:1000]
@@ -4565,8 +4574,8 @@ def _store_rows(c, store, where="", args=(), photos=True):
 
 def _store_row(c, store, rid):
     """One record of `store` by id, kept to the rule _store_rows keeps: None when it is not there,
-    is deleted, or is not a JSON object."""
-    row = c.execute("SELECT data FROM records WHERE store=? AND id=?", (store, rid)).fetchone()
+    is deleted, or is not a JSON object. An id that is no text names none: it comes out of a record, and may be anything."""
+    row = c.execute("SELECT data FROM records WHERE store=? AND id=?", (store, rid)).fetchone() if isinstance(rid, str) else None
     try:
         d = json.loads(row[0]) if row else None
     except Exception:                       # as _store_rows: a row that will not load is not a record
@@ -5336,7 +5345,7 @@ def coach_decide(actor, b):
             if not note:
                 return 404, {"error": "no such note"}
             if decision == "approve":
-                edit = (b or {}).get("hi") or {}
+                edit = _asked(b or {}, "hi", dict)
                 hi = {k: (str(edit.get(k)).strip()[:200] if str(edit.get(k) or "").strip() else note["hi"][k]) for k in ("good", "fix", "tip")}
                 if hi != note["hi"]:
                     note["aiHi"] = note.get("aiHi") or note["hi"]     # what Claude wrote, kept
@@ -6081,16 +6090,29 @@ _MERGE_STORES = frozenset({
 # THE OWNER PUTS A BUS'S READING RIGHT (contract 4.4, `buses`; the owner's answer of 22 Dec). The record then carries
 # `odoFix`: { was, svcWas, at }, the reading and the last service that were wrong, and when. A phone out of signal, or
 # one that had yet to hear of a fill, sends it on an old copy, where a lower reading is never the newer truth; `was` is
-# what says that the number put down is still the one its person looked at.
+# what says that the number put down is still the one its person looked at. Corrected once more before the first
+# correction had gone, `was` is a number that never came here, and `wasBefore` has the ones that phone put down before it.
 def _odo_fix_refusal(stored, data, actor):
     """Why a write that names `odoFix` is not taken, or None: the three readings then stand as they were sent."""
     if actor["role"] not in ODOMETER_ROLES:
         return "only the owner corrects the odometer of a bus"
-    fix = data.get("odoFix")
-    was = fix.get("was") if isinstance(fix, dict) else None
-    if was is None or was != stored.get("odometer"):
+    fix, here = data.get("odoFix"), stored.get("odometer")
+    if not isinstance(fix, dict) or here is None or here not in [fix.get("was")] + _as_list(fix.get("wasBefore")):
         return "the reading of this bus changed after it was opened"
     return None
+
+
+def _service_after(stored, data, touched):
+    """Whether a bus's last service was written above anything the bus has read, and this is the service after it.
+
+    Its reading then stands below the other one: a digit too many there kept every later service out of the record, with
+    nobody told, and the next one was counted from a number the bus will not see for years."""
+    at, was = data.get("lastServiceDate"), stored.get("lastServiceDate")
+    km, had = data.get("lastServiceOdo"), stored.get("lastServiceOdo")
+    if not ("lastServiceOdo" in touched and "lastServiceDate" in touched and isinstance(at, (int, float)) and isinstance(km, (int, float))
+            and isinstance(had, (int, float)) and had > km > 0) or isinstance(was, (int, float)) and at < was:
+        return False
+    return all(isinstance(r.get("odometer"), (int, float)) and r["odometer"] < had for r in (stored, data))
 
 
 def _wrong_ones(stored, data):
@@ -6570,10 +6592,11 @@ def _keep_untouched(store, data, stored, touched, actor):
 
 
 def _papers_said(r):
-    """Which of a bus's papers a push says it changed: {(type, number)}, or None when it does not say. Contract 4.7.
+    """Which papers of a bus or a crew member a push says it changed: {(type, number)}, or None when it does not say. Contract 4.7.
 
     `papers` is [[type, number], ...] beside `touched` (v2/db.js _papersNamed). Anything else, and a phone from before
-    it, says nothing, and the list is joined as it was: every paper that comes in wins (_union_papers)."""
+    it, says nothing, and the list is joined as it was: every paper that comes in wins (_union_papers). A crew
+    member's papers are a map by kind, one of each, and [kind, null] names one."""
     said = r.get("papers")
     if not isinstance(said, list) or not all(isinstance(p, list) and len(p) == 2 for p in said):
         return None
@@ -6581,7 +6604,7 @@ def _papers_said(r):
 
 
 def _keep_papers(data, stored, named):
-    """The papers of a bus this push did not name are the stored ones again, before the guards and the merge.
+    """The papers of a bus or a crew member this push did not name are the stored ones again, before the guards and the merge.
 
     `docs` is one field and holds every paper of the bus, so _keep_untouched can only take it or leave it, and two people
     who put two different papers right undid each other: the later push carried its old copy of the other's paper, and
@@ -6589,6 +6612,11 @@ def _keep_papers(data, stored, named):
     the stored ones stand for all of them. A paper the row does not have stays as sent; one left out of the list is
     brought back by the merge, as before."""
     fields, kept, there, met = ("type", "number"), [], {}, set()
+    ours, theirs = data.get("docs"), stored.get("docs")
+    if isinstance(ours, dict) or isinstance(theirs, dict):          # a crew member's
+        if isinstance(ours, dict) and isinstance(theirs, dict):
+            data["docs"] = {**ours, **{k: d for k, d in theirs.items() if _elem_key({"type": k, "number": None}, fields) not in named}}
+        return
     for el in _as_list(stored.get("docs")):
         there.setdefault(_elem_key(el, fields), []).append(el)
     for el in _as_list(data.get("docs")):
@@ -6660,7 +6688,7 @@ def _gate_marks_back(data, stored, paired, actor):
 _CLOSING = ("closedAt", "closedBy", "verifiedAt", "verifiedBy")
 _WORKED = ("startAt", "completeAt", "outAt")
 _STEPS = ("status",) + _CLOSING + _WORKED
-REWORK_REASON_MAX = 200
+REWORK_REASON_MAX, REWORK_REASONS_MAX = 200, 1000       # one person's words; and no more are added past
 
 
 def _rounds(card):
@@ -6726,6 +6754,21 @@ def _new_rounds(data, stored, came, actor):
     return made, None
 
 
+def _both_reasons(data, stored, came, actor):
+    """Two people sent one job back, and the entry of the first stands. What the second found wrong is to be repaired as
+    well, so their words join that entry, with their name (they were dropped, and nobody was told: 25 Dec 2026). Words that
+    stand there already, their own sent again or the same said by both, are not said twice."""
+    rounds, joined = _rounds(stored), False
+    for i, mine in enumerate(_rounds(came)[:len(rounds)]):
+        why, said = [x.strip() if isinstance(x, str) else "" for x in (mine.get("reason"), rounds[i].get("reason"))]
+        why = why[:REWORK_REASON_MAX]
+        if why and why.lower() not in said.lower() and len(said) < REWORK_REASONS_MAX:
+            rounds[i] = dict(rounds[i], reason=" / ".join(x for x in (said, "%s: %s" % (actor.get("name") or "", why)) if x))
+            joined = True
+    if joined:
+        data["reworks"] = rounds
+
+
 def _sent_back(data, stored, actor, named, came):
     """A job card as pushed, made to hold to the times it was sent back, and sent back where this write does that:
     (whether that changed what was sent, why it is refused or None).
@@ -6758,6 +6801,7 @@ def _sent_back(data, stored, actor, named, came):
     elif had and manager and named is not None and "reworks" in named:
         # Sent back here as well, and somebody else's entry, or this one sent before, stands. What the phone's own took off
         # is off already; what its person did after it is of this repair.
+        _both_reasons(data, stored, came, actor)
         own = {f: came[f] for f in _WORKED if came.get(f) is not None}
         _put_back(data, stored, _STEPS)
         if prev not in closed:
@@ -7766,7 +7810,10 @@ def push(records, actor=None):
             # record as it stands under (kept below) is a request given up on the way, landing behind the next.
             late = bool(actor and not said and not paired and _took(heard, actor["id"], ["", upd]))
             if (actor and store == "policies" and isinstance(data, dict) and not data.get("_deleted")
-                    and _retired_unseen(existing, base, upd, row, said, heard, actor)):
+                    and (_retired_unseen(existing, base, upd, row, said, heard, actor)
+                         # who may write the whole bus has the last word on its papers
+                         or (not may_write(actor["role"], "buses") and (row is None or not existing or existing.get("_deleted"))
+                             and insurance_rules.left_behind(data, _store_row(c, "buses", data.get("busId")))))):
                 rejected += 1
                 refused.append(_stale_refusal(store, rid, row, actor))
                 continue
@@ -8000,17 +8047,19 @@ def push(records, actor=None):
                 cleared = ()
                 reason = None
                 came = dict(data) if store == "jobcards" else None          # as its phone has it, what it did not name too
-                fixing = store == "buses" and paired and "odoFix" in touched
+                fixing, serviced = store == "buses" and paired and "odoFix" in touched, False
                 if paired:
                     stored = json.loads(row[1])
                     cleared = _keep_untouched(store, data, stored, touched, actor)
-                    papers = _papers_said(r) if store == "buses" and "docs" in touched and "docs" in data else None
+                    papers = _papers_said(r) if store in ("buses", "drivers") and "docs" in touched and "docs" in data else None
                     if papers is not None:
                         _keep_papers(data, stored, papers)
                     if store == "gatechecks":
                         reason = _decided_unseen(stored, data, seen, actor)
+                    serviced = store == "buses" and _service_after(stored, data, touched)
                     if fixing:
                         reason = _odo_fix_refusal(stored, data, actor)
+                    if fixing or serviced:
                         data["odoWrong"] = _wrong_ones(stored, data)
                     # A departure stands against a copy from before it, its status named or not (review of 18
                     # Dec, R2-1; _undoes_departure): it goes back with what was written beside it, and the
@@ -8040,7 +8089,7 @@ def push(records, actor=None):
                     applied += 1
                     continue
                 sent = ({f: data.get(f) for f in _MERGE_MAX.get(store, ()) + _MERGE_NONNULL_MAX.get(store, ())}
-                        if lowering or fixing else
+                        if lowering or fixing else {"lastServiceOdo": data["lastServiceOdo"]} if serviced else
                         _wrong_again(existing, data) if store == "buses" and not paired else {})
                 reason = reason or _guard_write(store, rid, data, actor, existing, c)
                 if reason:
@@ -8255,8 +8304,10 @@ def backfill_contacts(records, actor):
         c = db()
         rev = _base_rev(c)
         for r in records or []:
+            if not isinstance(r, dict):
+                continue
             store, rid, data = r.get("store"), r.get("id"), r.get("data")
-            fields = BACKFILL_FIELDS.get(store)
+            fields = BACKFILL_FIELDS.get(store) if isinstance(store, str) else None
             if (not fields or not isinstance(rid, str) or _UNSAFE_ID.search(rid)
                     or not isinstance(data, dict) or str(data.get("id")) != rid
                     or data.get("_deleted") or data.get("_redacted")):
@@ -8265,7 +8316,7 @@ def backfill_contacts(records, actor):
                             (store, rid)).fetchone()
             if row is None:
                 d = dict(data, _by=actor["id"], _byRole=actor["role"], _org="mahalaxmi")
-                rev = _upsert_record(c, store, rid, d, int(data.get("updatedAt") or 1), rev)
+                rev = _upsert_record(c, store, rid, d, int(_number(data.get("updatedAt")) or 1), rev)
                 added += 1
                 continue
             try:
@@ -8278,7 +8329,7 @@ def backfill_contacts(records, actor):
             if gain:
                 cur.update(gain)
                 upd = int(row[0] or 0) + 1
-                cur["updatedAt"] = max(int(cur.get("updatedAt") or 0), upd)
+                cur["updatedAt"] = max(int(_number(cur.get("updatedAt")) or 0), upd)
                 rev = _upsert_record(c, store, rid, cur, upd, rev)
                 merged += 1
         c.commit()
@@ -8324,8 +8375,8 @@ def register_roster(crew=None, pins_out=None, deleted_out=None, actor=None):
             except Exception:
                 continue
         if crew:
-            items = [(x.get("id"), x.get("name"), x.get("role")) for x in crew
-                     if isinstance(x, dict) and x.get("role") in ("driver", "conductor") and x.get("id")]
+            items = [(x.get("id"), x.get("name") if _text_ok(x.get("name")) else None, x.get("role")) for x in crew
+                     if isinstance(x, dict) and x.get("role") in ("driver", "conductor") and _text_ok(x.get("id"))]
         else:
             items = []
             for rid, data in c.execute("SELECT id,data FROM records WHERE store='users'").fetchall():
@@ -9554,14 +9605,15 @@ def _claim_photo_get(url, timeout):
     return got if got else claim_mail._http_get(url, timeout)
 
 
-def delete_uploads(urls):
+def delete_uploads(urls, actor=None):
     """Remove uploaded images for good: a replaced document photo, a removed
-    document, a crew member removed from the register.
+    document, a crew member removed from the register. How many there were.
 
     Nothing ever deleted an upload, so an Aadhaar or licence photo stayed
     reachable at its link after the person and their record were gone. Only
-    names this server generated are touched."""
-    removed = 0
+    names this server generated are touched. The change log says who did it, one
+    line for each: a picture is no record, and it cannot be had back."""
+    gone = []
     for url in urls or []:
         if not isinstance(url, str):
             continue
@@ -9571,7 +9623,7 @@ def delete_uploads(urls):
         if _USE_R2 and R2_PUBLIC_URL and url.startswith(R2_PUBLIC_URL.rstrip("/") + "/"):
             try:
                 _r2_client().delete_object(Bucket=R2_BUCKET, Key=name)
-                removed += 1
+                gone.append(name)
             except Exception as e:
                 print("R2 delete failed:", _redact(e))
             continue
@@ -9580,10 +9632,16 @@ def delete_uploads(urls):
             if os.path.isfile(fp):
                 try:
                     os.remove(fp)
-                    removed += 1
+                    gone.append(name)
                 except OSError:
                     pass
-    return removed
+    if actor and gone:
+        with _lock:
+            c = db()
+            _write_log(c, [_log_line(actor, "uploads", name, "delete", {}, {"photo": ["/uploads/" + name, None]}) for name in gone])
+            c.commit()
+            c.close()
+    return len(gone)
 
 
 def save_upload(data_url, host, proto="http"):
@@ -10597,7 +10655,21 @@ def _log_crash(handler, e):
 
 
 class _BadBody(Exception):
-    """A request body that is not a JSON object (Handler._body). Answered 400 by _one_request."""
+    """A request body that is not a JSON object (Handler._body), or a value in it of the wrong kind (_asked). Answered
+    400 by _one_request."""
+
+
+def _asked(body, key, kind=str):
+    """What a request gives under `key`; the empty one of that kind where it gives none.
+
+    Another kind is the caller's mistake, and is told so: a number raised on .strip() and a list that was none on the
+    loop over it, and the answer was "server error" (25 Dec 2026)."""
+    v = body.get(key)
+    if not v:
+        return kind()
+    if not isinstance(v, kind):
+        raise _BadBody("%s must be %s" % (key, {str: "text", list: "a list", dict: "an object"}[kind]))
+    return v
 
 
 def _no_constant(name):
@@ -10716,8 +10788,14 @@ class Handler(BaseHTTPRequestHandler):
         self._send(429, {"error": "too many requests", "retryAfterSec": wait}, retry_after=wait)
         return True
 
-    def _body(self):
+    def _body(self, clean=True):
         """The request body, a JSON object. Anything else raises _BadBody, which is answered 400.
+
+        Its text comes cleaned of what no database can keep (_scrub): a field cut at its longest can end in half an
+        emoji, and a login's name or a claim's note with one in it was answered "server error". `clean=False` is for
+        a push and an import, whose records are cleaned one by one so that the phone gets its own back; for what is about
+        a login and for a phone's alerts, where such an id, key or address is refused instead of taken for another one's
+        that is like what is left of it; and for a picture.
 
         A body that would not parse used to be read as {}, so a /push cut off on the way answered
         200 `applied: 0`, and a phone takes a 200 with nothing refused to mean the batch landed
@@ -10733,6 +10811,8 @@ class Handler(BaseHTTPRequestHandler):
             raise _BadBody("the request body is not JSON") from None
         if not isinstance(body, dict):
             raise _BadBody("the request body must be a JSON object")
+        if clean:
+            _scrub(body)
         return body
 
     def _content_length(self):
@@ -10817,6 +10897,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._photo(path.split("/", 2)[2])       # before _boot(): it needs no database
         self._boot()
         u = urlparse(self.path)._replace(path=self._unversion(urlparse(self.path).path))
+        if "%00" in u.query or "\x00" in u.query:           # in no text a database keeps, and Postgres raises when asked for it
+            return self._send(400, {"error": "the address has a character in it that is no text"})
         # "/" is the app when the PWA is bundled with the function, and only falls
         # back to health when it is not (a backend-only deploy). /health is always
         # health, which is what the keepalive cron and every deploy check use.
@@ -10954,6 +11036,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 before = int(one("before")) if one("before") else None
                 limit = int(one("limit")) if one("limit") else 200
+                if before is not None and abs(before) > _BIGINT_MAX:
+                    raise ValueError
             except ValueError:
                 return self._send(400, {"error": "before and limit are numbers"})
             return self._send(200, read_changelog(one("store"), one("id"), one("by"), before, limit, one("last"),
@@ -11050,7 +11134,7 @@ class Handler(BaseHTTPRequestHandler):
             bus_id = (q.get("busId") or [""])[0]
             if not bus_id:
                 return self._send(400, {"error": "busId required"})
-            odo = float((q.get("odo") or ["0"])[0] or 0)
+            odo = _number((q.get("odo") or ["0"])[0]) or 0      # only the simulator reads it: no reason to keep the position back
             reg = (q.get("reg") or [""])[0]
             _gps_hydrate()
             return self._send(200, gps_telemetry(bus_id, odo, reg))
@@ -11346,7 +11430,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self._send(413, {"error": "request body missing a valid size, or too large"})
         if u.path == "/auth/login":
-            b = self._body()
+            b = self._body(clean=False)
             uid = b.get("userId")
             if uid is None:
                 uid = ""
@@ -11393,8 +11477,8 @@ class Handler(BaseHTTPRequestHandler):
             if me["role"] not in ("owner", "supervisor"):
                 return self._send(403, {"error": "forbidden"})
             b = self._body()
-            phone = (b.get("phone") or "").strip()
-            image = b.get("image") or ""
+            phone = _asked(b, "phone").strip()
+            image = _asked(b, "image")
             if not phone or not image.startswith("data:"):
                 return self._send(400, {"error": "phone and image (data URL) required"})
             return self._send(200, odometer_submit(phone, image, source="test",
@@ -11431,8 +11515,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "unauthorized"})
             if me["role"] not in ("owner", "supervisor"):
                 return self._send(403, {"error": "forbidden"})
-            b = self._body()
-            name, role, pin = (b.get("name") or "").strip(), b.get("role") or "mechanic", str(b.get("pin") or "")
+            b = self._body(clean=False)                     # its key says which request this is: refused below, not mended
+            name, role, pin = _clean_text(_asked(b, "name")).strip(), b.get("role") or "mechanic", str(b.get("pin") or "")
             if not name or not pin:
                 return self._send(400, {"error": "name and pin required"})
             if role not in ALL_ROLES:
@@ -11462,12 +11546,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "unauthorized"})
             if me["role"] not in ("owner", "supervisor"):
                 return self._send(403, {"error": "forbidden"})
-            b = self._body()
-            uid = (b.get("id") or "").strip()
+            b = self._body(clean=False)
+            uid = _asked(b, "id").strip()
             # Collapse whitespace and cap the length: this string is rendered on
             # every login screen, and a name is not a place to smuggle layout in.
-            name = " ".join((b.get("name") or "").split())[:60]
-            if not uid or not name:
+            name = " ".join(_clean_text(_asked(b, "name")).split())[:60]
+            if not _text_ok(uid) or not name:
                 return self._send(400, {"error": "id and name required"})
             with _lock:
                 c = db()
@@ -11492,8 +11576,8 @@ class Handler(BaseHTTPRequestHandler):
             # removes the credential itself, and a client check is a suggestion.
             if me["role"] != "owner":
                 return self._send(403, {"error": "only the owner can delete a login"})
-            uid = ((self._body() or {}).get("id") or "").strip()
-            if not uid:
+            uid = _asked(self._body(clean=False), "id").strip()
+            if not _text_ok(uid):
                 return self._send(400, {"error": "id required"})
             if uid == me["id"]:
                 return self._send(400, {"error": "you cannot delete the account you are signed in with"})
@@ -11524,7 +11608,7 @@ class Handler(BaseHTTPRequestHandler):
             me = self._auth_user()
             if not me:
                 return self._send(401, {"error": "unauthorized"})
-            b = self._body()
+            b = self._body(clean=False)
             target = b.get("userId") or me["id"]
             if not _text_ok(target):
                 return self._send(400, {"error": "userId must be text"})
@@ -11571,7 +11655,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "unauthorized"})
             if me["role"] not in ("owner", "supervisor"):
                 return self._send(403, {"error": "forbidden"})
-            return self._send(200, backfill_contacts(self._body().get("records"), me))
+            return self._send(200, backfill_contacts(_asked(self._body(), "records", list), me))
 
         if u.path == "/auth/register-roster":   # materialize crew server accounts (owner/supervisor)
             me = self._auth_user()
@@ -11580,7 +11664,7 @@ class Handler(BaseHTTPRequestHandler):
             if me["role"] not in ("owner", "supervisor"):
                 return self._send(403, {"error": "forbidden"})
             pins, gone = {}, []
-            created = register_roster(self._body().get("crew"), pins_out=pins, deleted_out=gone, actor=me)
+            created = register_roster(_asked(self._body(), "crew", list), pins_out=pins, deleted_out=gone, actor=me)
             # The PINs go back to this manager's device and nowhere else; the
             # server keeps only their hashes. The response must not be cached.
             return self._send(200, {"ok": True, "created": created, "pins": pins, "deleted": gone,
@@ -11597,7 +11681,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(413, {"error": "push too large (max %d MB) — the device should "
                                                  "send fewer records per tick"
                                                  % (MAX_PUSH_BYTES // (1024 * 1024))})
-            recs = self._body().get("records")
+            recs = self._body(clean=False).get("records")
             if recs is None:
                 recs = []
             # The batch itself has to be readable; a record inside it that is not is refused on its
@@ -11635,8 +11719,8 @@ class Handler(BaseHTTPRequestHandler):
             want = os.environ.get("IMPORT_TOKEN", "")
             if not want or self.headers.get("X-Import-Token") != want:
                 return self._send(403, {"error": "IMPORT_TOKEN not set on the server, or header missing/incorrect"})
-            b = self._body()
-            recs = b.get("records") or []
+            b = self._body(clean=False)
+            recs = _asked(b, "records", list)
             if not b.get("force"):
                 with _lock:
                     c = db()
@@ -11656,8 +11740,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "unauthorized"})
             if me["role"] not in ("owner", "supervisor", "crewmanager"):
                 return self._send(403, {"error": "forbidden"})
-            urls = self._body().get("urls") or []
-            return self._send(200, {"ok": True, "removed": delete_uploads(urls[:200])})
+            urls = _asked(self._body(), "urls", list)
+            return self._send(200, {"ok": True, "removed": delete_uploads(urls[:200], me)})
 
         if u.path == "/upload":
             _me = self._auth_user()
@@ -11667,7 +11751,7 @@ class Handler(BaseHTTPRequestHandler):
                 return None
             if int(self.headers.get("Content-Length") or 0) > MAX_UPLOAD_BYTES:
                 return self._send(413, {"error": f"upload too large (max {MAX_UPLOAD_BYTES // (1024*1024)} MB)"})
-            data = self._body().get("data") or ""
+            data = self._body(clean=False).get("data") or ""
             if not isinstance(data, str) or not data.startswith("data:"):
                 return self._send(400, {"error": "expected data URL"})
             _host = self.headers.get("Host", f"localhost:{PORT}")
@@ -11685,9 +11769,9 @@ class Handler(BaseHTTPRequestHandler):
             if not ANTHROPIC_API_KEY:
                 return self._send(501, {"error": "AI not configured on server"})
             b = self._body()
-            question = (b.get("question") or "").strip()[:2000]
-            context = (b.get("context") or "").strip()
-            biz = (b.get("biz") or "the garage").strip()[:80]
+            question = _asked(b, "question").strip()[:2000]
+            context = _asked(b, "context").strip()
+            biz = (_asked(b, "biz") or "the garage").strip()[:80]
             if not question:
                 return self._send(400, {"error": "question required"})
             # The advisor with tools over the records (#7). The old one-shot answer below stays as the
@@ -11722,8 +11806,8 @@ class Handler(BaseHTTPRequestHandler):
             if not ANTHROPIC_API_KEY:
                 return self._send(501, {"error": "AI not configured on server"})
             b = self._body()
-            image = (b.get("image") or "")        # data URL: data:image/jpeg;base64,XXXX
-            prompt = (b.get("prompt") or "").strip()
+            image = _asked(b, "image")            # data URL: data:image/jpeg;base64,XXXX
+            prompt = _asked(b, "prompt").strip()
             if not image.startswith("data:") or "," not in image or not prompt:
                 return self._send(400, {"error": "image (data URL) and prompt required"})
             try:
@@ -11750,7 +11834,7 @@ class Handler(BaseHTTPRequestHandler):
             me = self._auth_user()
             if not me:
                 return self._send(401, {"error": "unauthorized"})
-            b = self._body()
+            b = self._body(clean=False)
             # Whose phone it is, the session says: the app at the root names a role, which is not read.
             if me["role"] not in MANAGER_ROLES:
                 return self._send(403, {"ok": False, "error": "alerts are for the owner and the supervisors"})
@@ -11761,7 +11845,7 @@ class Handler(BaseHTTPRequestHandler):
             me = self._auth_user()
             if not me:
                 return self._send(401, {"error": "unauthorized"})
-            alert_off(self._body().get("endpoint"), me["id"])
+            alert_off(self._body(clean=False).get("endpoint"), me["id"])
             return self._send(200, {"ok": True})
 
         if u.path == "/push/test":                   # the app at the root: a test alert to the caller's own phones
@@ -11777,9 +11861,9 @@ class Handler(BaseHTTPRequestHandler):
             if me["role"] not in ("owner", "supervisor"):
                 return self._send(403, {"error": "forbidden"})
             b = self._body()
-            if isinstance(b, dict) and b.get("diag") and me["role"] == "owner":
-                return self._send(*its_lookup_diag(b.get("pnrs")))
-            code, res = its_lookup_batch((b or {}).get("pnrs") if isinstance(b, dict) else None, me)
+            if b.get("diag") and me["role"] == "owner":
+                return self._send(*its_lookup_diag(_asked(b, "pnrs", list)))
+            code, res = its_lookup_batch(_asked(b, "pnrs", list), me)
             return self._send(code, res)
 
         if u.path in ("/claim/preview", "/claim/send"):   # insurance-claim-mail-contract.md §2

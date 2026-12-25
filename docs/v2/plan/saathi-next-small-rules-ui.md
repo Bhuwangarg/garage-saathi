@@ -114,14 +114,14 @@ colour, token, animation, script file or tab is added. All words are in section 
   `baOdoAsk` and `baOdoAskMsg`; then the bus is read again, and when its reading is not the one shown, `baOdoMoved`, the
   sheet drawn anew, nothing written. Done: `baOdoSaved`. Refused: `pfWhyOdoMoved`.
 - **Fields.** `buses`: `odometer`; `odometerAt`, now; `lastServiceOdo`, only when it was asked; `odoFix: { was, svcWas,
-  at }`; `updatedAt`.
+  at }`, and `wasBefore`, what the corrections of this bus that still wait on this phone had replaced; `updatedAt`.
 - **What else holds the wrong number.** A fill keeps it until "Edit this fill"; the pump's form (`lastReading`) takes the
   highest of the bus and its fills, so until then it asks for a reading above the wrong one. A job card keeps it until it
   is put right on the card, and holds up the next card in the same way (`lastOdo`). Gate checks hold no reading. The next
   service is the last service plus the interval, so it is right as soon as both readings are.
 - **Server.** `push()`, store `buses`: `lowering` is the owner's alone; for `jobcards` it stays as it is. A supervisor's lower
   reading goes back to the stored one and the rest of the record lands. `odoFix` in `touched` from anyone else is
-  refused, "only the owner corrects the odometer of a bus". From the owner, `odoFix.was` equal to the stored reading: the
+  refused, "only the owner corrects the odometer of a bus". From the owner, `odoFix.was` or one of `wasBefore` equal to the stored reading: the
   three readings stand as sent, even from an old copy, which today loses them without a word. Not equal: refused, "the
   reading of this bus changed after it was opened". `_merge_stale_fields`: a record without `base` and `touched` that brings
   `was` or `svcWas` again does not raise the reading, nor does one with a number put down before that: the server keeps them
@@ -237,9 +237,27 @@ Words only: no state, field or server rule. An older phone shows the old word un
   down 200 ms later. It must open the row that was under the finger. If it is green on today's code, nothing is built.
 - **Where.** `next/session.js`: `refresh()`, which draws what a pull brought, asks `redraw({ arrived: true })`. That draw waits
   until no `pointermove`, `scroll` or `wheel` has come for 600 ms, at most 3 seconds, then goes through `Kit.afterPress` as
-  today. Any other redraw asked for meanwhile, a save or a tab, draws at once and takes this one with it.
+  today. Any other redraw asked for meanwhile, a save or a tab, draws at once and takes this one with it. Since 25 December
+  what sync has to say asks the same way: the signal gone or back, a change refused, a photo that could not be sent. It drew
+  at once, and the moment the signal is back is the one in which the most arrives: that went with it, under a moving finger.
+- **A page just opened** (25 December). It drew its rows from the first of its stores and moved them when the others were
+  read: the buses by number, and then by who is in the workshop; what stands at the foot of Money, Tonight and the Counter by
+  a row or by a screen. Now such a page is grey until all its stores have been read once, which is a moment: `ensureLoaded`
+  in `next/screens/today.js` says whether it still waits. A read that is refused is no reason to wait, and the Counter's two
+  tiles never do. Insurance says that it could not be checked which buses run once the asking is over, not while it goes on;
+  and what the server answers by itself (which buses run, the reviews) and the GPS events put a list that stands in another
+  order only under a still hand.
+- **Signed in again on the page left open** (25 December). What a page has asked for belongs to the copy in memory,
+  `S.cache`, and every sign-in begins a new one. It was remembered for as long as the page was open, so after the session's
+  12 hours nothing was read again: Today and Money said "Loading", the Inbox missed rows, and the Counter said that no shelf
+  had been counted, until the app was closed and opened.
+- **A login being made** (25 December). Its records are saved first and the sheet is drawn again for that, so "Working" went
+  within a moment. The row that stands there then, New PIN or the bus's own, says it until the answer comes (`making` in
+  `next/sheets/logins.js`; `test_next_login_line_browser.js` L5, L6).
 - **Who, words, fields, server.** Everyone; none. On a page nobody touches nothing is later than today. An older phone: as today.
-- **Tests.** The check above (red: the wait taken out); a still page draws at once (red: the wait made unconditional).
+- **Tests.** The check above (red: the wait taken out), once more with the signal going in that moment (red: the status drawn
+  at once); a still page draws at once (red: the wait made unconditional). `test_next_memory_browser.js`: every place of
+  every role after a second sign-in against a fresh open, and what stands on a page before and after its data is read.
 
 ### 6.4 R6e. A refused change
 

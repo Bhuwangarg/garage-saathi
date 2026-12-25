@@ -681,7 +681,7 @@ gone.edit(p, 5, _deleted=True)
 gone.send()
 l = a.line(p, -2, 1)
 r = a.send()
-check("the older part is stale, as today, and stays deleted with its count", [x["reason"] for x in r["refused"]] == ["stale"] and row("parts", p)[0].get("_deleted") and book(p) == 10
+check("the part is not brought back, which is said, and stays deleted with its count", [x["reason"] for x in r["refused"]] == [S.PART_GONE] and row("parts", p)[0].get("_deleted") and book(p) == 10
       and row("ledger", l)[0] is not None, [r, row("parts", p)])
 
 case("A part deleted on a phone that had issued from it, a colleague having changed it since")

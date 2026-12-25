@@ -66,14 +66,19 @@ test('add, delete and restore show one side; what the title says is not repeated
   const held = { busId: ['bus-1', null], at: [AT, null], litres: [357, null], createdAt: [AT, null], loggedAt: [AT, null], by: ['u-vajid', null],
     driverId: ['d-unknown', null], deletedAt: [null, AT], deletedBy: [null, 'u-vajid'], deleteReason: [null, 'Entered twice'] };
   const d = row({ action: 'delete', fields: held }, true);
-  has(d, 'Test Vajid deleted a diesel fill XX00 LK 0001');
+  has(d, 'Test Vajid removed a diesel fill XX00 LK 0001');
   has(d, 'Litres: 357'); has(d, 'Why it was deleted: Entered twice');
   ['→', 'Bus:', 'Date:', 'Created', 'Logged', 'Driver', 'Deleted:', 'Deleted by'].forEach((s) => hasNot(d, s));
   const a = row({ action: 'add', fields: { busId: [null, 'bus-1'], at: [null, AT], litres: [null, 120], createdAt: [null, AT], by: [null, 'u-vajid'] } }, true);
   has(a, 'Test Vajid added a diesel fill'); has(a, 'Litres: 120');
   ['→', 'Bus:', 'Date:', 'Created', 'Logged by'].forEach((s) => hasNot(a, s));
   const r = row({ action: 'restore', fields: { litres: [null, 357], deletedAt: [AT, null], deletedBy: ['u-owner', null] } }, true);
-  has(r, 'Test Vajid restored a diesel fill'); has(r, 'Litres: 357'); hasNot(r, '→'); hasNot(r, 'Deleted');
+  has(r, 'Test Vajid put back a diesel fill'); has(r, 'Litres: 357'); hasNot(r, '→'); hasNot(r, 'Deleted');
+  /* removed and put back are the diesel calendar's words, for a fill of diesel or DEF; everything else is deleted and restored */
+  has(row({ store: 'def', action: 'delete', fields: { litres: [20, null] } }, true), 'Test Vajid removed ');
+  has(row({ store: 'def', action: 'restore', fields: { litres: [null, 20] } }, true), 'Test Vajid put back ');
+  has(row({ store: 'parts', action: 'delete', fields: { name: ['Air filter', null] } }, true), 'Test Vajid deleted ');
+  has(row({ store: 'parts', action: 'restore', fields: { name: [null, 'Air filter'] } }, true), 'Test Vajid restored ');
   /* somebody else's name on a record is news; the writer's own is not */
   has(row({ action: 'add', fields: { by: [null, 'u-owner'] } }, true), 'Logged by: Test Owner');
 });
@@ -205,6 +210,11 @@ test('every store that is logged has a word of its own, in both languages', () =
   });
   W.setLang('en');
   assert.deepStrictEqual(bad, []);
+});
+
+test('a picture deleted for good: who, and that it was one; never the name of its file', () => {
+  const o = { store: 'uploads', recId: 'ab12-t.jpg', action: 'delete', about: {}, fields: { photo: ['/uploads/ab12-t.jpg', null] } };
+  has(row(o), 'Test Vajid deleted a stored photo or paper'); hasNot(row(o, true), 'ab12');
 });
 
 test('a line shows everything it is about, by name, and never the record\'s id', () => {

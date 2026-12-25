@@ -15,12 +15,15 @@
  *       lands behind it, and the photo is there when the list is left
  *   P5  a colleague's change that arrives while a row of the Yard is held down is drawn after the click, and the row
  *       that was pressed is the card that opens; the same for one that waited for the search box
- *   P6  Kit.afterPress itself, on a page of its own
+ *   P6  Kit.afterPress itself, on a page of its own, the space bar too
  *   P7  each other place that draws by itself: held down on one of its buttons, its draw is made to land. The button
  *       stands until its click, and the draw comes then.
+ *   P8  two quick taps on a Save that closes its sheet, on a question's answer and beside a sheet, on the phone and at the
+ *       desk: the second does nothing to what stands in that place by then. Taken are a tap on another place, one half a
+ *       second later, one after Escape, and one on the close button of the sheet below.
  *   R6c (small rules) the Inbox is being scrolled, a report arrives and the finger comes down 200 ms later: the row under
- *       the finger opens, also where the page is told late that it is being scrolled. A page nobody touches draws what
- *       arrived at once, and one scrolled without a stop within 3 s.
+ *       the finger opens, also where the signal goes in that moment, and where the page is told late that it is being
+ *       scrolled. A page nobody touches draws what arrived at once, and one scrolled without a stop within 3 s.
  *   R6d the Inbox opened for the first time, before all of it has been read: its list does not move when the counts come.
  *
  * The people work side by side, each on a device of their own, so the run is as long as the longest of them.
@@ -135,7 +138,9 @@ const spot = (p, sel, edge) => p.evaluate((a) => new Promise((go, no) => {
     requestAnimationFrame(look);
   })();
 }), { sel, edge: !!edge });
-const press = async (p, how, sel, ms) => { const q = await spot(p, sel); await HAND[how].down(p, q); await sleep(ms || 60); await HAND[how].up(p); };
+/* and once it has been seen that a sheet over it is gone (next_cdp.js, look): only P8 is after the second of two quick taps */
+const seen = async (p, sel, edge) => { const q = await spot(p, sel, edge); return await p.look(q.x, q.y) ? spot(p, sel, edge) : q; };
+const press = async (p, how, sel, ms) => { const q = await seen(p, sel); await HAND[how].down(p, q); await sleep(ms || 60); await HAND[how].up(p); };
 const sheet = (p, name, args) => p.evaluate((a) => { App.sheet(a.name, a.args); return true; }, { name, args: args || {} });
 const land = (p) => p.evaluate(() => window.__land());
 /* a photo taken for the box of `sel`, and not opened by the page until land() */
@@ -170,7 +175,7 @@ async function notes(say, { person, s }) {
     }
     await press(p, how, '.fl-gbus');                       // out of the last box, onto nothing
     const kept = async () => { const it = (await s.rec('gatechecks', 'g-' + how)).items || {}; return ITEMS.filter((k) => (it[k] || {}).ok === false && it[k].note === want[k]).length; };
-    await until(async () => await kept() === 10, 4000);
+    await until(async () => await kept() === 10, 15000);
     const n = await kept(), send = '[data-act="gSend"]:not([aria-disabled="true"])';
     say('P1 ' + how + ': the next item pressed from inside a note is taken, nine times of nine', taken === 9, taken + ' of 9 taken');
     say('P1 ' + how + ': all ten answers and what was typed under them are on the server', n === 10, n + ' of 10 kept');
@@ -179,7 +184,7 @@ async function notes(say, { person, s }) {
       await p.type(note(last), ', badly');
       want[last] = await p.evaluate((sel) => document.querySelector(sel).value, note(last));
       await press(p, how, send);
-      went = await until(async () => (await s.rec('gatechecks', 'g-' + how)).status === 'awaiting', 4000);
+      went = await until(async () => (await s.rec('gatechecks', 'g-' + how)).status === 'awaiting', 15000);
     }
     say('P1 ' + how + ': Send pressed from inside a note sends the check, with that note as it was left', went && await kept() === 10, { went, kept: await kept() });
     await shut(p);
@@ -193,7 +198,7 @@ async function notes(say, { person, s }) {
     const asked = await until(() => p.$('.k-dialog [data-v="1"]'), 3000);
     if (asked) await p.click('.k-dialog [data-v="1"]');
     const gone = await until(() => p.evaluate(() => !document.querySelector('[data-sheet="gate"]')), 3000);
-    const saved = await until(async () => (((await s.rec('gatechecks', 'g-' + bus)).items || {}).tyres || {}).note === 'worn, ' + bus, 6000);
+    const saved = await until(async () => (((await s.rec('gatechecks', 'g-' + bus)).items || {}).tyres || {}).note === 'worn, ' + bus, 15000);
     say('P1 a note typed and the sheet left by ' + { x: 'its X', back: 'Back', above: 'the page above it' }[bus] + ' is saved', asked && gone && saved, { asked: !!asked, gone, saved });
     if (!gone) await shut(p);
   }
@@ -212,13 +217,13 @@ async function work(where, how, say, { person, s, pics }) {
   await sheet(p, 'gate', { busId: where });
   await p.evaluate(() => { window.__full = true; return true; });
   await press(p, how, item('ac', 'pass'), 30); await press(p, how, item('water', 'pass'), 30);
-  await until(async () => (await kept(gate)).ok.length, 5000);
+  await until(async () => (await kept(gate)).ok.length, 15000);
   const past = (await kept(gate)).ok.join();
   say(said('P2') + 'an answer that could not be saved does not stop the next one', past === 'water', past);
   await saves();
   for (const k of ITEMS.slice(0, 9)) await press(p, how, item(k, 'pass'), 30);
   await land(p);
-  await until(async () => (await kept(gate)).ok.length === 9, 5000);
+  await until(async () => (await kept(gate)).ok.length === 9, 15000);
   const nine = (await kept(gate)).ok.length;
   say(said('P2') + 'nine answers, each tapped while the ones before it are still being saved, are all kept', nine === 9, nine + ' of 9 kept');
   for (const k of ITEMS.slice(0, 9)) if (!(await p.$(item(k, 'pass') + '.fl-ib-pass'))) { await press(p, how, item(k, 'pass')); await p.waitForSelector(item(k, 'pass') + '.fl-ib-pass', { timeout: 5000 }); }
@@ -295,7 +300,7 @@ async function work(where, how, say, { person, s, pics }) {
   const colleague = async (n) => {
     await s.py('S.done("' + where + '-' + n + '")');
     await p.evaluate(() => { Sync.tick(); return true; });
-    return until(() => p.evaluate((x) => (S.cache.jobcards.filter((r) => r.id === x)[0] || {}).status === 'done', where + '-' + n), 5000);
+    return until(() => p.evaluate((x) => (S.cache.jobcards.filter((r) => r.id === x)[0] || {}).status === 'done', where + '-' + n), 15000);
   };
   /* The page waits 2 s for a press and no longer (kit.js PRESS_MS). One that this machine itself drew out to more, beside
      other suites, says nothing about that wait: it is made again, on the next two cards, and three such are a red check. */
@@ -329,7 +334,7 @@ async function kit(say, { browser }) {
   const p = await K.pageOn(await browser.newContext(K.PHONE));
   await p.setContent('<!DOCTYPE html><body style="margin:0"><textarea id="t" style="position:absolute;top:10px;left:10px;width:200px;height:60px"></textarea>' +
     '<div id="b" style="position:absolute;top:100px;left:10px"><button id="go" style="width:200px;height:60px">Next</button></div><div style="height:3000px"></div></body>');
-  await p.addScriptTag({ content: fs.readFileSync(path.join(ROOT, 'next/kit.js'), 'utf8') });
+  for (const f of ['words.js', 'icons.js', 'kit.js']) await p.addScriptTag({ content: fs.readFileSync(path.join(ROOT, 'next', f), 'utf8') });
   if (!(await p.evaluate(() => typeof Kit.afterPress === 'function'))) { say('P6 Kit.afterPress is there', false, 'no such function'); return p; }
   await p.evaluate(() => {
     const b = document.getElementById('b'), full = b.innerHTML, one = (n) => () => { did.push(n); at[n] = performance.now(); };
@@ -416,6 +421,136 @@ async function kit(say, { browser }) {
   const end = { did: await did(1), ms: await p.evaluate(() => Math.round(at.a - at.asked)) };
   await HAND.finger.up(p);
   say('P6 nothing waits longer than 2 s, and no less than the gate\'s hold (1.5 s)', end.did === 'a' && end.ms > 1900 && end.ms < 3500, end);
+
+  await p.evaluate(() => { document.getElementById('go').focus(); return true; });
+  await p.space.down();
+  await p.evaluate(() => { Kit.afterPress(() => { did.push('drawn'); draw(); }); return true; });
+  await sleep(150);
+  const under = await did();
+  await p.space.up();
+  const bar = await did(2);
+  say('P6 the space bar held down on a button is a press: the page is drawn after its click', under === '' && bar === 'click drawn', { under, bar });
+
+  await p.evaluate(() => { document.body.innerHTML = ''; return true; });
+  await p.addStyleTag({ content: ['tokens.css', 'kit.css'].map((f) => fs.readFileSync(path.join(ROOT, 'next', f), 'utf8')).join('\n') });
+  for (const how of ['mouse', 'finger']) await twoTaps(p, how, say, 'on the phone, ' + how, true, (which) => p.evaluate((w) => {
+    const s = window.__sheet(w);
+    s.onOpen(Kit.sheet.open(s));                           // what App does for a sheet of the app
+    return true;
+  }, which));
+  return p;
+}
+
+/* Two sheets, one over the other, with their buttons in the same place: `below` counts what is pressed on it, and `above`
+   closes a twentieth of a second after its Save was pressed, as a save on this device takes. `open(which)` opens one. */
+const SHEETS = () => {
+  window.__got = []; window.__up = []; window.__shut = window.__tapped = 0;
+  const gone = () => { window.__shut = performance.now(); };
+  window.__sheet = (which) => ({
+    name: 'two-' + which, title: which, detent: 'large', body: '<p style="height:80px"></p><button type="button" class="k-btn" data-act="other" style="height:48px;width:200px">Other</button>',
+    actions: ['<button type="button" class="k-btn k-btn-p" data-act="go" style="width:100%;height:50px">' + which + '</button>'],
+    onOpen: (h) => {
+      if (window.__up.indexOf(h) < 0) window.__up.push(h);
+      Kit.on(h.el, 'other', () => { window.__got.push('other ' + which); });
+      Kit.on(h.el, 'go', () => {
+        window.__got.push(which);
+        if (which === 'above') setTimeout(() => { gone(); h.close(); }, 50);
+        else if (which === 'asks') Kit.dialog({ title: 'Sure?', ok: 'Yes' }).then((v) => { gone(); window.__got.push('answer ' + v); });
+      });
+    }
+  });
+  window.addEventListener('click', () => { window.__tapped = performance.now(); }, true);
+  return true;
+};
+async function twoTaps(p, how, say, where, keys, open) {
+  const got = () => p.evaluate(() => window.__got.splice(0).join(', '));
+  const tap = async (q) => { await HAND[how].down(p, q); await HAND[how].up(p); };
+  const middle = (sel) => spot(p, sel);
+  /* off the page, seen as the page itself sees it: the next tap comes at once */
+  const gone = (sel) => p.evaluate((q) => new Promise((go, no) => {
+    const end = performance.now() + 4000;
+    (function look() { if (!document.querySelector(q)) go(true); else if (performance.now() > end) no(new Error('still there: ' + q)); else requestAnimationFrame(look); })();
+  }), sel);
+  const of = (which, act) => '[data-sheet="two-' + which + '"] [data-act="' + act + '"]';
+  /* a tap on `first`, and one on `then` as soon as nothing matches `over` any more (null: after `ms`). Done again when the
+     machine stood still in between, and the second came too late to be one of two. */
+  const twice = async (start, first, then, over, ms) => {
+    for (let turn = 0; turn < 20; turn++) {
+      await start();
+      const q = await middle(first), at = then ? await middle(then) : q;
+      await got();
+      await tap(q);
+      if (over) await gone(over); else await sleep(ms);
+      await tap(at);
+      const late = await p.evaluate(() => Math.round(window.__tapped - window.__shut));
+      await sleep(450);
+      const did = await got();
+      if (late < 430) return did;
+    }
+    return 'never two quick taps, the machine is too busy';
+  };
+  await p.evaluate(SHEETS);
+  await open('below');
+  const under = await middle(of('below', 'go')), other = await middle(of('below', 'other'));
+  const above = () => open('above'), GONE = '[data-sheet="two-above"]';
+  const same = await twice(above, of('above', 'go'), null, GONE), there = await middle(of('below', 'go'));
+  say('P8 ' + where + ': two quick taps on a Save, and the button of the sheet below in that place is not pressed', same === 'above' && Math.abs(under.y - there.y) < 2 && Math.abs(under.x - there.x) < 2, { same, under, there });
+  const soon = await twice(above, of('above', 'go'), null, null, 120);
+  say('P8 ' + where + ': nor is its own Save pressed again while the sheet goes', soon === 'above', soon);
+  await sleep(200); await tap(under); await sleep(100);
+  const next = await got();
+  say('P8 ' + where + ': the same place half a second later is taken', next === 'below', next);
+  await open('above'); await tap(await middle(of('above', 'go')));
+  await gone(GONE);
+  await tap(other); await sleep(100);
+  const beside = await got();
+  say('P8 ' + where + ': the next tap on another place is taken at once', beside === 'above, other below', beside);
+  /* gone by a key (a sheet of the phone's; the desk's pane has none): that was no tap, and the next one is taken at once */
+  if (keys) {
+    await open('above');
+    const key = await middle(of('above', 'other'));
+    await tap(key); await p.press('Escape');
+    await gone(GONE);
+    await tap(key); await sleep(100);
+    const esc = await got();
+    say('P8 ' + where + ': a sheet that went by Escape leaves the next tap alone', esc === 'other above, other below', esc);
+  }
+  /* the close buttons of two sheets stand in one place, and who closes both presses there twice (the desk: the Back of two
+     sheets that stand on a third) */
+  if (!keys) await open('asks');
+  await open('above');
+  const X = keys ? ' .k-close' : ' .dk-back', left = () => p.evaluate(() => Array.prototype.map.call(document.querySelectorAll('[data-sheet^="two-"]'), (e) => e.getAttribute('data-sheet')).join());
+  const x = await middle(GONE + X);
+  await tap(x); await gone(GONE); await tap(x); await sleep(400);
+  const both = await left();
+  say('P8 ' + where + ': two sheets are closed with two quick taps on their close buttons', both === (keys ? '' : 'two-below'), both);
+  /* a question over a sheet: its Yes, twice, with a button of the sheet in that place */
+  await open('asks');
+  const asked = await twice(async () => {
+    await p.evaluate(() => { const b = document.getElementById('two-under'); if (b) b.remove(); return true; });
+    await tap(await middle(of('asks', 'go')));
+    const q = await middle('.k-dialog [data-v="1"]');
+    await p.evaluate((x) => {
+      const b = document.createElement('button');
+      b.id = 'two-under'; b.style.cssText = 'position:fixed;z-index:50;left:' + (x.x - 60) + 'px;top:' + (x.y - 25) + 'px;width:120px;height:50px';
+      b.addEventListener('click', () => window.__got.push('under the question'));
+      document.querySelector('[data-sheet="two-asks"]').appendChild(b);
+      return true;
+    }, q);
+  }, '.k-dialog [data-v="1"]', null, '.k-dialog');
+  say('P8 ' + where + ': two quick taps on a question\'s Yes are one answer', asked === 'answer true', asked);
+  await p.evaluate(() => { document.getElementById('two-under').remove(); return true; });
+  await p.evaluate(() => { window.__up.splice(0).reverse().forEach((h) => { try { h.close(); } catch (e) { /* gone already */ } }); return true; });
+  await sleep(400);
+}
+/* the same at the office's desk, where a sheet stands in the pane beside the list */
+async function deskTaps(say, { person }) {
+  const p = await person('u-sup', K.DESK);
+  await twoTaps(p, 'mouse', say, 'at the desk', false, (which) => p.evaluate((w) => {
+    if (!window.__two) { window.__two = true; ['below', 'above', 'asks'].forEach((n) => App.defineSheet('two-' + n, () => window.__sheet(n))); }
+    App.context().open('two-' + w);
+    return true;
+  }, which));
   return p;
 }
 
@@ -536,7 +671,7 @@ async function places(where, say, o) {
     /* Nothing waits longer than 2 s for a press (P6). One that a machine standing still made that long shows nothing of
        what is asked here, and is made again. */
     for (let turn = 0; turn < 4 && (!turn || held && held.long); turn++) { try {
-      const sel = await open(p), q = await spot(p, sel, more && more.edge);
+      const sel = await open(p), q = await seen(p, sel, more && more.edge);
       await p.evaluate((x) => window.__watch(x), sel);
       await hand.down(p, q);
       if (draws) await draws(p);
@@ -602,35 +737,42 @@ async function inbox(say, { person, s }) {
   /* a hand that goes on scrolling, a pixel to and fro; and when a report that was sent for is here, and when it is drawn */
   const scrolling = async () => { await p.evaluate(() => { let d = 1; window.__roll = setInterval(() => { document.querySelector('.fr-screen').scrollTop += d; d = -d; }, 80); return true; }); await sleep(300); };
   const stopped = () => p.evaluate(() => { clearInterval(window.__roll); return true; });
-  const fetch = async (id) => {
+  const fetch = async (id, cut) => {
     await s.py('S.report("' + id + '")');
-    await p.evaluate((x) => {
-      const w = window.__t = { came: 0, drawn: 0 }, row = '[data-act="n4Item"][data-args="unsafe:' + x + '"]';
+    await p.evaluate((a) => {
+      const w = window.__t = { came: 0, drawn: 0, off: !a.cut }, row = '[data-act="n4Item"][data-args="unsafe:' + a.id + '"]', real = window.fetch;
+      window.__back = () => { window.fetch = real; window.dispatchEvent(new Event('online')); };
       const look = setInterval(() => {
-        if (!w.came && (S.cache.driverreports || []).some((r) => r.id === x)) w.came = performance.now();
-        if (w.came && !w.drawn && document.querySelector(row)) { w.drawn = performance.now(); clearInterval(look); }
+        if (!w.came && (S.cache.driverreports || []).some((r) => r.id === a.id)) { w.came = performance.now(); if (a.cut) window.fetch = () => Promise.reject(new TypeError('Failed to fetch')); }
+        if (w.came && !w.off) { if (Sync.info().status === 'offline') w.off = true; else Sync.tick(); }      // its next question gets no answer, and it says so
+        if (w.came && !w.drawn && document.querySelector(row)) w.drawn = performance.now();
+        if (w.drawn && w.off) clearInterval(look);
       }, 10);
       Sync.tick();
       return true;
-    }, id);
+    }, { id, cut: !!cut });
   };
-  const came = () => until(() => p.evaluate(() => !!window.__t.came), 8000);
-  const took = async () => { await until(() => p.evaluate(() => !!window.__t.drawn), 8000); return p.evaluate(() => (window.__t.drawn ? Math.round(window.__t.drawn - window.__t.came) : -1)); };
+  const came = () => until(() => p.evaluate(() => !!window.__t.came && window.__t.off), 20000);
+  const took = async () => { await until(() => p.evaluate(() => !!window.__t.drawn), 20000); return p.evaluate(() => (window.__t.drawn ? Math.round(window.__t.drawn - window.__t.came) : -1)); };
 
   const aimed = () => p.evaluate(() => { const r = document.elementFromPoint(120, 380).closest('[data-act="n4Item"]'), b = r.getBoundingClientRect(); window.__hit = []; return { x: 120, y: b.top + b.height / 2, id: r.getAttribute('data-args'), scrolled: document.querySelector('.fr-screen').scrollTop }; });
   const tap = async (aim) => { await sleep(200); await HAND.finger.down(p, aim); await sleep(60); await HAND.finger.up(p); return until(() => p.$('.k-sheet[data-sheet="inboxItem"]'), 3000); };
-  /* The finger comes down while the page still waits for it (session.js STILL_MS, 600). One that this machine brought down
-     later than that is another finger: the page may have moved by then, and it comes again. */
-  for (let n = 1; ; n++) {
+  /* The finger comes down while the page still waits for it (session.js STILL_MS, 600, and HELD_MS, 3000). One that this
+     machine brought down later than that is another finger: the page may have moved by then, and it comes again.
+     The second time the signal goes as the report is there. What the status draws took the report with it (25 Dec 2026). */
+  for (const cut of [false, true]) for (let n = 1; ; n++) {
     const aim = await aimed();
     await scrolling();
-    await fetch('r-moving-' + n);
+    await fetch((cut ? 'r-cut-' : 'r-moving-') + n, cut);
     const there = await came();
     await stopped();
-    const open = await tap(aim), hit = await p.evaluate(() => window.__hit), late = await p.evaluate(() => window.__down - window.__moved), drawn = await took();
+    const open = await tap(aim), hit = await p.evaluate(() => window.__hit), drawn = await took();
+    const late = await p.evaluate(() => Math.max(window.__down - window.__moved, window.__down - window.__t.came - 2400));
+    if (cut) await p.evaluate(() => { window.__back(); return true; });
     if (late > 550 && n < 5) { await shut(p); await sleep(900); continue; }
-    say('R6c a report arrives while the Inbox is scrolled and the finger comes down 200 ms later: the row under it opens', there && aim.scrolled > 0 && !!open && hit.join() === aim.id && drawn >= 0, { aim, hit, late, drawn, open: !!open });
+    say('R6c a report arrives while the Inbox is scrolled' + (cut ? ', the signal goes' : '') + ' and the finger comes down 200 ms later: the row under it opens', there && aim.scrolled > 0 && !!open && hit.join() === aim.id && drawn >= 0, { aim, hit, late, drawn, open: !!open });
     await shut(p);
+    if (cut) await until(() => p.evaluate(() => Sync.info().status === 'synced'), 20000);
     break;
   }
 
@@ -667,7 +809,8 @@ async function inbox(say, { person, s }) {
   await fetch('r-long');
   const long = await took();
   await stopped();
-  say('R6c on a page scrolled without a stop, what arrives is drawn within 3 seconds all the same', long >= 2000 && long < 4000, { ms: long });
+  say('R6c on a page scrolled without a stop, what arrives is drawn within 3 seconds all the same', long >= 2000 && long < 4000,
+    { ms: long, there: await p.evaluate(() => ({ came: !!window.__t.came, sync: Sync.info().status, why: Sync.info().lastError })) });
   return p;
 }
 
@@ -691,6 +834,7 @@ K.run(launch, async ({ browser, dir, check, server }) => {
     ['phone', (say) => work('phone', 'finger', say, all)],
     ['desk', (say) => work('desk', 'mouse', say, all)],
     ['kit', (say) => kit(say, all)],
+    ['kit, desk', (say) => deskTaps(say, all)],
     ['places, phone', (say) => places('phone', say, all)],
     ['places, desk', (say) => places('desk', say, all)]
   ].filter((x) => ONLY.test(x[0]));

@@ -119,7 +119,9 @@ var Kit = (function () {
      leaves with it. So the lift is followed for CLICK_MS, which is also how long a press that ends in no click is waited
      for. One the browser took for a scroll says so (pointercancel), and what waited runs then. Nothing waits longer than
      PRESS_MS, whatever became of the press; that is longer than the gate's hold to release (screens/tonight.js HOLD_MS),
-     which a redraw in the middle throws away. */
+     which a redraw in the middle throws away.
+     The space bar on a button is a press as well: its click comes when the key goes up, and to no button when another one
+     stands there by then. Enter clicks as it goes down. */
   var CLICK_MS = 400, PRESS_MS = 2000;
   var press = null, afterIt = [], afterTimer = null;      // press: { id: the pointer's, ends: the timer that ends it, clicked }
   function afterPress(fn) {
@@ -140,6 +142,7 @@ var Kit = (function () {
       if (ev.button || ev.isPrimary === false) return;      // another button of the mouse, a second finger: neither clicks
       if (press) clearTimeout(press.ends);                  // a new press before the last one's click: what waits, waits for this one
       press = { id: ev.pointerId, ends: null, clicked: false };
+      before = tap; tap = null;
     }, true);
     document.addEventListener('pointerup', function (ev) {
       if (press && ev.pointerId === press.id) press.ends = setTimeout(pressOver, CLICK_MS);
@@ -147,11 +150,42 @@ var Kit = (function () {
     document.addEventListener('pointercancel', function (ev) {
       if (press && ev.pointerId === press.id) pressOver();
     }, true);
+    document.addEventListener('keydown', function (ev) {
+      tap = before = null;
+      if (ev.key !== ' ' || ev.repeat || !ev.target || !ev.target.closest || !ev.target.closest('button, summary, input[type="checkbox"], input[type="radio"]')) return;
+      if (press) clearTimeout(press.ends);
+      press = { id: 'space', ends: null, clicked: false };
+    }, true);
+    document.addEventListener('keyup', function (ev) {
+      if (press && press.id === 'space' && ev.key === ' ') press.ends = setTimeout(pressOver, CLICK_MS);
+    }, true);
     /* seen on its way down, before any handler has it: the timer runs when they are through, whatever they do with it */
-    document.addEventListener('click', function () {
+    document.addEventListener('click', function (ev) {
       if (press) { press.clicked = true; clearTimeout(press.ends); press.ends = setTimeout(pressOver, 0); }
+      if (tapAgain(ev)) { ev.stopImmediatePropagation(); ev.preventDefault(); }
     }, true);
   }
+
+  /* THE SECOND OF TWO QUICK TAPS (25 Dec 2026). A Save closes its sheet on the first one, and the second fell on what
+     stood in that place by then: a button of the sheet below, a row of the list. Thumbs do it, and so does everybody who
+     double-clicks at the desk. So for SHUT_MS after a sheet has closed or a question was answered on a tap in it, one more
+     tap on the same place is not taken. One on any other place is the person's next. So is one on a close or a back
+     button: who closes two sheets, one after the other, presses twice in one place. A key pressed since then (Escape,
+     Enter), a drag and Back are no tap, and a click that a script makes is nobody's. */
+  var SHUT_MS = 500, SHUT_PX = 40, CLOSES = '.k-close, .k-pageback, .dk-back';
+  var tap = null, before = null;               // the last tap and, from the next finger down, the one before it: { x, y, on: what it was on, up to the page, shut: when that closed }
+  function tapAgain(ev) {
+    if (!(ev.detail > 0)) return false;
+    var was = before, ms = was && was.shut ? Date.now() - was.shut : -1;
+    before = null;
+    tap = { x: ev.clientX, y: ev.clientY, on: ev.composedPath ? ev.composedPath() : [], shut: 0 };
+    if (!(ms >= 0 && ms < SHUT_MS) || Math.abs(was.x - tap.x) > SHUT_PX || Math.abs(was.y - tap.y) > SHUT_PX) return false;
+    if (ev.target.closest && ev.target.closest(CLOSES)) return false;
+    tap.shut = was.shut;                                    // a third one
+    return true;
+  }
+  /* `el` has closed: a sheet, its scrim, a dialog (desk.js: a sheet in the pane) */
+  function shut(el) { [tap, before].forEach(function (x) { if (x && el && x.on.indexOf(el) >= 0) x.shut = Date.now(); }); }
 
   /* ------------------------------------------------------------------ drawn again */
   /* renew(el, html): `html` where an earlier drawing of the same view stands, for what draws by itself: a change that
@@ -690,6 +724,7 @@ var Kit = (function () {
     i = stack.indexOf(e);
     if (i < 0) return;                                      // a page's onClose closed it
     stack.splice(i, 1);
+    if (!viaPop && !e.popped) { shut(e.el); shut(e.scrim); }
     if (!viaPop && e.pushed && !e.popped) { ignorePops++; history.back(); }
     if (e.onClosing) e.onClosing();
     var origin = e.origin && e.origin.isConnected ? e.origin : null;
@@ -1076,6 +1111,7 @@ var Kit = (function () {
         var at = asking.indexOf(finish);
         if (at >= 0) asking.splice(at, 1);
         document.removeEventListener('keydown', key, true);
+        shut(d);
         d.style.opacity = '0'; scrim.style.opacity = '0';
         setTimeout(function () { d.remove(); scrim.remove(); }, 160);
         resolve(v);
@@ -1236,7 +1272,7 @@ var Kit = (function () {
   }
 
   return {
-    esc: esc, on: on, afterPress: afterPress, renew: renew, said: said, keepPlace: keepPlace, header: header, search: search, group: group, row: row, badge: badge,
+    esc: esc, on: on, afterPress: afterPress, shut: shut, renew: renew, said: said, keepPlace: keepPlace, header: header, search: search, group: group, row: row, badge: badge,
     segmented: segmented, chips: chips, hero: hero, tile: tile, button: button, tabbar: tabbar,
     avatar: avatar, avatarColour: avatarColour, initials: initials, pic: pic, picsAgain: picsAgain,
     empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, setClock: setClock, otherYear: otherYear, field: field, photo: photo, picBad: picBad,

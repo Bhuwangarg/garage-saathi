@@ -223,13 +223,16 @@ var NextStock = (function (root) {
   var STOCK_STORES = ['parts', 'components', 'buses'];
   var ui = { q: '', key: null, ready: false, failed: false };
 
+  function copyNow() { return (typeof S !== 'undefined' && S && S.cache) || null; }
   function ensure(ctx) {
     var key = (ctx.user && ctx.user.id) || '';
-    if (ui.key === key) return;
-    ui.key = key; ui.failed = false; ui.ready = loaded(STOCK_STORES);
+    /* of this copy in memory: a sign-in begins a new one on the same open page (today.js asksNow), the same person's too */
+    if (ui.key === key && ui.of === copyNow()) return;
+    ui.key = key; ui.of = copyNow(); ui.failed = false; ui.ready = loaded(STOCK_STORES);
     if (ui.ready) return;
-    Promise.resolve(ctx.load(STOCK_STORES)).then(function () { ui.ready = true; ui.failed = false; ctx.redraw(); },
-      function () { ui.failed = true; ui.ready = true; ctx.redraw(); });
+    var load = Promise.resolve(ctx.load(STOCK_STORES)), mine = ui.of = copyNow();      // after the asking: that begins a new copy itself when another person's was open
+    load.then(function () { if (ui.of !== mine) return; ui.ready = true; ui.failed = false; ctx.redraw(); },
+      function () { if (ui.of !== mine) return; ui.failed = true; ui.ready = true; ctx.redraw(); });
   }
 
   function resultsHtml(ctx) {
@@ -305,20 +308,22 @@ var NextStock = (function (root) {
 
   /* ===== Mechanic: Parts under My work's search ============================================================= */
 
-  var asked = false;
+  var asked = false, askedOf = null;           // of this copy in memory, as above
   function partsGroup(ctx, q) {
     var K = root.Kit, C = counter(), n = trim(q);
     if (!ctx || !ctx.can('viewStore') || n.length < 2) return '';
     var head = '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('skParts')) + '</h2></div>';
     if (!loaded(['parts'])) {
-      if (!asked) {
+      if (!asked || askedOf !== copyNow()) {
         asked = true;
         /* the field's own input handler repaints the results and keeps the cursor; a full redraw would drop it */
         var again = function () {
           var f = root.document && root.document.getElementById && root.document.getElementById('fl-mw-q');
           if (f && typeof root.Event === 'function') f.dispatchEvent(new root.Event('input', { bubbles: true })); else ctx.redraw();
         };
-        Promise.resolve(ctx.load(['parts'])).then(again, function () { asked = false; again(); });
+        var load = Promise.resolve(ctx.load(['parts']));
+        askedOf = copyNow();
+        load.then(again, function () { asked = false; again(); });
       }
       return head + K.skeleton(1);
     }

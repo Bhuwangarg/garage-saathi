@@ -499,8 +499,8 @@ const offlineCheck = async (src) => {
   same([after.paper.number, after.detailsMissing, after.missing.indexOf('insurer') >= 0], ['NEW 77', true, true], 'so the new policy says Details missing');
 };
 check('7. offline: the insurer select disabled, the save writes no garage row, Details missing until chosen online', () => offlineCheck());
-mutant('7a the link written offline', POLICY, ["if (!online || !choice || choice === INS_NK || !text(number)) return Promise.resolve(false);",
-                                                "if (!choice || choice === INS_NK || !text(number)) return Promise.resolve(false);"], offlineCheck);
+mutant('7a the link written offline', POLICY, ["if (!online || (choice === INS_NEW && !mayAddInsurer())) return Promise.resolve(false);",
+                                                "if (choice === INS_NEW && !mayAddInsurer()) return Promise.resolve(false);"], offlineCheck);
 
 const onlineLinkCheck = async (src) => {
   let t = load({ src, seed: seedOf() });

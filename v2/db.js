@@ -418,7 +418,7 @@ function _baseRow(store, id, row) {
       const j = _canon(v);
       if (j.length > BASE_MAX_BYTES) {
         const big = (out.hashed = out.hashed || {})[k] = { h: _hash53(j), n: j.length };
-        if (store === 'buses' && k === 'docs') big.p = _papersOf(v).map(_paperPrint);     // each paper by itself: _papersNamed
+        if (_HOLDS_PAPERS[store] && k === 'docs') big.p = _papersOf(v).map(_paperPrint);     // each paper by itself: _papersNamed
         continue;
       }
     }
@@ -473,7 +473,7 @@ function _namesFrom(store, snap, row) {
  *           over: { page: no },    the last one of each page that has sent it
  *           f: { field: { a, w, v } } }   a: the first sending that named the field; w: the first of the run that carried
  *                                  the value it had in the last one; v: that value's hash and length, null for none.
- *                                  And for a bus's `docs`, p: every paper they named (_papersNamed)
+ *                                  And for the `docs` of a bus or a crew member, p: every paper they named (_papersNamed)
  *
  * A name that is kept says "this may have changed", which only the server can settle, so the push says it all: `was`,
  * the sending that first carried a field's present value, and `back`, for one that is back at the snapshot's value, the
@@ -500,13 +500,15 @@ function _unheard(sent, news) {
   Object.keys(sent.over).forEach((p) => { if (!_hasHeard(heard, [p, sent.over[p]])) over[p] = sent.over[p]; });
   return Object.keys(f).length || Object.keys(over).length ? { last: sent.last, over: over, f: f } : undefined;
 }
-/* WHICH OF A BUS'S PAPERS A CHANGE NAMES (contract 4.7, `papers`): `docs` is one field and holds six or more papers, and
+/* WHICH PAPERS A CHANGE NAMES, OF A BUS OR A CREW MEMBER (contract 4.7, `papers`): `docs` is one field and holds six or more papers, and
  * two people put different ones right. Named as a whole, the later push carried its old copy of the other's paper home:
  * the server joins the list paper by paper, the one coming in winning, and an expiry day corrected at the desk went back
  * to the wrong one behind a phone that had entered another paper with no signal. So the push says which: [[type,
  * number]], every paper that is not, as it stands, in the copy this change started from -- changed, added, or marked
  * removed -- and every one a sending with no answer has named. A pull puts back the same ones (v2/pullapply.js putBack).
- * null where nobody can say: a list held as a hash, or a sending, of an earlier build. The whole list is meant then. */
+ * null where nobody can say: a list held as a hash, or a sending, of an earlier build. The whole list is meant then.
+ * A crew member's papers are a map by kind, one of each: [kind, null] names one. */
+const _HOLDS_PAPERS = { buses: 1, drivers: 1 };
 function _papersNamed(snap, docs) {
   const sent = snap.sent ? snap.sent.f.docs : null, big = snap.hashed ? snap.hashed.docs : null;
   if (!snap.whole || (big && !big.p) || (sent && !sent.p)) return null;
@@ -519,13 +521,16 @@ function _papersNamed(snap, docs) {
   _papersOf(docs).forEach((d) => { if (!had.has(_paperPrint(d))) name(d.type, d.number); });
   return out;
 }
-const _papersOf = (list) => (Array.isArray(list) ? list : []).filter((d) => d && typeof d === 'object' && !Array.isArray(d));
+const _papersOf = (docs) => (Array.isArray(docs) ? docs : docs && typeof docs === 'object'
+  ? Object.keys(docs).map((kind) => docs[kind] && typeof docs[kind] === 'object' ? { type: kind, number: null, is: _held(docs[kind]) } : null) : [])
+  .filter((d) => d && typeof d === 'object' && !Array.isArray(d));
 /* A paper as a short print, whatever order its fields are in. What it holds as null it does not have: a page that writes a
  * paper back as it read it has not changed it. */
-function _paperPrint(d) {
+const _paperPrint = (d) => _printOf(_held(d)).join(':');
+function _held(d) {
   const has = {};
   Object.keys(d).forEach((k) => { if (d[k] !== null && d[k] !== undefined) has[k] = d[k]; });
-  return _printOf(has).join(':');
+  return has;
 }
 /* How a record goes out as the sending `id` ([page, no]): what is said beside it, and the snapshot to keep for it, null
  * when it is as it is. Nothing changed since the last sending: it is that one again, under its own number.
@@ -541,7 +546,7 @@ function _sendAs(snap, rec, id) {
   const plain = _namesOf(snap, data);
   const names = [...new Set(plain.concat(Object.keys(was)))].sort();
   const made = snap.baseAt === 0 && !snap.sent && !Object.keys(snap.base).length && !snap.hashed;
-  const papers = rec.store === 'buses' && names.indexOf('docs') >= 0 ? _papersNamed(snap, data.docs) : null;
+  const papers = _HOLDS_PAPERS[rec.store] && names.indexOf('docs') >= 0 ? _papersNamed(snap, data.docs) : null;
   let as = id, f = was, row = null;
   if (snap.sent && names.every((k) => has(was, k) && _samePrint(was[k].v, _printOf(data[k])))) as = snap.sent.last;
   else {
@@ -1163,7 +1168,7 @@ const DB = {
    * sendings with no answer said of a field: `a`, the first that named it; `w`, the
    * first that carried the value it has here, if one did; and `back`, whether that
    * is the base's (v2/pullapply.js stillOurs asks the arriving copy about them).
-   * And for a bus whose papers changed, `_papers`: which of them (_papersNamed). */
+   * And for a bus or a crew member whose papers changed, `_papers`: which of them (_papersNamed). */
   async touchedMany(store, ids, bases) {
     const out = {};
     const live = (ids || []).filter((id) => id != null);
@@ -1188,7 +1193,7 @@ const DB = {
           b._sent[k] = { a: s.a, w: _samePrint(s.v, _printOf(row[k])) ? s.w : null, back: plain.indexOf(k) < 0 };
         }
       }
-      if (store === 'buses' && out[id].indexOf('docs') >= 0) {
+      if (_HOLDS_PAPERS[store] && out[id].indexOf('docs') >= 0) {
         const papers = _papersNamed(snap, row.docs);
         if (papers) b._papers = papers;
       }

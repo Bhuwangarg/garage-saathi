@@ -96,16 +96,19 @@ var NextSuppliers = (function (root) {
   function daysText(n) { return n === 1 ? tt('spDayOne') : tt('spDays', [n]); }
 
   /* Who a bill belongs to: finder(vendors)(bill) -> the supplier, or null. The names are the counter's: trimmed, any case,
-     the first on the list. */
+     of two with one name the one with the bill's GST number, else the first on the list. */
   function finder(vendors) {
     var byId = Object.create(null), byName = Object.create(null);
     arr(vendors).forEach(function (v) {
       if (!v || v._deleted || v.id === null || v.id === undefined) return;
       byId[String(v.id)] = v;
-      var n = low(v.name);
+      var n = low(v.name), no = n && compact(v.gstin);
       if (n && !byName[n]) byName[n] = v;
+      if (no && !byName[n + '\n' + no]) byName[n + '\n' + no] = v;
     });
-    return function (b) { return (text(b.vendorId) && byId[text(b.vendorId)]) || byName[low(b.supplier)] || null; };
+    return function (b) {
+      return (text(b.vendorId) && byId[text(b.vendorId)]) || (b.gstin && byName[low(b.supplier) + '\n' + compact(b.gstin)]) || byName[low(b.supplier)] || null;
+    };
   }
 
   /* What some bills come to: { n, owed, oldest } of the unpaid ones. owed is null when an amount cannot be read. */

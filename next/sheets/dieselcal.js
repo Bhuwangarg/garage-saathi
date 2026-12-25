@@ -548,22 +548,6 @@ var NextDieselCal = (function (root) {
         else st.focusTo = { act: 'dcDay', args: st.day };
       }
       draw();
-      st.back = Date.now();
-    }
-    /* The form closes on the first of two quick taps on its Save, and the second falls on what the month has at that
-       place: Add a fill, or somebody's fill. A tap anywhere else is the person's next one. */
-    function second(ev) {
-      var was = st.tap, ms = Date.now() - st.back;
-      st.tap = [ev.clientX, ev.clientY];
-      if (!was || !(ms >= 0 && ms < 500) || Math.abs(was[0] - ev.clientX) > 40 || Math.abs(was[1] - ev.clientY) > 40) return;
-      ev.stopPropagation();
-      ev.preventDefault();
-    }
-    function listen(on) {
-      var d = root.document;
-      if (!d || !d.addEventListener || !d.removeEventListener || st.listening === on) return;
-      st.listening = on;
-      d[on ? 'addEventListener' : 'removeEventListener']('click', second, true);
     }
 
     var spec = {
@@ -578,7 +562,6 @@ var NextDieselCal = (function (root) {
       onClose: function () {
         if (off) off();
         off = null;
-        listen(false);
         if (typeof args.onClose === 'function') args.onClose();
       },
       onOpen: function (h) {
@@ -588,7 +571,6 @@ var NextDieselCal = (function (root) {
            working the month out twice is what an office PC would feel */
         if (st.opened) h.renew(html());
         st.said = st.month;
-        listen(true);
         /* let go of what a sync has since brought, without drawing under the person reading */
         if (!off && root.App && root.App.onData) off = root.App.onData(function () { settle(cacheNow().fuel || [], st.over); });
         K.on(el, 'dcRetry', function () { loadThen(ctx, ['fuel', 'buses'], draw); });

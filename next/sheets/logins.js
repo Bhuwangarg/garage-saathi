@@ -252,13 +252,22 @@ var Logins = (function (root) {
   /* ===== the row that says "Working" ======================================================================= */
 
   var busy = false;
+  /* Whose PIN is being asked for: { login: id }, or a bus's { bus: id, n: how many }. A login's own records are saved
+     before the server is asked, and the sheet it was pressed in is drawn again for that save: the row that said "Working"
+     went within a moment, and until the answer, 25 seconds on a bad line, there was a New PIN that did nothing, and in a
+     bus's sheet no row at all (25 Dec 2026). The rows of a sheet drawn meanwhile say it from here. */
+  var making = null;
 
-  /* The end of a call that `busy` stood for: `undo` puts its row back. False when whoever asked is not the one signed in
-     here any more. The answer can come seconds later, and a PIN is not for who has the phone by then. */
+  /* The end of a call that `busy` stood for: `undo` puts its row back, and a row that was drawn meanwhile is drawn once
+     more. False when whoever asked is not the one signed in here any more. The answer can come seconds later, and a PIN is
+     not for who has the phone by then. */
   function over(ctx, undo) {
-    busy = false; undo();
-    return selfId(A().context(false)) === selfId(ctx);
+    busy = false; making = null; undo();
+    if (selfId(A().context(false)) !== selfId(ctx)) return false;
+    ctx.redraw();
+    return true;
   }
+  function atWork(key, id) { return making && making[key] === String(id) && !offline() ? w('lgWorking') : null; }
 
   /* A slot row opens a sheet function, which is handed no element: the tapped row is the focused one, until a dialog
      takes the focus. Sheets in this file pass their own element. */
@@ -324,7 +333,7 @@ var Logins = (function (root) {
   function givePin(ctx, who, row) {
     if (busy) return;
     if (offline()) { K().toast(w('shOffline')); return; }
-    busy = true;
+    busy = true; making = { login: String(who.id) };
     var undo = working(row);
     setPinFor(ctx, who.id).then(function (pin) {
       if (over(ctx, undo)) openPin({ one: { id: who.id, name: who.name, role: who.role, pin: pin } });
@@ -392,9 +401,9 @@ var Logins = (function (root) {
      makes the login too where the server has none, and where only the answer is lost it gives a PIN in place of the one
      nobody has seen. Either way the answer can come seconds later, with another row of the sheet being pressed by then:
      what it draws waits for that press (kit.js afterPress). */
-  function rosterFlow(ctx, make, roster, people, row, title) {
+  function rosterFlow(ctx, make, roster, people, row, title, bus) {
     if (busy) return;
-    busy = true;
+    busy = true; making = bus ? { bus: String(bus.id), n: people.length } : { login: String(people[0].id) };
     var undo = working(row);
     writeLogins(ctx, make).then(function () { return root.Sync.registerRoster(roster); }).then(function (r) {
       return letGo(ctx, r).then(function (gone) { K().afterPress(function () {
@@ -535,7 +544,7 @@ var Logins = (function (root) {
       var people = need.map(function (x) { return { d: x.d, id: mintIdOf(x.d), role: crewRole(x.d), name: String(x.d.name || x.d.id), seat: w(x.seat) }; });
       var roster = people.map(function (a) { return { id: a.id, name: a.name, role: a.role }; }).concat(busHeld(ctx, bus));
       host = from;
-      rosterFlow(ctx, people, roster, people, row, w('lgBusT', [reg]));
+      rosterFlow(ctx, people, roster, people, row, w('lgBusT', [reg]), bus);
     });
     return null;
   }
@@ -863,7 +872,8 @@ var Logins = (function (root) {
           var u = loginOf(ctx, d);
           if (offline()) return action(ctx, d) ? offlineTitle() : null;
           return u && mayPin(ctx.role, u.role, u.id, selfId(ctx)) ? w('lgNewPin') : null;
-        } },
+        },
+        right: function (ctx, d) { return atWork('login', loginIdOf(d)); } },
       { cap: 'manageCrewLogins', order: 30, icon: 'person', sheet: 'lgRename', control: 'person-rename',
         args: function (ctx, d) { return { id: loginIdOf(d) }; },
         title: function (ctx, d) { var u = loginOf(ctx, d); return !offline() && u && mayRename(ctx.role, u.role) ? w('lgRename') : null; } },
@@ -876,10 +886,11 @@ var Logins = (function (root) {
     App.slot('busCrew', { cap: 'manageCrewLogins', order: 10, icon: 'key', sheet: 'lgBusPins', control: 'bus-makepins',
       args: function (ctx, bus) { return { busId: String(bus.id) }; },
       title: function (ctx, bus) {
-        var n = arriving(ctx) ? 0 : busNeeds(ctx, bus).length;
+        var n = atWork('bus', bus.id) ? making.n : arriving(ctx) ? 0 : busNeeds(ctx, bus).length;
         if (!n) return null;
         return offline() ? offlineTitle() : w('lgBusRow', [n]);
-      } });
+      },
+      right: function (ctx, bus) { return atWork('bus', bus.id); } });
   }
 
   var api = { freshPin: freshPin, mayPin: mayPin, mayRename: mayRename, mayDelete: mayDelete, addRoles: addRoles, isHeld: function () { return shown !== null; } };

@@ -608,6 +608,15 @@ check('form: Save writes through Insure, says it once, closes; offline it says i
     H.fill(H.topEl(), { 'in-num': 'TESTPOL-S2', 'in-exp': H.dayStr(300) });
     H.primary().click(); await H.sleep(400);
     out.offlineToast = H.toast();
+    H.reset('office');
+    await H.open('insForm', { busId: 'b2', mode: 'add' }); await H.sleep(100);
+    H.fill(H.topEl(), { 'in-num': 'TESTPOL-S3', 'in-exp': H.dayStr(300) });
+    H.change(H.q('#in-ins', H.topEl()), 'ins-t1');
+    var put = DB.put;
+    DB.put = function (s) { return s === 'meta' ? Promise.reject(new Error('the disk is full')) : put.apply(this, arguments); };
+    H.primary().click(); await H.sleep(400);
+    DB.put = put;
+    out.lostToast = H.toast(); out.lostOpen = !!Kit.sheet.top();
     return out;
   });
   assert.strictEqual(r.formatted, '12,34,567', 'Indian commas after leaving the box');
@@ -616,6 +625,7 @@ check('form: Save writes through Insure, says it once, closes; offline it says i
   assert.ok(r.rec && r.rec.premium === 1234567 && r.rec.number === 'TESTPOL-S1', JSON.stringify(r.rec));
   assert.ok(r.kicks >= 1, 'a sync turn is asked for');
   assert.ok(/phone/i.test(r.offlineToast), r.offlineToast);
+  assert.ok(/ZZ01 TA 0002: the policy is saved, its insurer is not/.test(r.lostToast) && !r.lostOpen, 'an insurer that could not be saved is said: ' + r.lostToast);
 });
 
 /* ---- a sync landing ---- */

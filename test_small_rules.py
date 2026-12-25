@@ -6,6 +6,7 @@ R2   a person changes their own PIN with the one they use now; a wrong one count
 R3   a report its driver took back is answered all the same by a job card made from it on a phone that had not heard.
 R4   a bus's own reading is put down by the owner alone, who says which number was wrong.
 R6b  the same new supplier typed on two phones is one supplier, and its bills go with it.
+     And a part deleted by hand stays deleted when a phone that has not heard of it writes it (25 Dec).
 
 Drives push() against a throwaway SQLite file and, where a sign-in is part of it, a real server on loopback on a
 port the OS picks. PINs are made up for the run and never printed.
@@ -211,6 +212,40 @@ for held, how in ((old, "on the copy from before it"), (was, "on the newest copy
 r = push(OWNER, rec("buses", dict(was[0], odometer=125000, odoFix={"at": 1}), base=was[1], touched=["odometer", "odoFix"]))
 check("a correction that does not say what was wrong is refused the same", why(r) == [MOVED], r)
 
+twice = lambda: dict(right(5120, 4900), odoFix={"was": 5120, "wasBefore": [WRONG], "svcWas": None, "at": stamp()})
+for first, how in ((False, "never came here"), (True, "came, and its answer did not")):
+    rid = "b-t%d" % first
+    old = bus(rid, lastServiceOdo=4000)
+    if first:
+        edit(OWNER, "buses", rid, right(WRONG, 5120), held=old)
+    r = edit(OWNER, "buses", rid, twice(), held=old)
+    check("corrected once more on a phone with no signal, where the first %s: the last one stands" % how,
+          landed(r) and reads(rid) == (4900, 4000), [r, reads(rid)])
+old = bus("b-t2")
+edit(SUP, "buses", "b-t2", {"odometer": 1250300})
+r = edit(OWNER, "buses", "b-t2", twice(), held=old)
+check("  ...and refused all the same when the bus has read something else since", why(r) == [MOVED] and reads("b-t2")[0] == 1250300, r)
+
+day = lambda n: 1766600000000 + n * 86400000
+served = lambda km, n: {"lastServiceOdo": km, "lastServiceDate": day(n), "odometer": km, "odometerAt": stamp()}
+high = dict(odometer=125000, lastServiceOdo=SVC, lastServiceDate=day(1))
+old = bus("b-s1", **high)
+r = edit(SUP, "buses", "b-s1", served(125400, 5))
+check("a last service written above anything the bus has read, and the supervisor's service after it: that one stands",
+      landed(r) and reads("b-s1") == (125400, 125400), [r, reads("b-s1")])
+r = push(SUP, rec("buses", dict(old[0], company="Test S")))
+check("  ...and the oldest app does not bring the wrong one back", landed(r) and reads("b-s1") == (125400, 125400), [r, reads("b-s1")])
+bus("b-s2", **high)
+r = edit(SUP, "buses", "b-s2", served(124000, 0))
+check("  ...a service of a day before it does not", landed(r) and reads("b-s2") == (125000, SVC), [r, reads("b-s2")])
+bus("b-s3", odometer=SVC, lastServiceOdo=SVC, lastServiceDate=day(1))
+r = edit(SUP, "buses", "b-s3", served(125400, 5))
+check("  ...nor one below a last service that the bus has read since: the higher one stands, as ever",
+      landed(r) and reads("b-s3") == (SVC, SVC), [r, reads("b-s3")])
+bus("b-s4", **high)
+r = edit(SUP, "buses", "b-s4", {"lastServiceOdo": 125000})
+check("  ...nor a lower reading alone, with no day of a service", landed(r) and reads("b-s4") == (125000, SVC), [r, reads("b-s4")])
+
 bus("b-5")
 before = row("buses", "b-5")[0]                       # as the oldest app still has it
 edit(OWNER, "buses", "b-5", right(WRONG, 125000, 124000, SVC))
@@ -400,6 +435,35 @@ r = push(STORE, rec("purchases", bill("g-4", supplier="Test Glass", vendorId="v-
 check("a supplier that was deleted, none, or one nobody has: the bill keeps what it says", landed(r) and [of("g-%d" % i) for i in (4, 5, 6, 7)] == ["v-r", None, 7, "v-nobody"], r)
 r = push(OWNER, rec("vendors", dict(row("vendors", "v-j")[0], sameAs="v-zz", name="Test Hoses", _deleted=False)))
 check("a phone does not say what a supplier was folded into", landed(r) and "sameAs" not in row("vendors", "v-j")[0], r)
+
+print("\nA part that was deleted, and a phone that has not heard of it")
+PART_GONE = "this part was deleted, so the change to it was not saved"
+
+
+def part(rid, **more):
+    d = dict({"id": rid, "name": "Test belt", "partNo": "SR-" + rid, "unit": "pc", "qty": 10, "minQty": 2, "unitCost": 500, "rack": "A1"}, **more)
+    assert landed(push(OWNER, rec("parts", d)))
+    return row("parts", rid)
+
+
+held = part("p-gone")
+check("the owner deletes it", landed(push(OWNER, rec("parts", dict(held[0], _deleted=True)))) and row("parts", "p-gone")[0]["_deleted"] is True)
+was = row("parts", "p-gone")
+r = push(STORE, rec("parts", dict(held[0], rack="B2")))
+check("another shelf typed on a phone that still has it: not taken, and said", why(r) == [PART_GONE] and row("parts", "p-gone") == was, r)
+at = stamp()
+r = push(STORE, rec("parts", dict(held[0], minQty=5, levelAt=at), upd=at, lines=1))
+check("a reorder level, the same", why(r) == [PART_GONE] and row("parts", "p-gone") == was, r)
+at = stamp()
+r = push(STORE, rec("ledger", {"id": "l-gone", "partId": "p-gone", "type": "out", "qty": 2, "at": at, "by": STORE["id"]}, upd=at, lines=1),
+         rec("parts", dict(held[0], qty=8), upd=at, lines=1))
+check("two handed out: the entry is kept, the part stays deleted", why(r) == [PART_GONE] and r["applied"] == 1 and row("parts", "p-gone") == was
+      and row("ledger", "l-gone")[0]["qty"] == 2, r)
+r = push(OWNER, rec("parts", dict(held[0], rack="B2")))
+check("nor does the owner's own phone bring it back unheard", why(r) == [PART_GONE] and row("parts", "p-gone") == was, r)
+r = push(OWNER, rec("parts", dict(was[0], _deleted=False)))
+check("one who says so does", landed(r) and not row("parts", "p-gone")[0].get("_deleted") and row("parts", "p-gone")[0]["rack"] == "A1", r)
+check("and then it is a part again", landed(push(STORE, rec("parts", dict(row("parts", "p-gone")[0], rack="C3")))) and row("parts", "p-gone")[0]["rack"] == "C3")
 
 print("\nR3. A report that was taken back, and a job card made from it on a phone that had not heard")
 DRIVER = {"id": "u-dr", "role": "driver", "name": "Test Driver"}

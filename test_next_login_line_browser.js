@@ -140,6 +140,22 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   const register = async (p) => { await p.evaluate(() => { App.sheet('staffLogins'); return true; }); await p.waitForSelector(sheet('staffLogins')); };
   const login = async (p, id) => { await press(p, sheet('staffLogins') + ' [data-act="lgStaffOpen"][data-args="' + id + '"]'); await p.waitForSelector(sheet('lgStaff')); };
   const dead = (p, sel) => p.evaluate((q) => { const e = document.querySelector(q); return e ? e.getAttribute('aria-disabled') === 'true' : null; }, sel);
+  /* WHAT THE ROWS OF A SHEET SAID WHILE THE SERVER WAS ASKED, each thing once, in turn. Looked at in the page itself every
+     50 ms: asked from out here, a busy machine looks when it is over. `make`, `new` and `bus` are "Make a PIN", "New PIN" and a
+     bus's row with "Working" on it, `asked` is a question or a PIN in front of the sheet, and `-` is nothing of all this. */
+  const looks = (p, name) => p.evaluate((q) => {
+    const rows = { make: 'person-makepin', new: 'person-signin', bus: 'bus-makepins' }, was = window.__looked = [];
+    clearInterval(window.__looks);
+    window.__looks = setInterval(window.__look = () => {
+      const at = document.querySelector('.k-dialog, .k-note, [data-sheet="pinOnce"]') ? 'asked' : Object.keys(rows).filter((k) => {
+        const r = document.querySelector(q + ' [data-control="' + rows[k] + '"]');
+        return r && /Working/.test(r.textContent);
+      })[0] || '-';
+      if (was[was.length - 1] !== at) was.push(at);
+    }, 50);
+    return true;
+  }, sheet(name));
+  const looked = (p) => p.evaluate(() => { window.__look(); clearInterval(window.__looks); return window.__looked.join(' '); });
   const free = (p, sel, ms) => until(async () => (await dead(p, sel)) === false, ms || 8000);
   const users = async (where) => (await s.py('c = S.db(); out["u"] = [list(r) for r in c.execute("SELECT id, name FROM users WHERE ' + where + '").fetchall()]; c.close()')).u;
   const scene = async (name, work) => {
@@ -389,27 +405,31 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       const shut = async () => { await p.evaluate(() => { while (Kit.sheet.top()) Kit.sheet.top().close(); return true; }); await until(async () => !(await p.$('.k-sheet')), 3000); };
       await shut();
 
-      await line(me, roster, 'slow 1');
+      await line(me, roster, 'held');
       await crew(p, 'person', 'seam-d6'); await press(p, one);
-      await until(async () => /Working/.test(await text(p, one)), 3000);
       await shut();
       await crew(p, 'person', 'seam-d2');
+      const other = await text(p, sheet('person') + ' [data-control="person-signin"]');
+      await s.py('S.TOLD[' + JSON.stringify(me + ' go') + '] = "yes"');
+      check('L5 ...and does not say that it is at work: it is somebody else\'s PIN that is being made', other === 'New PIN', other);
       const z = await shown(p), under = await text(p, sheet('person'));
       check('L5 somebody else\'s sheet opened while the answer is on its way stays theirs', await isPin("id = 'u-seam-d6'", z) && /^Line Driver Two\n/.test(under) && /Signs in as Line Driver Two/.test(under), under);
       await shut();
 
       await line(me, roster, 'hang');
       await crew(p, 'person', 'seam-d3');
-      const w2 = await hurried(p, async () => {
-        await press(p, one);
-        check('L5 a login is being made, and the row says so', await until(async () => /Working/.test(await text(p, one)), 3000), await top(p));
-        return asks(p, 'No answer came', 15000);
-      });
+      await looks(p, 'person');
+      const w2 = await hurried(p, async () => { await press(p, one); return asks(p, 'No answer came', 15000); }), m2 = await looked(p);
+      check('L5 a login is being made: the row that was pressed says so, and when the login is written and New PIN stands there, that one, until the answer', m2 === '- make new asked', m2);
       check('L5 the server hangs: the same is said', w2.startsWith(may('Line Conductor')) && !(await users("id = 'u-seam-d3'")).length, { w2, said: await said(p) });
       await line(me, roster, 'slow 1');
+      await looks(p, 'person');
       if (w2) await yes(p);
-      check('L5 Try again: the row that is there now says that it is at work', await until(async () => /Working/.test(await text(p, next)), 3000), await top(p));
-      const y = w2 && await shown(p);
+      const y = w2 && await shown(p), m3 = await looked(p);
+      check('L5 Try again: the row that is there now says that it is at work', /^asked (- )?new asked$/.test(m3), m3);
+      await p.evaluate(() => { Kit.sheet.top().close(); return true; });
+      await until(async () => !(await p.$(sheet('pinOnce'))), 3000);
+      check('L5 ...and no more when the PIN has been read', await until(async () => (await text(p, next)) === 'New PIN', 3000), await text(p, next));
       check('L5 Try again makes the login, and its PIN works', !!y && await isPin("id = 'u-seam-d3'", y), { shown: !!y, asked: await text(p, '.k-dialog'), said: await said(p), sheet: await top(p) });
       check('L5 nothing went wrong on the page', !quiet(p), quiet(p));
     }),
@@ -420,10 +440,14 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       await record('drivers', { id: 'seam-d4', name: 'Line Driver Four', crewRole: 'driver', status: 'active', busId: 'seam-b2', driverSlot: 1 });
       await record('drivers', { id: 'seam-d5', name: 'Line Conductor Five', crewRole: 'conductor', status: 'active', busId: 'seam-b2' });
       const p = await phone(me, pin, K.DESK), all = sheet('bus') + ' [data-control="bus-makepins"]', next = sheet('person') + ' [data-control="person-signin"]';
-      await line(me, roster, 'mute');
+      await line(me, roster, 'late');
       await crew(p, 'bus', 'seam-b2');
-      await press(p, all); await asks(p, 'Make PINs for 2 people'); await yes(p);
-      const w1 = await until(() => text(p, '.k-note'), 8000);
+      await press(p, all); await asks(p, 'Make PINs for 2 people'); await looks(p, 'bus'); await yes(p);
+      /* the two logins are written, and the pane is drawn for that */
+      await until(() => p.evaluate(() => ['u-seam-d4', 'u-seam-d5'].every((id) => (S.cache.users || []).some((u) => u.id === id))), 8000); await sleep(600);
+      await s.py('S.TOLD[' + JSON.stringify(me + ' let go') + '] = "yes"');
+      const w1 = await until(() => text(p, '.k-note'), 8000), m1 = await looked(p);
+      check('L6 a bus\'s logins are being made: its row says so until the answer, also when the logins are written', /^asked (- )?bus asked$/.test(m1), m1);
       check('L6 a bus\'s two logins are made and the answer with their PINs is lost: that is said, and what to do',
         w1 === 'No answer came\nThe PINs may be made, but nobody has seen them.\nOpen each person and press New PIN.' && (await users("id IN ('u-seam-d4', 'u-seam-d5')")).length === 2, { w1, said: await said(p) });
       check('L6 ...and the row that would do nothing now is gone from the pane', !(await p.$(all)) && /Line Driver Four/.test(await text(p, sheet('bus'))), await text(p, sheet('bus')));

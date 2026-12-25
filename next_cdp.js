@@ -225,6 +225,19 @@ function makePage(send, b, sessionId, ctx) {
     $$eval(sel, fn, arg) {
       return evaluate('(function () { var els = Array.prototype.slice.call(document.querySelectorAll(' + JSON.stringify(sel) + ')); return (' + fn + ')(els, ' + lit(arg) + '); })()');
     },
+    /* THE PACE OF A PERSON. The app gives nobody the second of two quick taps in one place when a sheet has closed on the
+       first (kit.js, tapAgain). A check that goes on to what stood under that sheet has seen it first, as a person has: that
+       takes longer than the half second the app waits for. click() asks before it presses, and so does a check that presses
+       with the mouse or the finger by itself. Answers whether it waited: the place is looked for again then. */
+    async look(x, y) {
+      const under = await evaluate((a) => {
+        const was = window.__pressed, t = document.elementFromPoint(a.x, a.y), inside = t && t.closest('.k-sheet, .k-scrim, .k-dialog, .dk-d');
+        window.__pressed = { x: a.x, y: a.y, inside };
+        return !!was && !!was.inside && was.inside !== inside && Math.abs(was.x - a.x) <= 40 && Math.abs(was.y - a.y) <= 40;
+      }, { x, y });
+      if (under) await sleep(600);
+      return under;
+    },
     async click(sel, o) {
       const end = Date.now() + ((o && o.timeout) || 30000);
       for (;;) {
@@ -241,6 +254,7 @@ function makePage(send, b, sessionId, ctx) {
           if (p && still >= 3) {
             /* the press lands on whatever is on top at that point; it must be the element or inside it, or this is not a click on it */
             const hit = await evaluate((a) => { const e = document.querySelector(a.s), t = document.elementFromPoint(a.x, a.y); return !!t && (e === t || e.contains(t)); }, { s: sel, x: p.x, y: p.y });
+            if (hit && await page.look(p.x, p.y)) continue;
             if (hit) {
               await S('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
               await S('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', buttons: 1, clickCount: 1 });
@@ -267,6 +281,11 @@ function makePage(send, b, sessionId, ctx) {
       const key = { key: name, code: name, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code };
       await S('Input.dispatchKeyEvent', Object.assign(name === 'Enter' ? { type: 'keyDown', text: '\r' } : { type: 'rawKeyDown' }, key));
       await S('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, key));
+    },
+    /* the space bar, held down until it is let go: a button clicks as it comes up */
+    space: {
+      down: () => S('Input.dispatchKeyEvent', { type: 'keyDown', text: ' ', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 }),
+      up: () => S('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 })
     },
     /* a box emptied as a person empties it: a click, its text selected, then Backspace as the keyboard sends it */
     async clear(sel, o) {
