@@ -20,6 +20,7 @@
  *       stands until its click, and the draw comes then.
  *   R6c (small rules) the Inbox is being scrolled, a report arrives and the finger comes down 200 ms later: the row under
  *       the finger opens. A page nobody touches draws what arrived at once, and one scrolled without a stop within 3 s.
+ *   R6d the Inbox opened for the first time, before all of it has been read: its list does not move when the counts come.
  *
  * The people work side by side, each on a device of their own, so the run is as long as the longest of them.
  *
@@ -558,6 +559,24 @@ S.report = report`;
 async function inbox(say, { person, s }) {
   await s.py(INBOX);
   const p = await person('u-sup', K.PHONE);
+  /* R6d. Its first opening: some of the kinds have been read by the page before, the others are read now. The list drawn
+     of the first ones, and the whole one, begin at the same height. In Hindi the buttons above it take two lines once
+     their numbers are in, and the list went down by 60 pixels, under a finger on its way to the first row. */
+  for (const lang of ['hi', 'en']) {
+    await p.evaluate((l) => { localStorage.setItem('nextLang', l); return true; }, lang);
+    await p.goto(ORIGIN + '/next/'); await K.synced(p); await p.evaluate(TOOLS);
+    await until(() => p.evaluate(() => !!(S.cache.jobcards || []).length), 8000);
+    await p.evaluate(() => window.__hold(Cache, 'load'));
+    await press(p, 'finger', '[data-act="tab"][data-args="inbox"]');
+    const at = () => p.evaluate(() => { const l = document.querySelector('[data-n4-list]'), n = Array.from(document.querySelectorAll('[data-act="n4Chip"] .k-chip-n')).map((e) => e.innerText.trim()).join('');
+      return { top: l && Math.round(l.getBoundingClientRect().top), rows: l ? l.querySelectorAll('[data-act="n4Item"]').length : 0, counted: /[0-9]/.test(n) }; });
+    await until(async () => (await at()).rows > 0, 8000);
+    const first = await at();
+    await land(p);
+    await until(async () => (await at()).counted, 8000);
+    const whole = await at();
+    say('R6d the first list of the Inbox, ' + (lang === 'hi' ? 'in Hindi' : 'in English') + ', stays at its height when the rest has been read', first.rows > 0 && !first.counted && whole.counted && first.top === whole.top, { first, whole });
+  }
   await press(p, 'finger', '[data-act="tab"][data-args="inbox"]');
   await until(() => p.evaluate(() => document.querySelectorAll('[data-act="n4Item"]').length >= 16), 10000);
   await p.evaluate(() => { window.__hit = []; document.addEventListener('click', (e) => { const r = e.target.closest('[data-act="n4Item"]'); if (r) window.__hit.push(r.getAttribute('data-args')); }, true); document.querySelector('.fr-screen').scrollTop = 200; return true; });

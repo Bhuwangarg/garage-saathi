@@ -375,11 +375,13 @@ var Kit = (function () {
     return '<div class="k-seg" role="tablist" data-i="' + on + '" style="--n:' + o.items.length + '"><span class="k-seg-thumb"></span>' + btns + '</div>';
   }
 
+  /* A count that is still being read is asked for as `count: undefined`: its place is kept, as wide as one figure, or the
+     buttons go to a second line when the counts come and everything under them moves down. */
   function chips(o) {
     return '<div class="k-chips" role="tablist">' + o.items.map(function (it) {
-      var sel = it.id === o.on;
+      var sel = it.id === o.on, known = it.count !== undefined && it.count !== null;
       return '<button type="button" role="tab" class="k-chip' + (sel ? ' on' : '') + '" aria-selected="' + sel + '" data-act="' + esc(o.id) + '" data-args="' + esc(it.id) + '">' +
-        esc(it.label) + (it.count !== undefined && it.count !== null ? ' <span class="k-chip-n">' + esc(it.count) + '</span>' : '') + '</button>';
+        esc(it.label) + (known ? ' <span class="k-chip-n">' + esc(it.count) + '</span>' : 'count' in it ? ' <span class="k-chip-n" aria-hidden="true">\u2007</span>' : '') + '</button>';
     }).join('') + '</div>';
   }
 
