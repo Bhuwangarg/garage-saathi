@@ -520,7 +520,9 @@ check('ticks on the duty board, made with the mouse, hold the move until the per
  * was open". Held here from the moment the update is asked for until 5 s after Chrome says that the new worker is active,
  * so that it takes over, asks, and gives up inside the hold; the check reads the worker's own record of when it took over
  * and says so if not. The hold is ended by a cookie, which a page whose main thread is held still reads. Ten seconds
- * and no more were too few where the install alone took them (25 Dec, beside other suites on GitHub). */
+ * and no more were too few where the install alone took them (25 Dec, beside other suites on GitHub). And the person
+ * touches the page as the hold ends: it moves itself 15 s after the last touch, and where the install took that long
+ * it did so at once, which read here as a reload by the worker (the same day, the same place). */
 check('a page whose main thread is held when the new worker takes over is not reloaded by the worker: it moves itself, and says nothing about an update while it was open', async () => {
   await deploy(A);
   const t = await device('busy');
@@ -546,7 +548,8 @@ check('a page whose main thread is held when the new worker takes over is not re
   assert(await until(() => was.size > 0, 10000), 'Chrome does not name the worker that is there');
   begun = true;
   const hold = await t.eval('navigator.serviceWorker.getRegistration().then(function(r){ var from = Date.now(); r.update().catch(function(){});'
-    + ' setTimeout(function(){ var e = Date.now() + 90000; while (Date.now() < e && document.cookie.indexOf("v2letgo=1") < 0) {} window.__held = { from: from, to: Date.now() }; }, 0); return from; })');
+    + ' setTimeout(function(){ var e = Date.now() + 90000; while (Date.now() < e && document.cookie.indexOf("v2letgo=1") < 0) {} window.__held = { from: from, to: Date.now() }; window.dispatchEvent(new Event("pointerdown")); }, 0);'
+    + ' return from; })');
   if (await until(() => active, 80000)) await sleep(5000);    // if not, the asserts below say so
   await t.send('Network.setCookie', { name: 'v2letgo', value: '1', url: t.origin });
   chrome.listeners.delete(hears);
