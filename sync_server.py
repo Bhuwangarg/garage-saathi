@@ -2953,9 +2953,11 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
         return _guard_users(rid, data, actor, old, c)
 
     if store == "meta":
-        # `garage` is the shared settings row. Anything else in this store is a
-        # device's own bookkeeping (the seed flag) and has no business travelling
-        # between phones.
+        # `garage` is the shared settings row, and `away:` starts an Inbox row that was
+        # put away. Anything else in this store is a device's own bookkeeping (the seed
+        # flag) and has no business travelling between phones.
+        if rid.startswith(_AWAY):
+            return _guard_away(rid, data, actor, old)
         if rid != "garage":
             return "only the garage settings are shared"
         # The insurer list and the policy links (insurance-claim-mail-contract.md
@@ -3241,6 +3243,76 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
 
     return None
 
+
+
+# AN INBOX ROW PUT AWAY FOR SEVEN DAYS (contract 4.4, `meta`; docs/v2/plan/saathi-next-follow-up-ui.md section 2). A row of
+# `meta` keyed `away:` and the Inbox row's id. It takes that row off the Inbox of everybody who has one, and out of every
+# count, so a gate check that waits and a driver's report are never one, whatever a phone sends.
+_AWAY = "away:"
+_AWAY_NEVER = ("gateDecide", "unsafe")
+# The kinds it may be, and what the change log calls the ids in such a row's own (None: one that would tell nobody
+# anything).
+_AWAY_KINDS = {
+    "stock": (None, "partId"), "outsideUnit": ("passId",), "pilferage": ("userId",), "breakdown": ("busId",),
+    "challan": ("regNo",), "oldBill": ("billId",), "busPaper": ("busId", "type"), "crewPaper": ("crewId", "type"),
+    "verifyJob": ("jobId",), "seat": ("busId",),
+}
+AWAY_MS = 7 * 86400000
+AWAY_SENT_MS = 8 * 86400000              # and a day after that no phone is sent it any more (redact_for)
+_AWAY_TAPS = 10
+
+
+def _away_key(row):
+    """The key an Inbox row is put away under (next/screens/inbox.js awayKey): `_` for what no record id may have, and cut."""
+    return _UNSAFE_ID.sub("_", _AWAY + row)[:190]
+
+
+def _away_tap(data):
+    """The press this save is: a new random text for each, so that one press sent twice is known for one."""
+    return str(data.get("tap") or "")[:60]
+
+
+def _tap_known(data, stored):
+    """Whether the stored row has had this press: its answer was lost, or an older copy of the row comes again."""
+    taps = stored.get("taps")
+    return isinstance(taps, list) and _away_tap(data) in taps
+
+
+def _guard_away(rid, data, actor, old):
+    """A row put away, or brought back. What it is about is read from its key, and who, when and until when are the
+    server's. A press the row has had changes nothing, or the seven days would start again each time an answer is lost."""
+    kind, _, thing = rid[len(_AWAY):].partition(":")
+    if kind in _AWAY_NEVER:
+        return "a gate check or a driver's report cannot be put away"
+    if kind not in _AWAY_KINDS or not thing:
+        return "only the garage settings are shared"
+    if data.get("_deleted"):
+        return "an Inbox row is brought back, not deleted"
+    if _tap_known(data, old):
+        data.clear()
+        data.update(old)
+        return None
+    now, tap, row, was = now_ms(), _away_tap(data), data.get("row"), data.get("was")
+    away = data.get("state") == "away"
+    built = {k: data[k] for k in _META if k in data}
+    built.update(
+        key=rid, kind=kind, state="away" if away else "back", tap=tap, at=now, by=actor["id"],
+        row=row[:400] if isinstance(row, str) and _away_key(row) == rid else rid[len(_AWAY):],
+        was=[_number(v) or 0 for v in was[:3]] if isinstance(was, list) else [],
+        taps=(_as_list(old.get("taps")) + ([tap] if tap else []))[-_AWAY_TAPS:],
+        # Brought back, it says still until when it was to be away: that is no change anybody made.
+        until=now + AWAY_MS if away or not _whole(old.get("until")) else old["until"])
+    data.clear()
+    data.update(built)
+    return None
+
+
+def _away_about(d):
+    """What a row put away is about, for the change log: the ids in it by name, then its kind."""
+    kind, _, thing = str(d.get("row") or "").partition(":")
+    names = _AWAY_KINDS.get(kind) or (None,)
+    said = zip(names, thing.split("/", len(names) - 1))
+    return dict({name: text[:80] for name, text in said if name and text}, kind=kind)
 
 
 # ----------------------------- gate check ----------------------------------
@@ -6538,6 +6610,8 @@ def _sent_again(store, data, stored, seen, actor):
                 and data.get("decision") in (last, stored.get("decision"))):
             aside += ("status", "decision")
         return _same_except(stored, data, aside)
+    if store == "meta" and str(stored.get("key")).startswith(_AWAY):    # whoever wrote it since: the press has had its say
+        return _tap_known(data, stored) and not data.get("_deleted")
     if stored.get("_by") != actor["id"]:
         return False
     if store == "gatechecks":
@@ -6981,6 +7055,15 @@ def _cl_reworks(card):
     return dict({k: v for k, v in card.items() if k != "reworks"}, **({"reworks": why} if why else {}))
 
 
+def _cl_away(d):
+    """An Inbox row put away as the log reads it: away or back, and until when. What it is about is in the line's `about`."""
+    return {k: d[k] for k in ("state", "until") if k in d} if str(d.get("key")).startswith(_AWAY) else d
+
+
+# The stores whose records the log reads in a shorter form.
+_CL_READ = {"jobcards": _cl_reworks, "meta": _cl_away}
+
+
 def changelog_entry(existing, data, store=None):
     """(action, fields) for one accepted write, or None when nothing a person would call a change moved.
 
@@ -6990,8 +7073,8 @@ def changelog_entry(existing, data, store=None):
     if not isinstance(data, dict):
         return None
     old = existing if isinstance(existing, dict) else None
-    if store == "jobcards":
-        old, data = old and _cl_reworks(old), _cl_reworks(data)
+    if store in _CL_READ:
+        old, data = old and _CL_READ[store](old), _CL_READ[store](data)
     if data.get("_deleted") and (old is None or old.get("_deleted")):
         return None                     # gone before anybody else saw it, or gone already
     named = lambda d: set(k for k in d if k not in _CL_SKIP_KEYS and not str(k).startswith("_"))
@@ -7017,6 +7100,8 @@ def changelog_entry(existing, data, store=None):
 
 
 def _cl_about(store, existing, data):
+    if store == "meta" and str(data.get("key")).startswith(_AWAY):
+        return _away_about(data)
     out, old = {}, existing if isinstance(existing, dict) else {}
     for k in _CL_ABOUT.get(store, ("name", "regNo")):
         v = data.get(k)
@@ -7417,6 +7502,10 @@ def push(records, actor=None):
                 continue
             if paired and said:
                 touched = _still_new(touched, said, heard, actor["id"], base)
+            # A press on an Inbox row says all of it at once. "Put away" on a copy that said so before, its seven days over,
+            # names no `state`, and a colleague's "Bring back" that this phone had not heard of stood against it.
+            if paired and store == "meta" and rid.startswith(_AWAY) and "tap" in touched:
+                touched = list(data)
             old_copy = (paired and base < (row[0] or 0)
                         and not (said and _as_it_sent(heard, actor["id"], said, row[0])))
             # Whether the phone gets the stored row from its next pull as it is, that row being newer than the copy it
@@ -8171,6 +8260,13 @@ def redact_for(actor, rec):
         return rec
     if not isinstance(d, dict):
         return rec
+    # An Inbox row put away (_guard_away): its id can name a person, so it goes to the two roles with that Inbox, and to
+    # nobody once it is over. None is ever deleted, and a new phone would be sent every one there was. pull() leaves them
+    # out of its query too.
+    if st == "meta" and (rec.get("id") or d.get("key") or "garage") != "garage":
+        at = d.get("at")
+        if role not in MANAGER_ROLES or not isinstance(at, (int, float)) or at < now_ms() - AWAY_SENT_MS:
+            return None
     # The garage settings row is read by every login for the geofence and the
     # late cutoff, and carried the labour rate and the daily revenue with it. The
     # money fields come out for the roles whose screens never price anything —
@@ -8359,7 +8455,12 @@ def pull(since, limit=None, actor=None, only=None, defer=None):
             own_sql.append(" AND (store<>? OR %s)" % _frag)
             own_params.append(_st)
             own_params.extend(_args)
-        plain_gap = gap              # the store filter alone; see the fallback below
+        # The Inbox rows put away that redact_for would throw away: every phone's pull read each of them. By the row's own
+        # columns, so nothing in a record can make this fail. Its stamp is never before its `at`.
+        if actor:
+            gap += " AND (store<>'meta' OR id='garage'%s)" % (
+                " OR updatedAt>=%d" % (now_ms() - AWAY_SENT_MS) if actor.get("role") in MANAGER_ROLES else "")
+        plain_gap = gap              # without what reads a record's fields; see the fallback below
         gap += "".join(own_sql)
         # One list of bound values for the gap, in the order the placeholders
         # appear. `skip` stays the store-name list, because the two queries below

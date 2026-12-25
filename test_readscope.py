@@ -92,6 +92,15 @@ check("every role named anywhere in the matrix is a real role",
       not sorted({r for st in STORES for r in P.read_roles(st)} - set(ROLES)))
 
 
+def seed_id(store):
+    """The id a store's shared row has here. In `meta` one row alone is everybody's, the garage's settings: an Inbox row
+    put away lies beside it and is the two managers' (saathi-next-follow-up-ui.md section 2)."""
+    return "garage" if store == "meta" else "seed-" + store
+
+
+AWAY = "away:pilferage:u-nobody"
+
+
 def rec(store, rid, **extra):
     data = dict({"id": rid, "at": now, "updatedAt": now}, **extra)
     return {"store": store, "id": rid, "data": data, "updatedAt": now, "rev": 1}
@@ -108,7 +117,7 @@ for role in ROLES:
         allowed = role in P.read_roles(st)
         # A record belonging to SOMEBODY ELSE, so an own-rows store is judged on
         # the store rule and not accidentally on ownership.
-        other = rec(st, "r-" + st, userId="u-nobody", _createdBy="u-nobody",
+        other = rec(st, "garage" if st == "meta" else "r-" + st, userId="u-nobody", _createdBy="u-nobody",
                     driverId="d-nobody", busId="bus-nobody")
         got = S.redact_for(actor, other) is not None
         if not allowed:
@@ -151,10 +160,11 @@ print("\nEnd to end: the received set EQUALS the entitled set after a full drain
 c = S.db()
 rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
 for st in STORES:
-    rev = S._upsert_record(c, st, "seed-" + st,
-                           {"id": "seed-" + st, "at": now, "updatedAt": now,
+    rev = S._upsert_record(c, st, seed_id(st),
+                           {"id": seed_id(st), "at": now, "updatedAt": now,
                             "userId": "u-nobody", "_createdBy": "u-nobody",
                             "driverId": "d-nobody", "busId": "bus-nobody"}, now, rev)
+rev = S._upsert_record(c, "meta", AWAY, {"key": AWAY, "state": "away", "at": now, "updatedAt": now}, now, rev)
 # One own row per role per own-rows store, so the equality below is a real test
 # of the SQL predicate and not of an empty set.
 for role in ROLES:
@@ -234,7 +244,9 @@ def entitled(actor):
         if restricted:
             want.add((st, "own-%s-%s" % (st, role)))
             continue          # every seeded row above belongs to somebody else
-        want.add((st, "seed-" + st))
+        want.add((st, seed_id(st)))
+        if st == "meta" and role in ("owner", "supervisor"):
+            want.add((st, AWAY))
         if field:
             want |= {(st, "own-%s-%s" % (st, r)) for r in ROLES}
         # A role this membership store does not narrow is owed every member's
