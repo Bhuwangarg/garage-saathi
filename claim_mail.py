@@ -31,7 +31,6 @@ import email.generator
 import io
 import hashlib
 import json
-import math
 import os
 import re
 import smtplib
@@ -137,7 +136,8 @@ def norm_name(name):
 
 
 def _num(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    """A number, and where it stands for a time one that has a date: past the year 9999 the calendar raises."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 2.5e14
 
 
 def day_ms(v):
