@@ -24,7 +24,10 @@
  * Attention's Ask (a server AI call); meLang and meTheme (the sweep switches the language itself, once), mePinSave
  * with a PIN typed (with nothing typed it is pressed once, to see where its note lands: it writes nothing),
  * meCheckSave, meSend, meSignOut (pressed once, at the very end). Round 8: peNewPin (asks, then makes a PIN on the
- * server), pePinDone, peRenameSave, jobMoveSave, ftScrap (asks, then writes), ftSaveFitMany, ftSaveAdd. */
+ * server), pePinDone, peRenameSave, jobMoveSave, ftScrap (asks, then writes), ftSaveFitMany, ftSaveAdd. Insurance (14 Dec
+ * 2026): on the policy sheet and in the walk (data-po) poSaveNext, poRenewSave, poSave, poOffSave, poOffSaveNext,
+ * poHandMark, poHandClear, poBackOn; on the claim sheet (data-pc) pcStepSave, pcFollowAdd, pcSettle, pcRejectSave,
+ * pcWithdrawSave, pcReopen, pcNotClaimSave, pcSuggestSave, pcSuggestDrop, pcClaimIt (the last two write at once). */
 'use strict';
 
 const OWN = 'owner', SUP = 'supervisor', CRM = 'crewmanager', OFF = 'office', STO = 'store', MEC = 'mechanic';
@@ -118,6 +121,35 @@ const SCREENS = [
         { name: 'link its GPS', press: ['[data-act="busLinkGps"]'], sheet: true },                           // :1196
         { name: 'a job from a report', press: ['[data-act="busMakeJob"]'], sheet: true },                    // :1429
       ] },
+  ] },
+
+  /* ---------------- Policies and the policy sheet (policies.js, ui/policy.js) ---------------- */
+  // The office too: it keeps the policies (insurance-tracker-owner-answers.md 2, 15 Dec 2026; caps.js `insurance`).
+  { id: 'policies', roles: [OWN, SUP, OFF], shot: 'policies', places: () => {
+    const out = [];
+    for (const sec of ['expired', 'none', 'soon', 'insured', 'offroad']) {                                   // the tiles; one at 0 goes nowhere
+      out.push({ name: 'tile ' + sec, press: ['[data-act="poCount"][data-po-sec="' + sec + '"]:not([aria-disabled="true"])'] });
+    }
+    out.push(
+      { name: 'its search', press: [], type: find('the policies\' search', '[data-po-find]', BUS, 'button.v2row.po-row[data-po-bus]') },
+      { name: 'its search, one bus', press: [], type: find('the policies\' search', '[data-po-find]', ONE_BUS, 'button.v2row.po-row[data-po-bus]') },
+      // The register's first row is a lapsed policy (there is a paper to renew or correct); the first under "No policy on
+      // record" has none, and its sheet offers Add.
+      { name: 'a bus\'s policy', press: ['button.v2row.po-row[data-po-bus]'], sheet: true, shot: 'sheet-policy',
+        inner: [
+          { name: 'renew', press: ['[data-po="poRenew"]'], sheet: true },
+          { name: 'correct', press: ['[data-po="poCorrect"]'], sheet: true },
+        ] },
+      { name: 'a bus with no policy', press: ['h2.po-sec[data-po-sec="none"] ~ button.v2row.po-row[data-po-bus]'], sheet: true,
+        inner: [{ name: 'add', press: ['[data-po="poAdd"]'], sheet: true }] },
+      { name: 'fill in policies', press: ['[data-act="poFill"]'], ready: '.po-walk', back: '[data-act="poStop"]', shot: 'policies-walk',
+        then: [{ name: 'not on the road', press: ['[data-act="poOffBtn"]'] }] });                              // a panel in the page
+    return out;
+  } },
+
+  /* ---------------- Claims (claims.js; the sheet is ui/claims.js) ---------------- */
+  { id: 'claims', roles: [OWN, SUP], shot: 'claims', places: () => [
+    { name: 'a claim', press: ['button.v2row[data-cs-open]'], sheet: true, shot: 'sheet-claim' },
   ] },
 
   /* ---------------- Store (store.js) ---------------- */

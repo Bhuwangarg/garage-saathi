@@ -50,7 +50,7 @@ let _dbGen = 0;
  * started again at 1 would throw VersionError on exactly the devices doing the
  * testing. Contract §5 says 28 -> 29 for the same reason. A fresh device creates
  * every store in one upgrade either way, so the higher number costs nothing. */
-const DB_VERSION = 30;  // v30 adds claims (insurance claims, one per accident incident); v29 adds nightlist (tonight's running list) and outboxbase (device-local, never synced); v28 adds crewnotes; v27 adds digest; v26 adds coachai; v25 adds reportai; v24 adds coreai; v23 adds gateai; v22 adds rbaliasai; v21 adds rbreviewai; v20 adds itslookup; v19 adds rbalias; v18 adds the redPro stores; v17 adds gatechecks; v16 adds dutylog (dated crew seat changes); v12 adds the usage store (daily per-person feature counters) — onupgradeneeded creates any missing
+const DB_VERSION = 31;  // v31 adds policies (insurance policy terms and per-bus marks) and claimnotes (claim follow-ups, append-only); v30 adds claims (insurance claims, one per accident incident); v29 adds nightlist (tonight's running list) and outboxbase (device-local, never synced); v28 adds crewnotes; v27 adds digest; v26 adds coachai; v25 adds reportai; v24 adds coreai; v23 adds gateai; v22 adds rbaliasai; v21 adds rbreviewai; v20 adds itslookup; v19 adds rbalias; v18 adds the redPro stores; v17 adds gatechecks; v16 adds dutylog (dated crew seat changes); v12 adds the usage store (daily per-person feature counters) — onupgradeneeded creates any missing
 
 const STORES = {
   users: 'id',
@@ -127,6 +127,12 @@ const STORES = {
                         //   the draft (busId, accidentAt, place, note, photos[], attach{}), "told another way",
                         //   the insurer's claim number, and the sent* record the SERVER alone writes after the
                         //   mail server accepts. Owner and supervisor only. New store, so v1 never has it.
+  policies: 'id',      // insurance-tracker-contract.md §4.1: one record per bus per policy term, 'po-<busId>-<expiry>'
+                        //   (number, start, expiry, premium, idv, cover, pdf [at most one link]), and the two
+                        //   marks 'off-<busId>' (not on the road) and 'hand-<busId>' (renewal in hand). A term is
+                        //   never deleted but as a correction's tombstone (correctedTo). The insurance logins only.
+  claimnotes: 'id',    // insurance-tracker-contract.md §4.2: a claim's follow-ups, 'cn-<device id>', one record each,
+                        //   append-only (never edited, never deleted). Owner and supervisor only.
   outboxbase: 'key',   // DEVICE-LOCAL, never synced: what a pending change is measured against.
                         // Deliberately absent from sync.js's STORES, so markDirty() returns
                         // early for it exactly as it does for meta.seeded.
@@ -176,30 +182,42 @@ function openDB() {
 
 /* A connection to the database of this name, created at this app's version and with every store if it is new. The
  * open copy's connection is openDB()'s; this is also how a copy that is NOT open is reached (another person's, for
- * the move to per-person copies and the clean-up of a copy at sign-out), on a connection of its own, closed after. */
+ * the move to per-person copies and the clean-up of a copy at sign-out), on a connection of its own, closed after.
+ *
+ * A VERSION THAT IS TAKEN BACK. A later build that adds a store gives the database a higher number, and a browser
+ * refuses to open a database at a lower one than it has (VersionError). Put this build back after such a one and every
+ * device that had run it would come up with no copy at all: nothing to read, nowhere to save. An upgrade here only ever
+ * ADDS stores, so what the later build left holds everything this one asks for, and it is opened as it stands, at the
+ * number it has: the later build finds its own store and number again when it returns. */
 function openNamed(name) {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(name, DB_VERSION);
     let done = false;
-    req.onupgradeneeded = (e) => {
-      const db = e.target.result;
-      for (const [store, keyPath] of Object.entries(STORES)) {
-        if (!db.objectStoreNames.contains(store)) {
-          db.createObjectStore(store, { keyPath });
+    const open = (version) => {
+      const req = version ? indexedDB.open(name, version) : indexedDB.open(name);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        for (const [store, keyPath] of Object.entries(STORES)) {
+          if (!db.objectStoreNames.contains(store)) {
+            db.createObjectStore(store, { keyPath });
+          }
         }
-      }
+      };
+      // Another connection is holding the old version open. Say so and fail the
+      // promise rather than hanging: a caller that sees an error can retry or
+      // degrade, but one that is never called back can do nothing at all.
+      req.onblocked = () => {
+        console.warn('IndexedDB upgrade blocked — another tab has Garage Saathi open. Close it.');
+        setTimeout(() => {
+          if (!done) reject(new Error('database upgrade blocked by another tab'));
+        }, 3000);
+      };
+      req.onsuccess = () => { done = true; resolve(req.result); };
+      req.onerror = () => {
+        if (version && req.error && req.error.name === 'VersionError') { open(0); return; }
+        done = true; reject(req.error);
+      };
     };
-    // Another connection is holding the old version open. Say so and fail the
-    // promise rather than hanging: a caller that sees an error can retry or
-    // degrade, but one that is never called back can do nothing at all.
-    req.onblocked = () => {
-      console.warn('IndexedDB upgrade blocked — another tab has Garage Saathi open. Close it.');
-      setTimeout(() => {
-        if (!done) reject(new Error('database upgrade blocked by another tab'));
-      }, 3000);
-    };
-    req.onsuccess = () => { done = true; resolve(req.result); };
-    req.onerror = () => { done = true; reject(req.error); };
+    open(DB_VERSION);
   });
 }
 
@@ -305,6 +323,12 @@ const R_FIELDS = {
   breakdowns: [],
   vendors:    [],
   purchases:  [],
+  /* Nor of these (23 Dec 2026). The server's own stamps on a policy or a claim read as a correction, so judged whole an
+   * OLDER save won: a premium typed with no signal took the owner's later one and the document off a policy, an estimate
+   * went back from 1,20,000 to 95,000, and a policy linked to its insurer put the garage's day rate back. */
+  policies:   [],
+  claims:     [],
+  meta:       [],
 };
 /* A field whose JSON is longer than this is not something one person typed --
  * gatechecks.items carries an item's photos, a card can carry an upload that
@@ -388,7 +412,11 @@ function _baseRow(store, id, row) {
     if (v === undefined || _NEVER_NAMED.has(k)) continue;      // absent is itself a base: see _namesOf
     if (v !== null && (typeof v === 'object' || typeof v === 'string')) {
       const j = _canon(v);
-      if (j.length > BASE_MAX_BYTES) { (out.hashed = out.hashed || {})[k] = { h: _hash53(j), n: j.length }; continue; }
+      if (j.length > BASE_MAX_BYTES) {
+        const big = (out.hashed = out.hashed || {})[k] = { h: _hash53(j), n: j.length };
+        if (store === 'buses' && k === 'docs') big.p = _papersOf(v).map(_paperPrint);     // each paper by itself: _papersNamed
+        continue;
+      }
     }
     out.base[k] = v;
   }
@@ -401,11 +429,16 @@ function _baseRow(store, id, row) {
 function _namesOf(snap, row) {
   const base = snap.base || {}, hashed = snap.hashed || {};
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  /* A record made here that has not gone yet: a field with nothing in it was typed by nobody. The same record may be on
+   * the server already, made on another phone -- a policy's id is its bus and its last day -- and a document put on it
+   * before that copy had come took its premium off for everybody. */
+  const made = snap.baseAt === 0 && !Object.keys(base).length && !Object.keys(hashed).length;
   const seen = new Set(), names = [];
   const look = (k) => {
     if (seen.has(k) || _NEVER_NAMED.has(k)) return;
     seen.add(k);
     const v = own(row, k) ? row[k] : undefined;
+    if (made && _nothing(v)) return;
     if (own(hashed, k)) { if (!_sameHashed(hashed[k], v)) names.push(k); return; }
     const was = own(base, k);
     if (was !== (v !== undefined) || (was && _canon(base[k]) !== _canon(v))) names.push(k);
@@ -415,6 +448,7 @@ function _namesOf(snap, row) {
   Object.keys(hashed).forEach(look);
   return names.sort();
 }
+const _nothing = (v) => v === undefined || v === null || v === '' || (typeof v === 'object' && !Object.keys(v).length);
 // What touched() names against a snapshot of either kind, or [] for one that cannot say (none, or an earlier build's
 // `unbounded`): every field that differs from it, and every field a sending with no answer yet has named (below).
 function _namesFrom(store, snap, row) {
@@ -434,7 +468,8 @@ function _namesFrom(store, snap, row) {
  *   sent: { last: [page, no],      the last sending of this change: which opening of the app, and its number there
  *           over: { page: no },    the last one of each page that has sent it
  *           f: { field: { a, w, v } } }   a: the first sending that named the field; w: the first of the run that carried
- *                                  the value it had in the last one; v: that value's hash and length, null for none
+ *                                  the value it had in the last one; v: that value's hash and length, null for none.
+ *                                  And for a bus's `docs`, p: every paper they named (_papersNamed)
  *
  * A name that is kept says "this may have changed", which only the server can settle, so the push says it all: `was`,
  * the sending that first carried a field's present value, and `back`, for one that is back at the snapshot's value, the
@@ -456,10 +491,37 @@ function _unheard(sent, news) {
   const heard = news.heard || {}, left = news.left || [], f = {}, over = {};
   Object.keys(sent.f).forEach((k) => {
     const s = sent.f[k];
-    if (left.indexOf(k) < 0 && !_hasHeard(heard, s.w)) f[k] = _hasHeard(heard, s.a) ? { a: [s.w[0], (heard[s.w[0]] || 0) + 1], w: s.w, v: s.v } : s;
+    if (left.indexOf(k) < 0 && !_hasHeard(heard, s.w)) f[k] = _hasHeard(heard, s.a) ? Object.assign({}, s, { a: [s.w[0], (heard[s.w[0]] || 0) + 1] }) : s;
   });
   Object.keys(sent.over).forEach((p) => { if (!_hasHeard(heard, [p, sent.over[p]])) over[p] = sent.over[p]; });
   return Object.keys(f).length || Object.keys(over).length ? { last: sent.last, over: over, f: f } : undefined;
+}
+/* WHICH OF A BUS'S PAPERS A CHANGE NAMES (contract 4.7, `papers`): `docs` is one field and holds six or more papers, and
+ * two people put different ones right. Named as a whole, the later push carried its old copy of the other's paper home:
+ * the server joins the list paper by paper, the one coming in winning, and an expiry day corrected at the desk went back
+ * to the wrong one behind a phone that had entered another paper with no signal. So the push says which: [[type,
+ * number]], every paper that is not, as it stands, in the copy this change started from -- changed, added, or marked
+ * removed -- and every one a sending with no answer has named. A pull puts back the same ones (v2/pullapply.js putBack).
+ * null where nobody can say: a list held as a hash, or a sending, of an earlier build. The whole list is meant then. */
+function _papersNamed(snap, docs) {
+  const sent = snap.sent ? snap.sent.f.docs : null, big = snap.hashed ? snap.hashed.docs : null;
+  if (!snap.whole || (big && !big.p) || (sent && !sent.p)) return null;
+  const had = new Set(big ? big.p : _papersOf(snap.base.docs).map(_paperPrint)), named = new Set(), out = [];
+  const name = (type, number) => {
+    const p = [type === undefined ? null : type, number === undefined ? null : number], k = JSON.stringify(p);
+    if (!named.has(k)) { named.add(k); out.push(p); }
+  };
+  (sent ? sent.p : []).forEach((p) => name(p[0], p[1]));
+  _papersOf(docs).forEach((d) => { if (!had.has(_paperPrint(d))) name(d.type, d.number); });
+  return out;
+}
+const _papersOf = (list) => (Array.isArray(list) ? list : []).filter((d) => d && typeof d === 'object' && !Array.isArray(d));
+/* A paper as a short print, whatever order its fields are in. What it holds as null it does not have: a page that writes a
+ * paper back as it read it has not changed it. */
+function _paperPrint(d) {
+  const has = {};
+  Object.keys(d).forEach((k) => { if (d[k] !== null && d[k] !== undefined) has[k] = d[k]; });
+  return _printOf(has).join(':');
 }
 /* How a record goes out as the sending `id` ([page, no]): what is said beside it, and the snapshot to keep for it, null
  * when it is as it is. Nothing changed since the last sending: it is that one again, under its own number.
@@ -475,6 +537,7 @@ function _sendAs(snap, rec, id) {
   const plain = _namesOf(snap, data);
   const names = [...new Set(plain.concat(Object.keys(was)))].sort();
   const made = snap.baseAt === 0 && !snap.sent && !Object.keys(snap.base).length && !snap.hashed;
+  const papers = rec.store === 'buses' && names.indexOf('docs') >= 0 ? _papersNamed(snap, data.docs) : null;
   let as = id, f = was, row = null;
   if (snap.sent && names.every((k) => has(was, k) && _samePrint(was[k].v, _printOf(data[k])))) as = snap.sent.last;
   else {
@@ -483,6 +546,7 @@ function _sendAs(snap, rec, id) {
       const v = _printOf(data[k]), s = has(was, k) ? was[k] : null;
       f[k] = { a: s ? s.a : id, w: s && _samePrint(s.v, v) ? s.w : id, v: v };
     });
+    if (papers) f.docs.p = papers;
     const over = Object.assign({}, snap.sent ? snap.sent.over : {});
     over[id[0]] = id[1];
     row = Object.assign(made ? _baseRow(rec.store, rec.id, Object.assign({}, data, { updatedAt: 0 })) : Object.assign({}, snap),
@@ -498,7 +562,9 @@ function _sendAs(snap, rec, id) {
   if (Object.keys(first).length) say.was = first;
   if (Object.keys(back).length) say.back = back;
   if (over.length) say.over = over;
-  return { said: { base: snap.baseAt, touched: names, sending: say }, row: row };
+  const said = { base: snap.baseAt, touched: names, sending: say };
+  if (papers) said.papers = papers;
+  return { said: said, row: row };
 }
 
 /* WHICH SNAPSHOT A SAVE KEEPS: the copy a change still owed started from, and no other (D2, third revision).
@@ -1071,7 +1137,8 @@ const DB = {
    * snapshot is of a whole copy whose stamp is known; and, as `_sent`, what the
    * sendings with no answer said of a field: `a`, the first that named it; `w`, the
    * first that carried the value it has here, if one did; and `back`, whether that
-   * is the base's (v2/pullapply.js stillOurs asks the arriving copy about them). */
+   * is the base's (v2/pullapply.js stillOurs asks the arriving copy about them).
+   * And for a bus whose papers changed, `_papers`: which of them (_papersNamed). */
   async touchedMany(store, ids, bases) {
     const out = {};
     const live = (ids || []).filter((id) => id != null);
@@ -1096,11 +1163,15 @@ const DB = {
           b._sent[k] = { a: s.a, w: _samePrint(s.v, _printOf(row[k])) ? s.w : null, back: plain.indexOf(k) < 0 };
         }
       }
+      if (store === 'buses' && out[id].indexOf('docs') >= 0) {
+        const papers = _papersNamed(snap, row.docs);
+        if (papers) b._papers = papers;
+      }
       bases[id] = b;
     }
     return out;
   },
-  /* What each record of one push says beside itself, { "store|id": { base, touched, sending } }, for `recs` ({ store,
+  /* What each record of one push says beside itself, { "store|id": { base, touched, sending, papers } }, for `recs` ({ store,
    * id, data }, as they go out) sent by the page `page` as its number `no` (_sendAs), and each sending written down in
    * the snapshots before this resolves, in one transaction. Nothing for a record whose snapshot cannot say what it
    * started from (basesOf) or says a stamp past `latest`, one no copy the server holds can carry (v2/sync.js). */

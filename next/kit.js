@@ -13,6 +13,14 @@
  *
  * The overlays (sheet, dialog, toast, note, picker) draw themselves into document.body and hand back a handle.
  *
+ * WHAT A SHEET'S HANDLE HAS. el, update(html), renew(html) (the same view as things are now), close() -- which never asks -- and
+ * three about what was typed:
+ *   clean()   nothing typed here is unsaved now; the next `input` inside the sheet makes it dirty again. A control that saves the
+ *             moment it is chosen (a file box, a select) carries data-k-saved: its `input` is not typing and never makes it dirty
+ *   dirty()   true while closing it would ask; dirty(true) and dirty(false) say so
+ *   ask()     a promise: true when it may be closed, after asking if it is dirty, in the sheet's own words
+ * The desk's pane hands out the same names (next/desk.js handleFor), so a sheet need not know where it is drawn.
+ *
  * W and Icon are looked up when something is drawn, never at load, so the script order in index.html does not
  * matter and a node test can require this file alone. */
 var Kit = (function () {
@@ -228,7 +236,7 @@ var Kit = (function () {
     var fs = size < 30 ? 11 : size < 40 ? 13 : size < 70 ? 14 : Math.round(size * 0.3);
     return '<span class="k-av"' + (has(o.id) ? ' data-id="' + esc(o.id) + '"' : '') +
       ' style="width:' + size + 'px;height:' + size + 'px;font-size:' + fs + 'px;background-color:' + c.bg + ';color:' + c.fg + '" aria-hidden="true">' +
-      esc(initials(o.name)) + (face(o.src) ? '<img class="k-av-img" src="' + esc(o.src) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') + '</span>';
+      esc(initials(o.name)) + (face(o.src) ? '<img class="k-av-img" src="' + pic(o.src) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') + '</span>';
   }
 
   /* A face photo over the initials (owner, 17 Dec: "the People section doesn't show the images of people"). A PDF is not
@@ -239,10 +247,41 @@ var Kit = (function () {
   }
   if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('error', function (e) {
-      var el = e.target;
-      if (el && el.tagName === 'IMG' && el.className === 'k-av-img' && el.parentNode) el.parentNode.removeChild(el);
+      var el = e.target, av = el && el.tagName === 'IMG' && el.className === 'k-av-img';
+      if (el && el.tagName === 'IMG' && toAskAgain(el)) { if (av) el.style.visibility = 'hidden'; return; }
+      if (av && el.parentNode) el.parentNode.removeChild(el);
     }, true);
     document.addEventListener('click', watchCamera, true);
+  }
+
+  /* THE ADDRESS A PICTURE IS ASKED AT, escaped, for `src`: every <img> of a record's picture takes it from here
+     (saathi-next-photos-signed-in-ui.md 3). An upload of ours, wherever its record says it lies -- the photo store's public
+     address, this server's disk -- is asked of the server itself, which opens it for somebody signed in. Anything else, a
+     picture still on this phone among them, is as it is. The record keeps the address it has. */
+  var UPLOAD = /^(?:https?:\/\/[^\/?#]+)?\/(?:[^?#]*\/)?([0-9a-f]{32}\.(?:jpg|png|pdf))$/;
+  function pic(src) {
+    var m = typeof src === 'string' ? UPLOAD.exec(src) : null;
+    return esc(m ? '/photos/' + m[1] : src);
+  }
+
+  /* One the server did not give is asked for once more after its next answer (session.js, picsAgain): a phone that was off
+     for two days has no pass for pictures until its first pull brings one, a moment after the first screen is drawn. */
+  var missed = [];
+  function toAskAgain(el) {
+    if (el.__kMissed || String(el.getAttribute('src')).indexOf('/photos/') !== 0) return false;
+    el.__kMissed = true;
+    missed = missed.filter(function (x) { return document.contains(x); });   // drawn over since, all through a day with no signal
+    missed.push(el);
+    return true;
+  }
+  function picsAgain() {
+    var list = missed;
+    missed = [];
+    list.forEach(function (el) {
+      if (!document.contains(el)) return;
+      el.style.visibility = '';
+      el.setAttribute('src', el.getAttribute('src'));
+    });
   }
 
   /* A PICTURE THAT COMES BACK TO A BOX NO LONGER ON THE PAGE (22 Dec 2026). The camera covers the page for as long as
@@ -608,6 +647,7 @@ var Kit = (function () {
     if (i < 0) return;
     stack.splice(i, 1);
     if (!viaPop && e.pushed && !e.popped) { ignorePops++; history.back(); }
+    if (e.onClosing) e.onClosing();
     var origin = e.origin && e.origin.isConnected ? e.origin : null;
     e.el.style.transition = '';
     e.scrim.style.opacity = '0';
@@ -756,7 +796,11 @@ var Kit = (function () {
      The desk's pane counts typing by this rule too (desk.js paintEntry). */
   function typed(ev) {
     var t = ev && ev.target;
-    return !(t && t.classList && t.classList.contains('k-search-in'));
+    if (!t) return true;
+    if (t.classList && t.classList.contains('k-search-in')) return false;
+    /* data-k-saved on a file box or a select that is written the moment it is chosen: Chrome fires `input` before `change`
+       for those, and what was just saved is not "typed, unsaved" (insurance spec 2.2) */
+    return !(typeof t.hasAttribute === 'function' && t.hasAttribute('data-k-saved'));
   }
 
   /* What the kit hears on a sheet's element: typing marks it changed, its X asks to close, a text field lifts a medium
@@ -809,6 +853,7 @@ var Kit = (function () {
     e.dirty = !!spec.confirmClose;
     e.confirmClose = spec.confirmClose || null;
     e.onClose = spec.onClose;
+    e.onClosing = spec.onClosing;             // the replaced one's way back (app.js swap) went with it
     wireSheet(e);
     e.rest = restingTransform(e);
     void el.offsetWidth;
@@ -822,7 +867,9 @@ var Kit = (function () {
   function openSheet(spec) {
     if (sheetHost) return sheetHost(spec);
     wireGlobal();
-    if (stack.length >= 2) {
+    /* The picker is the exception: it is a question about the sheet under it, so it is a layer of its own over both. Drawn
+       in the second sheet's place it took what was typed there with it, and its pick had nothing left to be written to. */
+    if (stack.length >= 2 && spec.name !== 'picker') {
       var second = stack[stack.length - 1];
       if (!second.dirty) return replaceTop(spec);
       /* The third takes the second's place and what was typed there with it, which it did without a word (18 Dec)
@@ -841,13 +888,14 @@ var Kit = (function () {
 
     var id = 'k-sheet-' + (++uid);
     var scrim = layer('k-scrim');
-    scrim.style.zIndex = stack.length ? 'var(--z-sheet-2)' : '';
+    var lift = stack.length > 1 ? (stack.length - 1) * 2 : 0;     // a picker over two sheets: above both, still under the toast
+    scrim.style.zIndex = !stack.length ? '' : lift ? 'calc(var(--z-sheet-2) + ' + lift + ')' : 'var(--z-sheet-2)';
     var detent = spec.detent === 'medium' ? 'medium' : 'large';
     var el = sheetEl(spec, id, detent);
-    if (stack.length) el.style.zIndex = 'calc(var(--z-sheet-2) + 1)';
+    if (stack.length) el.style.zIndex = 'calc(var(--z-sheet-2) + ' + (lift + 1) + ')';
     document.body.appendChild(el);
 
-    var e = { id: id, el: el, scrim: scrim, detent: detent, origin: spec.origin || null, dirty: !!spec.confirmClose, confirmClose: spec.confirmClose || null, pushed: false, pushLater: false, popped: false, rest: '', onClose: spec.onClose };
+    var e = { id: id, el: el, scrim: scrim, detent: detent, origin: spec.origin || null, dirty: !!spec.confirmClose, confirmClose: spec.confirmClose || null, pushed: false, pushLater: false, popped: false, rest: '', onClose: spec.onClose, onClosing: spec.onClosing };
     stack.length && stack[stack.length - 1].el.setAttribute('inert', '');
     stack.push(e);
     setInert(true);
@@ -904,6 +952,9 @@ var Kit = (function () {
          sheet stays open. dirty(true): it holds work no `input` told of: a photo, a bill read, a chip, an item taken
          off. With nothing passed, how it stands. Typing marks it by itself, as ever. */
       dirty: function (on) { if (on !== undefined && e.el === el) e.dirty = !!on; return e.el === el && e.dirty; },
+      clean: function () { if (e.el === el) e.dirty = false; },          // dirty(false), as the insurance sheets say it
+      /* a promise: true when it may be closed, after asking if it is dirty, in the sheet's own words */
+      ask: function () { return e.el === el && e.dirty ? askDiscard(e) : Promise.resolve(true); },
       close: function () { if (e.el === el) closeEntry(e, false); }
     };
   }
@@ -912,6 +963,7 @@ var Kit = (function () {
     open: openSheet,
     close: function () { if (stack.length) closeEntry(stack[stack.length - 1], false); },
     top: function () { return stack.length ? handleOf(stack[stack.length - 1]) : null; },
+    depth: function () { return stack.length; },     /* how many are open; a dialog is not one */
     setHost: function (fn) { sheetHost = fn || null; }
   };
 
@@ -1095,7 +1147,7 @@ var Kit = (function () {
   return {
     esc: esc, on: on, afterPress: afterPress, renew: renew, said: said, header: header, search: search, group: group, row: row, badge: badge,
     segmented: segmented, chips: chips, hero: hero, tile: tile, button: button, tabbar: tabbar,
-    avatar: avatar, avatarColour: avatarColour, initials: initials,
+    avatar: avatar, avatarColour: avatarColour, initials: initials, pic: pic, picsAgain: picsAgain,
     empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, setClock: setClock, otherYear: otherYear, field: field, photo: photo,
     dots: dots, keypad: keypad, shake: shake, picker: picker, sheet: sheet, dialog: dialog, toast: toast, note: note, typed: typed
   };

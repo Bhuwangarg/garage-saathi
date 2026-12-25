@@ -129,6 +129,8 @@ PORT_VARS = {
     # "Edit this fill" by each login that may correct a fill (18 Dec): what was taken off a fill stays off on the
     # server and on the phone, read back after the phone has pulled the server's copy.
     "test_next_fuel.js": "NEXTFUEL_PORT",
+    # Pictures and papers for somebody signed in (22 Dec): a real browser, the server and a photo store closed to the public.
+    "test_next_photos_browser.js": "NEXTPHOTOS_PORT",
     # The desk's pane asks before a click in the list or the sidebar, its own Back or the browser's Back throws away
     # what was typed in it (client sweep, 17 Dec, F6).
     "test_next_desk_browser.js": "NEXTDESK_PORT",
@@ -152,6 +154,9 @@ PORT_VARS = {
     # A device the build before left with changes still to send, opened on this build, and the other way round when this
     # build is taken back: both builds' own pages and servers, on one database.
     "test_seam_data_upgrade.js": "SEAMUP_PORT",
+    # The insurance of one bus changed by two and three people at once, one of them without signal, on the same devices: the
+    # policy, the paper on the bus, the garage's settings and a claim, and a phone that had yesterday's version open.
+    "test_insurance_seam.js": "INSSEAM_PORT",
     # The sync engine alone, on a clock the checks move (sync_days_kit.js): what a phone sends again after an answer that
     # never came counts once, a value put back counts, and what somebody else has changed since stays.
     "test_sync_sendings.js": "SYNCSEND_PORT",
@@ -214,6 +219,10 @@ PORT_VARS = {
 # fixed port between 14,200 (where the blocks of thirty-two ended) and there. main() stops when a block overflows.
 BLOCK = 64
 PORT_BASE = int(os.environ.get("GS_TEST_PORT_BASE", 9200 + (os.getpid() % 150) * BLOCK))
+# A browser opens nothing on some ports, whoever answers there (Chrome's own list, ERR_UNSAFE_PORT). One of them is among
+# ours: one run in 150 handed it to test_v2_one_build_browser.js, whose page then never drew (a run of 23 Dec). The suite
+# that would get it takes the last port of the block instead, which main() keeps free.
+BROWSER_REFUSES = {10080}
 
 
 def port_env(name):
@@ -221,8 +230,9 @@ def port_env(name):
     var = PORT_VARS.get(name)
     if not var:
         return None
+    port = PORT_BASE + sorted(PORT_VARS).index(name)
     env = dict(os.environ)
-    env[var] = str(PORT_BASE + sorted(PORT_VARS).index(name))
+    env[var] = str(PORT_BASE + BLOCK - 1 if port in BROWSER_REFUSES else port)
     return env
 
 
@@ -320,8 +330,9 @@ def main(argv):
         print("\n❌ PORT_VARS in run-tests.py is out of date; fix it before trusting a parallel run")
         return 1
     # The other way two runs meet on one port: more suites than a block holds, the last of them in the next pid's block.
-    if len(PORT_VARS) > BLOCK:
-        print(f"\n❌ PORT_VARS in run-tests.py names {len(PORT_VARS)} suites and a block holds {BLOCK}: widen BLOCK")
+    # Its last port is the spare for one a browser refuses (BROWSER_REFUSES).
+    if len(PORT_VARS) > BLOCK - 1:
+        print(f"\n❌ PORT_VARS in run-tests.py names {len(PORT_VARS)} suites and a block holds {BLOCK - 1}: widen BLOCK")
         return 1
 
     skipped = []

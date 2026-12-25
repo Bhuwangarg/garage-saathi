@@ -63,8 +63,8 @@ PLACEHOLDER_PASS = "not-a-real-password"
 LOG = io.StringIO()
 
 
-def check(name, cond):
-    print(("  ok  " if cond else " FAIL ") + name)
+def check(name, cond, got=None):
+    print(("  ok  " if cond else " FAIL ") + name + ("" if cond or got is None else "   got: %s" % (got,)))
     if not cond:
         fails.append(name)
 
@@ -325,6 +325,53 @@ check("the paper in force: the one that runs out last, the removed one skipped",
       p["policy"] == {"number": "pol/123/456", "expiry": "2027-03-31"})
 check("no link of any kind in the body", "http" not in p["body"] and "data:" not in p["body"])
 check("no photo source in the preview", "base64" not in json.dumps(p))
+
+print("\nThe Insurance paper is the policy's document (insurance-tracker-owner-answers.md 3)")
+HX = "0123456789abcdef" * 2
+DOC, OLD_DOC = "/uploads/%s.pdf" % HX, "/uploads/%s.jpg" % HX[::-1]
+
+
+def term(expiry, number="POL-123-456", **kw):
+    return dict({"id": "po-bus-1-" + expiry, "kind": "policy", "busId": "bus-1", "number": number,
+                 "numberKey": M.norm_policy(number), "expiry": expiry, "pdf": []}, **kw)
+
+
+PAPER_NOW = BUS["docs"][1]
+NUM = PAPER_NOW["number"]
+check("the document on the record that runs out on the paper's day",
+      M.policy_document(PAPER_NOW, [term("2028-03-31", NUM, pdf=[OLD_DOC]), term("2027-03-31", NUM, pdf=[DOC])]) == DOC)
+check("no record for that day: the same number's latest",
+      M.policy_document(PAPER_NOW, [term("2026-03-31", NUM, pdf=[OLD_DOC]), term("2027-03-30", NUM, pdf=[DOC])]) == DOC)
+check("another policy's document is never sent", M.policy_document(PAPER_NOW, [term("2027-03-31", "OTHER/9", pdf=[DOC])]) == PAPER_NOW["photo"])
+check("the off-road and in-hand marks are no policy", M.policy_document(PAPER_NOW, [term("2027-03-31", NUM, kind="off", pdf=[DOC])]) == PAPER_NOW["photo"])
+check("no document on the record: the paper's own old photo", M.policy_document(PAPER_NOW, [term("2027-03-31", NUM)]) == PAPER_NOW["photo"])
+check("neither: nothing", M.policy_document({"number": NUM, "expiry": "2027-03-31"}, [term("2027-03-31", NUM)]) is None
+      and M.policy_document(None, [term("2027-03-31", NUM, pdf=[DOC])]) is None)
+pd, idoc = M.build(INC, {}, {}, dict(BUS, docs=[{"type": "Insurance", "number": NUM, "expiry": "2027-03-31"}]), DRIVER, GARAGE,
+                   "Supervisor One", LATER, policies=[term("2027-03-31", NUM, pdf=[DOC])])
+check("held, ticked and named in the mail", [(a["held"], a["ticked"]) for a in pd["attachments"] if a["key"] == "paper"] == [(True, True)]
+      and "Attached: Damage photo 1, Damage photo 2, Insurance paper" in pd["body"])
+check("its address is not in the preview", HX not in json.dumps(pd) and [i["src"] for i in idoc["items"] if i["key"] == "paper"] == [DOC])
+
+print("\nThe policy an accident falls under: the one in force on its own day (the same cases as test_v2_claimrules.js 6.1e)")
+for case in json.load(open(os.path.join(HERE, "test_claim_terms.json"), encoding="utf-8")):
+    got = M.policy_on({"id": "b1", "docs": case["docs"]}, [r for r in case["policies"] if not r.get("_deleted")], case["day"])
+    got = got and {k: got.get(k) for k in ("number", "expiry", "begins", "doc")}
+    check(case["what"], got == case["want"], got)
+TWO = {"id": "bus-1", "regNo": "RJ14PA1234", "docs": [{"type": "Insurance", "number": "pol/2", "expiry": "2027-12-10"}]}
+OLD_NEW = [term("2026-12-10", "pol/1", start="2025-12-11", pdf=[OLD_DOC]), term("2027-12-10", "pol/2", start="2026-12-11", pdf=[DOC])]
+G2 = dict(GARAGE, insurers=[dict(GARAGE["insurers"][0], id="ins-old", name="Old Insurer", email="claims@old.example"),
+                            dict(GARAGE["insurers"][0], id="ins-new", name="New Insurer", email="claims@new.example")],
+          policyInsurer={M.norm_policy("pol/1"): "ins-old", M.norm_policy("pol/2"): "ins-new"})
+pt, it2 = M.build(INC, {}, {}, TWO, DRIVER, G2, "Supervisor One", LATER, policies=OLD_NEW)
+check("the mail quotes the old policy, goes to its insurer and carries its document",
+      pt["policy"]["number"] == "pol/1" and "policy pol/1" in pt["subject"] and "Policy number: pol/1" in pt["body"] and pt["to"] == "claims@old.example"
+      and [i["src"] for i in it2["items"] if i["key"] == "paper"] == [OLD_DOC] and pt["warnings"] == [] and pt["stoppers"] == [], pt["policy"])
+pb, _ = M.build(INC, {}, {}, TWO, DRIVER, G2, "Supervisor One", LATER, policies=OLD_NEW[1:])
+check("the one before not recorded: said, and it does not stop Send",
+      pb["warnings"] == [{"code": "policy_not_begun", "start": "2026-12-11", "accidentDate": "2026-12-04"}] and pb["stoppers"] == [], pb["warnings"])
+pm, _ = M.build(INC, {}, {"accidentAt": ACC + 10 * 86400000}, TWO, DRIVER, G2, "Supervisor One", LATER + 10 * 86400000, policies=OLD_NEW)
+check("the day put right on the claim moves it to the new policy", pm["policy"]["number"] == "pol/2" and pm["to"] == "claims@new.example")
 
 print("\nThe licence goes only when ticked (owner's answer 7)")
 lic = [a for a in p["attachments"] if a["kind"].startswith("lic")]
@@ -743,6 +790,28 @@ st, body = send(SUP, "inc-10", dict(DRAFT, photos=["https://pub.r2.example/0456.
 check("the photo store not answering: 502 attachment_unreachable", st == 502 and body["code"] == "attachment_unreachable")
 S._USE_R2, S.R2_PUBLIC_URL = _r2
 S.CLAIM_HTTP_GET = None
+
+print("\nThe policy's PDF goes with the claim")
+_pdf, _hex = b"%PDF-1.4 the policy", "a1" * 16
+os.makedirs(S.UPLOADS, exist_ok=True)
+with open(os.path.join(S.UPLOADS, _hex + ".pdf"), "wb") as f:
+    f.write(_pdf)
+put("buses", "bus_d", dict(BUS, id="bus_d", docs=[{"type": "Insurance", "number": "pol/123/456", "expiry": "2027-03-31"}]))
+put("incidents", "inc-doc", dict(INC, id="inc-doc", busId="bus_d", photos=[]))
+_term = {"kind": "policy", "number": "pol/123/456", "numberKey": M.norm_policy("pol/123/456"), "expiry": "2027-03-31"}
+# An underscore in LIKE matches any letter: another bus's record must not be read as this one's.
+put("policies", "po-busXd-2027-03-31", dict(_term, id="po-busXd-2027-03-31", busId="busXd", pdf=["/uploads/%s.pdf" % ("b2" * 16)]))
+st, pvd = preview(SUP, "inc-doc")
+check("another bus's policy is not this one's", [a["held"] for a in pvd["attachments"] if a["key"] == "paper"] == [False])
+put("policies", "po-bus_d-2027-03-31", dict(_term, id="po-bus_d-2027-03-31", busId="bus_d", pdf=["/uploads/%s.pdf" % _hex]))
+st, body = send(SUP, "inc-doc")
+check("sent", st == 200 and body.get("sent"))
+_files = list(email.message_from_bytes(stub.messages[-1]["raw"], policy=email.policy.default).iter_attachments())
+check("one file, the PDF, as a PDF, byte for byte",
+      [(a.get_filename(), a.get_content_type(), a.get_content()) for a in _files] == [("insurance-paper.pdf", "application/pdf", _pdf)])
+put("incidents", "inc-doc2", dict(INC, id="inc-doc2", busId="bus_d"))
+st, body = send(SUP, "inc-doc2", dict(DRAFT, attach={"paper": False}))
+check("unticked, it stays here", body.get("sent") and "insurance-paper" not in stub.messages[-1]["raw"].decode("latin-1"))
 
 print("\nThe incident's own state")
 put("claims", "cl-inc-11", {"id": "cl-inc-11", "incidentId": "inc-11", "toldOtherWayAt": S.now_ms() - 1000,

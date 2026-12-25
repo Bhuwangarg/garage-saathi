@@ -305,8 +305,17 @@ function load(o) {
   sandbox.window = sandbox;
   sandbox.DB = fakeDb(o.data || {}, asked);
   const ctx = vm.createContext(sandbox);
+  /* o.insurance: ui/claims.js and ui/policy.js under the screen, in index.html's order (insurance-tracker, IN6). Off by
+   * default, as test_v2_claims.js holds the claim kind with its own loader: on, the two insurance-tracker kinds read
+   * their real rules and stores. buses.js registers round 9's `bsPaperIns` in the app; its one word stands in here. */
+  const files = o.insurance ? SRC.slice(0, SRC.indexOf('screens/attention.js')).concat(['claimrules.js', 'insure.js', 'ui/claims.js', 'ui/policy.js'],
+                                                                                      SRC.slice(SRC.indexOf('screens/attention.js')))
+                            : SRC;
   // o.attention: the module's source, so a broken copy can be loaded instead of the file (round 6's breaks).
-  for (const f of SRC) vm.runInContext(f === 'screens/attention.js' && o.attention ? o.attention : read(V2(f)), ctx, { filename: V2(f) });
+  for (const f of files) {
+    vm.runInContext(f === 'screens/attention.js' && o.attention ? o.attention : read(V2(f)), ctx, { filename: V2(f) });
+    if (f === 'ui/policy.js') sandbox.W.register({ bsPaperIns: { en: 'Insurance', hi: '' } });
+  }
   /* THE SHELL MOUNTS THE SCREEN, so the suite does too.
    *
    * Until INTEGRATION-NOTES 17 was fixed, `attention.js` called its own `mount()`
@@ -439,10 +448,18 @@ test('there are nine row kinds over TEN capability paths, and kind 3\'s two halv
   /* CHANGED ON PURPOSE, insurance-claim-mail (5 Dec 2026, insurance-claim-mail-ui.md section 4): thirteen, with
    * `claim` on `sendClaim`, the Send's own capability, last so the builders' KINDS[n] indexes hold. Its mark is `doc`,
    * which the papers already use, so the count of distinct marks does not move. */
-  assert.strictEqual(K.length, 13, 'the spec counts ten paths, not nine, plus outsideUnit, oldBill and claim: a bus paper is fleet and a crew document is manageDrivers');
-  assert.strictEqual(K[12].key, 'claim', 'the claim kind is not last, so an earlier KINDS[n] index moved');
+  /* CHANGED ON PURPOSE, insurance-tracker (15 Dec 2026, insurance-tracker-ui.md section 5, slice IN6): fifteen, with
+   * `insurance` on `insurance` and `quietClaim` on `logIncident`, appended last so the builders' KINDS[n] indexes hold. */
+  /* CHANGED ON PURPOSE, the owner's answer 7 (15 Dec 2026, insurance-tracker-owner-answers.md section 6): sixteen, with
+   * `notClaim` on `notClaim`, the owner's alone: a supervisor's suggestion not to claim, waiting for him. Last again,
+   * and its mark is `doc`, so the count of distinct marks does not move. */
+  assert.strictEqual(K.length, 16, 'the spec counts ten paths, not nine, plus outsideUnit, oldBill, claim, insurance, quietClaim and notClaim: a bus paper is fleet and a crew document is manageDrivers');
+  assert.strictEqual(K[12].key, 'claim', 'the claim kind moved, so an earlier KINDS[n] index moved');
+  assert.deepEqual([K[13].key, K[14].key, K[15].key], ['insurance', 'quietClaim', 'notClaim'], 'the three insurance-tracker kinds are not last');
   const marks = K.map((k) => k.mark).filter((m, i, a) => a.indexOf(m) === i);
-  assert.strictEqual(marks.length, 9, 'ten paths over nine marks: exactly one mark is shared');
+  /* CHANGED ON PURPOSE, insurance-tracker (IN6): ten distinct marks. `shield` is new (the insurance rows); the quiet
+   * claim draws `doc`, which the papers already share, so `doc` stays the one mark several paths share. */
+  assert.strictEqual(marks.length, 10, 'ten distinct marks: shield is new and doc is shared again');
   const bus = K.filter((k) => k.key === 'busPaper')[0];
   const crew = K.filter((k) => k.key === 'crewPaper')[0];
   assert.strictEqual(bus.mark, crew.mark, 'the two halves of kind 3 share a mark');
@@ -500,25 +517,32 @@ test('a kind the reader does not hold is never READ: the capability is checked B
  * fake DB records every name it was asked for.
  * MUTATION: have stores() return the union over ALL kinds. */
 test('Attention.stores(me) is the union over HELD kinds only, so an unheld kind\'s store is never fetched', () => {
-  const l = load({ role: 'crewmanager' });
+  // CHANGED ON PURPOSE, insurance-tracker (IN6): with the claim and policy modules loaded, so the two stores their
+  // names come from (Policy.STORE, Claim.NOTE_STORE) are asked for by the readers who hold the kinds, and only them.
+  const l = load({ role: 'crewmanager', insurance: true });
   const St = l.win.Attention.stores;
   assert.deepEqual(St(me('crewmanager')), ['buses', 'drivers', 'dutylog', 'nightlist']);
   // A storekeeper holds exactly ONE of the ten: issuePart, which is kind 5.
   assert.deepEqual(St(me('store')), ['audits', 'parts', 'stockmoves']);
   assert.strictEqual(St(me('store')).indexOf('drivers'), -1, 'a storekeeper would be fetching crew documents');
-  // A mechanic, an office login, a driver and a conductor hold none of the ten.
-  for (const role of ['mechanic', 'office', 'driver', 'conductor'])
+  // A mechanic, a driver and a conductor hold none of the ten.
+  for (const role of ['mechanic', 'driver', 'conductor'])
     assert.deepEqual(St(me(role)), [], role + ' asks for a store');
+  // CHANGED ON PURPOSE, the owner's answer 3 (15 Dec 2026, insurance-tracker-owner-answers.md section 2): the office
+  // keeps policies, so it holds the one insurance kind and reads that kind's stores, and no other kind's.
+  assert.deepEqual(St(me('office')), ['buses', 'meta', 'policies', 'users']);
   assert.deepEqual(St(null), [], 'a signed-out device asks for a store');
   // Owner and supervisor hold all ten, which §3.7 says makes the "no row kinds"
   // state unreachable for the two roles who have this screen.
   // CHANGED ON PURPOSE, round 6 (item 11): and `oldBill`, on `money`, which both hold: so `purchases` too.
   // CHANGED ON PURPOSE, insurance-claim-mail: and the claim kind, on `sendClaim`, which both hold: `claims`,
   // `incidents` and `meta` (the insurer's hours) too.
+  // CHANGED ON PURPOSE, insurance-tracker (IN6, insurance-tracker-ui.md section 5): and the insurance and quiet-claim
+  // kinds, on `insurance` and `logIncident`, which both hold: `policies` and `claimnotes` too.
   for (const role of ['owner', 'supervisor']) {
-    assert.deepEqual(St(me(role)), ['audits', 'breakdowns', 'buses', 'challans', 'claims', 'driverreports',
+    assert.deepEqual(St(me(role)), ['audits', 'breakdowns', 'buses', 'challans', 'claimnotes', 'claims', 'driverreports',
                                     'drivers', 'dutylog', 'gatechecks', 'gatepasses', 'incidents', 'jobcards', 'ledger',
-                                    'meta', 'nightlist', 'parts', 'purchases', 'stockmoves', 'users']);
+                                    'meta', 'nightlist', 'parts', 'policies', 'purchases', 'stockmoves', 'users']);
   }
 });
 
@@ -829,6 +853,12 @@ test('four bands in §3.3\'s order, each kind in the band the spec gives it', ()
     /* CHANGED ON PURPOSE, insurance-claim-mail (UI 13.3): an untold accident is band 3 inside its window; its LATE
      * rows go to band 1, set per row (test_v2_claims.js holds that half). */
     claim: 3,
+    /* CHANGED ON PURPOSE, insurance-tracker (IN6, insurance-tracker-ui.md section 5): insurance running out is Papers,
+     * band 4, and a lapse of 60 days or less goes to band 1, set per row; a quiet claim is band 3, Waiting
+     * (test_v2_insurance_attention.js holds both). */
+    insurance: 4, quietClaim: 3,
+    /* CHANGED ON PURPOSE, the owner's answer 7 (15 Dec 2026): a suggestion not to claim is work waiting on the owner. */
+    notClaim: 3,
   });
   assert.deepEqual(l.win.Attention.BANDS.map((b) => b.band), [1, 2, 3, 4], 'the tabs are not in the bands\' own order');
 });
@@ -893,20 +923,35 @@ test('band 4 reads nearest to today first: a paper long run out comes after one 
  * paperInForce; test_v2_buses.js R9.1 holds that one on the same kind of cases): the one that runs out last, a paper
  * marked removed not there. So a renewal, under the same number or a new one, takes its row away, and so does a
  * removal; one row per bus and type. */
+/* CHANGED ON PURPOSE, insurance-tracker (15 Dec 2026, insurance-tracker-ui.md section 5, slice IN6): `busPaper` skips the
+ * Insurance paper, which is the `insurance` kind's (45 days, Policy's rule). So bus p1's Insurance papers now give NO
+ * busPaper row and ONE insurance row, the paper in force (20 days), and p1 carries the same three papers again as
+ * Permits -- an old one run out, the one in force, a later one marked removed -- so busPaper's own paper-in-force rule
+ * is still held by this case and by the two mutants below. */
 function r9Attention(src) {
-  const l = load({ role: 'owner', attention: src || undefined });
+  const l = load({ role: 'owner', attention: src || undefined, insurance: true });
   const data = seed();
+  data.policies = []; data.meta = [];
   data.buses = [
     { id: 'p1', regNo: 'RJ14 PP 0001', docs: [{ type: 'Insurance', number: 'I-0', expiry: NOW - 10 * DAY },
                                             { type: 'Insurance', number: 'I-1', expiry: NOW + 20 * DAY },
-                                            { type: 'insurance', number: 'I-2', expiry: NOW + 25 * DAY, ver: 1, removedAt: NOW - DAY, removedBy: 'u-sup' }] },
+                                            { type: 'insurance', number: 'I-2', expiry: NOW + 25 * DAY, ver: 1, removedAt: NOW - DAY, removedBy: 'u-sup' },
+                                            { type: 'Permit', number: 'R-0', expiry: NOW - 10 * DAY },
+                                            { type: 'Permit', number: 'R-1', expiry: NOW + 20 * DAY },
+                                            { type: 'permit', number: 'R-2', expiry: NOW + 25 * DAY, ver: 1, removedAt: NOW - DAY, removedBy: 'u-sup' }] },
     { id: 'p2', regNo: 'RJ14 PP 0002', docs: [{ type: 'PUC', number: 'P-1', expiry: NOW - 5 * DAY }] },
     { id: 'p3', regNo: 'RJ14 PP 0003', docs: [{ type: 'Fitness', number: 'F-1', expiry: NOW - 6 * DAY }] },
   ];
-  const papers = (d) => l.win.Attention.index(d, me('owner'), NOW).rows.filter((r) => r.kind === 'busPaper');
+  const kindRows = (d, k) => l.win.Attention.index(d, me('owner'), NOW).rows.filter((r) => r.kind === k);
+  const papers = (d) => kindRows(d, 'busPaper');
   const before = papers(data);
-  const ins = before.filter((r) => r.id.indexOf('busPaper:p1/') === 0);
-  assert(ins.length === 1 && ins[0].basis === 20, 'bus p1: one Insurance row, the paper in force (20 days); the paper rows: '
+  assert.strictEqual(before.filter((r) => /^busPaper:p1\/insurance$/i.test(r.id)).length, 0,
+    'bus p1: busPaper drew an Insurance row, which is the insurance kind\'s: ' + JSON.stringify(before.map((r) => r.id)));
+  const insRows = kindRows(data, 'insurance').filter((r) => r.id === 'insurance:p1');
+  assert(insRows.length === 1 && insRows[0].basis === 20, 'bus p1: one insurance row, the paper in force (20 days): '
+    + JSON.stringify(kindRows(data, 'insurance').map((r) => [r.id, r.basis])));
+  const permit = before.filter((r) => r.id.indexOf('busPaper:p1/') === 0);
+  assert(permit.length === 1 && permit[0].basis === 20, 'bus p1: one Permit row, the paper in force (20 days); the paper rows: '
     + JSON.stringify(before.map((r) => [r.id, r.basis])) + '; every kind: ' + JSON.stringify(l.win.Attention.index(data, me('owner'), NOW).rows.map((r) => r.kind)));
   assert.strictEqual(before.length, 3, 'one row per bus and type: ' + JSON.stringify(before.map((r) => r.id)));
   // The PUC removed (marked, kept), and the Fitness renewed under a new number: two rows fewer.

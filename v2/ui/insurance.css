@@ -1,0 +1,78 @@
+/* insurance-tracker-ui.md section 9. Tokens only. v2/ui/insurance.css: Policies, the walk, the policy and renew
+ * sheets, Claims. Px literals only in outline, border and border-radius. The count tiles' press is the only motion. */
+[data-v2] .po { padding: 0 var(--pad); }
+[data-v2] .po-counts { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--tap) * 3), 1fr)); gap: var(--s2); margin: var(--s3) 0; }
+[data-v2] .po-count { display: block; width: 100%; min-height: var(--tap); padding: var(--s2) var(--s3); margin: 0; text-align: left;
+  background: var(--surface-raised); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; font: inherit; cursor: pointer; transition: transform 120ms ease-out; }
+[data-v2] .po-count:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[data-v2] .po-count:active { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) { [data-v2] .po-count { transition: none; } [data-v2] .po-count:active { transform: none; } }
+[data-v2] .po-count.bad { border-left: 4px solid var(--bad); }
+[data-v2] .po-count.warn { border-left: 4px solid var(--warn); }
+[data-v2] .po-count.ok { border-left: 4px solid var(--ok); }
+[data-v2] .po-count.dim { color: var(--ink-dim); }
+[data-v2] .po-bar { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); margin: 0 0 var(--s3); }
+[data-v2] .po-sec { margin: var(--s4) 0 var(--s1); color: var(--ink-dim); font-size: var(--t6); font-weight: 700; line-height: var(--lh); }
+[data-v2] .po-sec:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+[data-v2] .po-row .lead.bad { color: var(--bad); }
+[data-v2] .po-row .lead.warn { color: var(--warn); }
+[data-v2] .po-row .lead.ok { color: var(--ok); }
+[data-v2] .po-row .lead.dim { color: var(--ink-dim); }
+[data-v2] .po-hand { color: var(--accent-text); }
+[data-v2][data-density="desk"] .po-row .txt,
+[data-v2] [data-density="desk"] .po-row .txt { display: grid; grid-template-columns: calc(var(--tap) * 4) minmax(0, 1fr); gap: var(--s3); align-items: baseline; }
+[data-v2][data-density="desk"] .po-row .sub,
+[data-v2] [data-density="desk"] .po-row .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* What the counts do not say (a bus running with no record; nobody could say which are running). At a desk it stands beside
+ * the count of buses, where the line is empty, so it pushes the list down only past two lines; and the space round the
+ * tiles is closed up, so a search's first result starts in the top half of a 768 px screen, in Hindi too. */
+[data-v2] .po-notes { display: grid; gap: var(--s1); margin: 0; min-width: 0; }
+[data-v2] .po-notes .pe-claim-why > span { min-width: 0; overflow-wrap: anywhere; }
+@media (min-width: 1024px) {
+  [data-v2] .po-top { display: flex; align-items: flex-start; gap: var(--s4); }
+  [data-v2] .po-top > .bs-fresh { flex: 0 0 auto; }
+  [data-v2] .po-notes { flex: 1 1 0; }
+  [data-v2] .po-counts { grid-template-columns: repeat(5, minmax(0, 1fr)); margin: var(--s2) 0; }
+  [data-v2] .po-bar { margin-bottom: var(--s2); }
+}
+@media (min-width: 640px) {
+  [data-v2] .po-bar { grid-template-columns: minmax(0, var(--field-max)) auto; justify-content: start; align-items: center; }
+}
+
+[data-v2] .po-walk { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); padding: 0 var(--pad); }
+[data-v2] .po-walk-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); }
+[data-v2] .po-walk-n { margin: 0; font-size: var(--t4); font-weight: 700; line-height: var(--lh); }
+[data-v2] .po-who { padding: var(--pad); }
+[data-v2] .po-reg { margin: 0; font-size: var(--t2); font-weight: 700; line-height: var(--lh); overflow-wrap: anywhere; }
+[data-v2] .po-carried { color: var(--ink-dim); font-weight: 400; }
+[data-v2] .po-acts { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
+[data-v2] .po-acts > .btn { width: 100%; white-space: normal; }
+/* The walk at a desk: one column, the bus a strip above the form (the integrator, 15 Dec 2026, over UI 3.1's left third,
+ * which stood beside 245 to 467 px of nothing). Still sticky, so the registration stays in view; the form as wide as it was. */
+@media (min-width: 1024px) {
+  [data-v2] .po-who { position: sticky; top: 0; }
+  [data-v2] .po-who { z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s4); padding: var(--s3) var(--pad); }
+  [data-v2] .po-who > p { margin: 0; }
+  [data-v2] .po-walk > [data-po-walk-main] { max-width: calc(var(--field-max) * 1.5); }
+  /* Shift+Tab up the form in a short window: what gets the focus stops below the strip, not under it. */
+  [data-v2] .po-walk > [data-po-walk-main] input, [data-v2] .po-walk > [data-po-walk-main] select,
+  [data-v2] .po-walk > [data-po-walk-main] button { scroll-margin-top: calc(var(--tap) * 4); }
+  [data-v2] .po-acts { grid-template-columns: repeat(3, auto); justify-content: start; }
+  [data-v2] .po-acts > .btn { width: auto; max-width: var(--btn-max); }
+}
+[data-v2] .po-two { display: flex; flex-wrap: wrap; gap: var(--s2); }
+[data-v2] .po-two > label { flex: 1 1 calc(var(--tap) * 3); min-width: 0; }
+[data-v2] .po-was { margin: 0; color: var(--ink-dim); font-size: var(--t6); line-height: var(--lh); }
+[data-v2] .po-docbox { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+[data-v2] .po-docbox .photo-img { width: var(--thumb); height: var(--thumb); }
+[data-v2] .po-off { padding: var(--s3); border: 1px solid var(--line); border-radius: 8px; }
+
+[data-v2] .cs { padding: 0 var(--pad); }
+[data-v2] .cs-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); margin: var(--s3) 0 var(--s1); }
+[data-v2] .cs-row .lead.warn { color: var(--warn); }
+[data-v2] .cs-row .lead.dim { color: var(--ink-dim); }
+
+/* The policy's PDF, in its own sheet (policy.js pdfSheet): never a link (photos.js rule 1, the integrator's ruling over
+ * UI 4.1), a frame inside the one sheet mechanism, as .photo-full is a picture inside it. As tall as most of the screen,
+ * never less than six taps; a hairline and the paper behind it, no shadow. */
+[data-v2] .po-pdf { display: block; width: 100%; height: 70vh; min-height: calc(var(--tap) * 6); border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }

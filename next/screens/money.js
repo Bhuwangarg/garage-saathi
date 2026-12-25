@@ -349,6 +349,7 @@ var NextMoney = (function (root) {
     var K = Kt(), u = T();
     var names = STORES.slice();
     u.ensureLoaded(ctx, names);
+    if (ctx.can('logIncident')) u.ensureLoaded(ctx, ['claims']);   /* apart from its own stores: the total never waits for a claim (insurance UI 3) */
     var cache = u.cacheNow(), now = ctx.now(), coming = u.arriving(ctx);
     var m = totals(cache, state.period, now), total = totalCard(m, now, coming);
     var html = '<div class="n4-seg-wrap" data-control="money-period">' + periodBar() + '</div>' +

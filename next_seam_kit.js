@@ -224,9 +224,14 @@ async function row(page, scope, has, ms) {
       document.querySelectorAll('[data-t-row]').forEach((e) => e.removeAttribute('data-t-row'));
       const e = Array.from(document.querySelectorAll(a.scope + ' .k-row, ' + a.scope + ' .k-btn')).filter((x) => x.innerText.replace(/\s+/g, ' ').indexOf(a.has) >= 0)[0];
       if (!e) return false;
-      e.setAttribute('data-t-row', ''); return true;
+      /* by what it does, where that names it: a page drawn again before the press has lost the mark, and the press then
+         waits for a row that never comes (test_next_login_line_browser.js L6, one run in three) */
+      const of = (n) => '[' + n + '="' + e.getAttribute(n).replace(/["\\]/g, '\\$&') + '"]';
+      const own = e.hasAttribute('data-act') ? ' ' + of('data-act') + (e.hasAttribute('data-args') ? of('data-args') : ':not([data-args])') : '';
+      if (own && document.querySelectorAll(a.scope + own).length === 1) return own;
+      e.setAttribute('data-t-row', ''); return ' [data-t-row]';
     }, { scope, has });
-    if (hit) return scope + ' [data-t-row]';
+    if (hit) return scope + hit;
     if (Date.now() > end) throw new Error('no row under ' + scope + ' says "' + has + '"');
     await sleep(50);
   }

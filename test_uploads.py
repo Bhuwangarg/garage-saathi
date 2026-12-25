@@ -79,6 +79,7 @@ S._USE_R2 = True
 S.R2_ACCOUNT_ID = "a" * 32
 S.R2_BUCKET = "garage-saathi-photos"
 S._R2_PROBE.update(at=0, ok=None, err=None, detail=None)
+S.photo_store.STORE = "http://127.0.0.1:9"      # its read of a picture goes nowhere either: nothing listens there
 
 
 def boom(*a, **k):
@@ -89,7 +90,8 @@ S._r2_client = boom
 probe = S.r2_probe()
 check("a failing bucket is reported, with the error class only",
       probe.get("configured") is True and probe.get("ok") is False and probe.get("error") == "RuntimeError")
-check("the result is cached", S.r2_probe()["error"] == "RuntimeError")
+check("a picture's own read is asked for apart, and says its own error", probe.get("read") == "ConnectionRefusedError")
+check("the result is cached", S.r2_probe()["error"] == "RuntimeError" and S.r2_probe()["read"] == "ConnectionRefusedError")
 S._USE_R2 = False
 
 # A truncated account id is a config mistake, not a network failure.

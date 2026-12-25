@@ -17,6 +17,7 @@ mobile/
 # wa_client.py, which vercel.json pulls in via includeFiles.
 scripts/
 test_*.py
+test_*.json
 __pycache__/
 
 # Local state and secrets. Already git-ignored, listed again so a stray file on a

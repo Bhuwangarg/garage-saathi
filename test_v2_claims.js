@@ -21,7 +21,8 @@ const vm = require('vm');
 const ROOT = __dirname;
 const V2 = (...p) => path.join(ROOT, 'v2', ...p);
 const read = (p) => fs.readFileSync(p, 'utf8');
-const CLAIMS = read(V2('ui', 'claims.js'));
+// The claim's rules and writes (claimrules.js) and its sheets, as one text in index.html's order: a mutant breaks either.
+const CLAIMS = read(V2('claimrules.js')) + '\n' + read(V2('ui', 'claims.js'));
 const ATT = read(V2('screens', 'attention.js'));
 const CSS = read(V2('ui', 'claims.css'));
 const OVERLAY = read(V2('ui', 'overlay.js'));
@@ -110,6 +111,7 @@ function loadAttention(claimSrc, attSrc) {
   for (const f of ATT_SRC) vm.runInContext(read(V2(f)), ctx, { filename: V2(f) });
   vm.runInContext(claimSrc || CLAIMS, ctx, { filename: V2('ui', 'claims.js') });
   vm.runInContext(attSrc || ATT, ctx, { filename: V2('screens', 'attention.js') });
+  sb.Policy = { STORE: 'policies' };      // Policies is not loaded here; the claim rows ask it which store the policies are in
   sb.Attention._reset();
   return sb;
 }
@@ -206,7 +208,7 @@ const insProblemCheck = (src) => {
   assert.strictEqual(C.insurerProblem({ name: 'B', email: 'a@b.example', hours: '72' }, list), null);
 };
 test('1.6 the insurer sheet\'s refusals, first one first (UI 5.3)', () => insProblemCheck());
-mutant('1.6', CLAIMS, "if (mail && !isAddress(mail)) return { word: 'meInsBadMail', field: 'email', arg: mail };", "", insProblemCheck);
+mutant('1.6', CLAIMS, "if (mail && !isAddress(mail)) return { code: 'badMail', field: 'email', arg: mail };", "", insProblemCheck);
 
 /* =====================================================================================================
  * 2. THE CLAIM SHEET
@@ -229,7 +231,18 @@ const licCheck = (src) => {
 };
 test('2.1 the licence is unticked and not loaded by default; damage and paper are ticked', () => licCheck());
 mutant('2.1a', CLAIMS, "add('licFront', 'licFront', (lic || {}).photo, false);", "add('licFront', 'licFront', (lic || {}).photo, true);", licCheck);
-mutant('2.1b', CLAIMS, "var pic = lic && !a.ticked ? draw('doc', MARK)", "var pic = false ? draw('doc', MARK)", licCheck);
+mutant('2.1b', CLAIMS, "var pic = (lic && !a.ticked) || a.pdf ? draw('doc', MARK)", "var pic = a.pdf ? draw('doc', MARK)", licCheck);
+
+const pdfCheck = (src) => {
+  const C = loadClaim(src).Claim, R = C.policyKey(BUS.docs[0].number);
+  const pol = { id: 'po-x', kind: 'policy', busId: BUS.id, number: BUS.docs[0].number, numberKey: R, expiry: '2099-01-01', pdf: ['/uploads/POLICYDOC.pdf'] };
+  const html = C.bodyHtml(ctxFor({ policies: [pol] }));
+  assert(!/<img[^>]*POLICYDOC/.test(html), 'a PDF is no picture: it is drawn as its mark');
+  assert(/data-pc-tick="paper" checked/.test(html), 'and it goes unless it is unticked');
+  assert(/<img[^>]*POLICYDOC\.jpg/.test(C.bodyHtml(ctxFor({ policies: [Object.assign({}, pol, { pdf: ['/uploads/POLICYDOC.jpg'] })] }))), 'a photo of it is drawn');
+};
+test('2.1c the Insurance paper is the policy\'s document, a PDF drawn as its mark', () => pdfCheck());
+mutant('2.1d', CLAIMS, "Rules.docOf(ctx));", "undefined);", pdfCheck);
 
 const orderCheck = (src) => {
   const C = loadClaim(src).Claim;
@@ -254,8 +267,8 @@ const whyCheck = (src) => {
   assert.strictEqual(w({}), null, 'nothing stops it: no reason');
 };
 test('2.3 why Send cannot be pressed: the first reason, in the spec\'s order (UI 2.6)', () => whyCheck());
-mutant('2.3a', CLAIMS, "if (!ctx.canSend) return { word: 'pcWhyPerm' };", "", whyCheck);
-mutant('2.3b', CLAIMS, "    if (!held) return { word: ctx.pstate === 'failed' ? 'pcWhyNoPreview' : 'pcWhyChecking', again: ctx.pstate === 'failed' };", "", whyCheck);
+mutant('2.3a', CLAIMS, "if (!ctx.canSend) return { code: 'noPermission' };", "", whyCheck);
+mutant('2.3b', CLAIMS, "    if (!held) return { code: ctx.pstate === 'failed' ? 'noPreview' : 'checking', again: ctx.pstate === 'failed' };", "", whyCheck);
 
 const sendWordsCheck = (src) => {
   const C = loadClaim(src).Claim;
@@ -263,13 +276,19 @@ const sendWordsCheck = (src) => {
   const exp = C.sendWords(ctxFor({ inc: Object.assign({}, INC, { at: Date.UTC(2027, 4, 1, 6) }) }));
   assert(/^Policy ran out .*Send anyway to New India \(claims@newindia\.example\)$/.test(exp), 'an expired paper is said on the button itself: ' + exp);
   assert(/Sending to New India/.test(C.sendWords(ctxFor({ sending: true }))), 'while sending, the button says so');
+  // Renewed ahead of time and the policy before it not written here: the one there is begins after the accident, and the button says that.
+  const term = { id: 'po-y', kind: 'policy', busId: BUS.id, number: BUS.docs[0].number, start: '2026-12-31', expiry: loadClaim(src).ClaimRules.paperDay(BUS.docs[0].expiry) };
+  const early = ctxFor({ policies: [term] });
+  assert(/^Policy starts .*Send anyway to New India \(claims@newindia\.example\)$/.test(C.sendWords(early)), 'a policy that had not begun is said on the button itself: ' + C.sendWords(early));
+  assert(/This policy starts on [^<]*, after the accident on /.test(C.bodyHtml(early)), 'and above it, with both days');
   const html = C.bodyHtml(ctxFor());
   assert(/data-pc="pcSend"(?![^>]*aria-disabled)/.test(html), 'Send is pressable when nothing stops it');
   assert(/data-pc="pcSend"[^>]*aria-disabled="true"/.test(C.bodyHtml(ctxFor({ offline: true }))), 'offline, Send is not pressable');
 };
 test('2.4 the Send button names the address, says an expired policy, and is off with a reason', () => sendWordsCheck());
-mutant('2.4a', CLAIMS, "if (ex) return say('pcSendExpired', { expiry: ex.expiry, insurer: text(ins.name), address: mail });", "", sendWordsCheck);
+mutant('2.4a', CLAIMS, "if (ex) return { code: 'expired', insurer: name, address: mail, expiry: ex.expiry };", "", sendWordsCheck);
 mutant('2.4b', CLAIMS, "var off = ctx.sending || !!why;", "var off = ctx.sending;", sendWordsCheck);
+mutant('2.4c', CLAIMS, "if (s.code === 'notBegun') return say('pcSendBegins', { start: dayWords(s.start), insurer: s.insurer, address: s.address });", "", sendWordsCheck);
 
 const CODES = ['smtp_auth', 'smtp_no_tls', 'smtp_unreachable', 'smtp_address', 'too_large', 'mail_not_set', 'no_permission', 'no_bus',
                'no_insurer', 'no_address', 'uploading', 'accident_in_future', 'too_many_photos', 'claim_already_sent'];
@@ -499,7 +518,7 @@ const previewFirstCheck = async (src) => {
   assert.strictEqual(ok.sends[0].d.place, 'Near the toll', 'and that draft');
 };
 testAsync('2.11 Send waits for the preview of the draft as it is now, and sends its digest (review finding 3)', () => previewFirstCheck());
-mutantAsync('2.11a', CLAIMS, "    if (!held) return { word: ctx.pstate === 'failed' ? 'pcWhyNoPreview' : 'pcWhyChecking', again: ctx.pstate === 'failed' };", "", previewFirstCheck);
+mutantAsync('2.11a', CLAIMS, "    if (!held) return { code: ctx.pstate === 'failed' ? 'noPreview' : 'checking', again: ctx.pstate === 'failed' };", "", previewFirstCheck);
 mutantAsync('2.11b', CLAIMS, "    var held = !!(p && ctx.pstate === 'ok' && text(p.digest) && !ctx.stale);", "    var held = !!(p && ctx.pstate === 'ok' && text(p.digest));", previewFirstCheck);
 mutantAsync('2.11c', CLAIMS, "    var held = !!(p && ctx.pstate === 'ok' && text(p.digest) && !ctx.stale);", "    var held = !!(p && ctx.pstate === 'ok' && !ctx.stale);", previewFirstCheck);
 mutantAsync('2.11d', CLAIMS, "    var c = cur;\n    edited(c);", "    var c = cur;", previewFirstCheck);
@@ -566,7 +585,7 @@ const attData = () => ({
   incidents: [INC, Object.assign({}, INC, { id: 'i2', at: NOW - 60 * H }), Object.assign({}, INC, { id: 'i3', type: 'warning' }),
               Object.assign({}, INC, { id: 'i4' })],
   claims: [{ id: 'cl-i4', incidentId: 'i4', sentAt: NOW - H }],
-  buses: [BUS], drivers: [DRIVER], meta: [GARAGE]
+  buses: [BUS], drivers: [DRIVER], meta: [GARAGE], policies: []
 });
 const attCheck = (claimSrc, attSrc) => {
   const sb = loadAttention(claimSrc, attSrc);

@@ -199,6 +199,9 @@ self.addEventListener('fetch', (e) => {
    * No existing v1 path begins with /v2/, so this changes nothing the office
    * uses today. */
   if (url.pathname === '/v2' || url.pathname.startsWith('/v2/')) return;
+  /* Pictures and papers open only for somebody signed in (22 Dec 2026), and this cache does not ask who. Saathi Next can
+   * find this worker at '/' for one page after the old app was open here. */
+  if (url.pathname.startsWith('/photos/')) return;
 
   e.respondWith((async () => {
     if (FRESH_FIRST.test(url.pathname)) return fromNetworkFirst(request);

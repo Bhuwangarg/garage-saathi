@@ -188,6 +188,7 @@ var NextCounter = (function (root) {
   }
   function trim(s) { return String(s === null || s === undefined ? '' : s).replace(/^\s+|\s+$/g, ''); }
   function esc(s) { return root.Kit.esc(s); }
+  function pic(s) { return root.Kit.pic(s); }                  // the address a record's picture is asked at
   function group(n) { return root.fmt.groupIndian(Number(n)); }
   function rupees(n) { return root.fmt.rupees(Number(n)); }
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
@@ -1322,7 +1323,7 @@ var NextCounter = (function (root) {
     var K = root.Kit, B = root.NextBillRead, slot, byKey = Object.create(null), i;
     o = o || {};
     slot = '<label class="ct-slot' + (st.photo ? ' ct-slot-has' : '') + '">' +
-      (st.photo ? '<img class="ct-slot-img" alt="" src="' + esc(st.photo) + '">' : Icon('camera', 28) + '<span class="ct-slot-t">' + esc(W.t('photographBill')) + '</span>') +
+      (st.photo ? '<img class="ct-slot-img" alt="" src="' + pic(st.photo) + '">' : Icon('camera', 28) + '<span class="ct-slot-t">' + esc(W.t('photographBill')) + '</span>') +
       '<input class="k-vh" id="ct-bill-photo" type="file" accept="image/*" capture="environment"></label>';
     var again = '<label class="k-row k-row-tap ct-tint-row" for="ct-bill-photo"><span class="k-row-main"><span class="k-row-title ct-tint">' + esc(W.t('ctTakeAgain')) + '</span></span></label>';
     if (st.items.length) for (i = 0; i < arr(cache.parts).length; i++) if (cache.parts[i]) byKey[cache.parts[i].id] = cache.parts[i];
@@ -1794,7 +1795,7 @@ var NextCounter = (function (root) {
     rows.push(r(W.t('ctDate'), dateName(b.at) || '–'));
     rows.push(r(W.t('ctTotal'), billSum(b)));
     rows.push(K.row({ title: paid ? W.t('ctPaid') : W.t('ctUnpaid'), right: { html: K.badge(W.t(paid ? 'ctPaid' : 'ctUnpaid'), paid ? 'green' : 'orange') } }));
-    return (b.billPhoto ? '<div class="ct-bill-photo"><img class="ct-bill-img" alt="" src="' + esc(b.billPhoto) + '"></div>' : '') +
+    return (b.billPhoto ? '<div class="ct-bill-photo"><img class="ct-bill-img" alt="" src="' + pic(b.billPhoto) + '"></div>' : '') +
       K.group({ rows: rows }) +
       (!paid && ctx.can('bills') ? '<div class="ct-more">' + K.button({ label: W.t('ctMarkPaid'), kind: 'secondary', act: 'ctMarkPaid' }) + '</div>' : '');
   }

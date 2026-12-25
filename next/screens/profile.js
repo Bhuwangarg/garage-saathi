@@ -85,6 +85,8 @@ var Profile = (function (root) {
     pfRecPiece: { en: 'Tyres and batteries', hi: 'टायर और बैटरी' },
     pfRecBreakdown: { en: 'Breakdown', hi: 'ब्रेकडाउन' },
     pfRecClaim: { en: 'Insurance claim', hi: 'बीमा क्लेम' },
+    pfRecPolicy: { en: 'Insurance policy', hi: 'बीमा पॉलिसी' },
+    pfRecClaimNote: { en: 'Note on a claim', hi: 'क्लेम पर नोट' },
     pfRecRoute: { en: 'Route', hi: 'रूट' },
     pfRecAlias: { en: 'redBus name', hi: 'redBus नाम' },
     pfSignOutTitle: { en: 'Sign out?', hi: 'लॉगआउट करें?' },
@@ -393,6 +395,7 @@ var Profile = (function (root) {
     dutylog: ['pfRecDuty', 'crew', 'bus'], nightlist: ['pfRecDuty', 'day'],
     gatechecks: ['pfRecGate', 'bus'], gatepasses: ['pfRecPass', 'no', 'bus'], components: ['pfRecPiece', 'label', 'serial'],
     driverreports: ['pfRecReport', 'bus', 'problem'], breakdowns: ['pfRecBreakdown', 'bus', 'day'], claims: ['pfRecClaim', 'bus'],
+    policies: ['pfRecPolicy', 'bus'], claimnotes: ['pfRecClaimNote', 'day'],
     incidents: ['pfRecIncident', 'crew', 'day'], crewnotes: ['pfRecNote', 'crew', 'day'], attendance: ['pfAttendance', 'day'],
     routes: ['pfRecRoute', 'name'], rbalias: ['pfRecAlias', 'name'], meta: ['pfSetup']
   };
@@ -486,41 +489,87 @@ var Profile = (function (root) {
   /* The refused records one by one, each named and with its reason (v2/screens/me.js refusals). Fix sends the record
      again (Sync.retry: off the refused list, back on the to-send list); Discard throws the change away, asking first
      (Sync.discard). v2 has a third way, "open it to fix it", which needs each record's own sheet; this one stays with
-     the two ui.md 7.2 names. `names` by the record's key: until one is read, the row says its kind. */
-  function refusedBody(names) {
-    var K = Ki(), list = refusedList();
-    if (!list.length) return K.empty({ icon: 'check-circle', title: W.t('pfNotSent') });
-    return '<div class="pf-refs">' + K.group({ rows: list.map(function (r) {
-      return K.row({
-        title: names[r.key] || W.t((KINDS[r.store] || ['pfRecOther'])[0]), sub: whyText(r.reason),
-        right: { html: '<span class="pf-pills"><button type="button" class="pf-pill" data-act="pfFix" data-args="' + K.esc(r.key) + '">' + K.esc(W.t('pfFix')) +
-          '</button><button type="button" class="pf-pill pf-pill-red" data-act="pfDrop" data-args="' + K.esc(r.key) + '">' + K.esc(W.t('pfDiscard')) + '</button></span>' }
-      });
-    }) }) + '</div>';
+     the two ui.md 7.2 names. `names` by the record's key: until one is read, the row says its kind.
+     Insurance spec 2.6, last row: a refusal of a bus's policy (or of a bus that has one) and of the garage's insurers
+     is read through InsureWords.refusals, one row per bus: title inRefRow / inRefInsRow, sub inRefShort when somebody
+     else changed it first (any other reason: the reason, as for every record). Such a row has no Fix when somebody else
+     was first: what stands is looked at in the policy and entered again. Discard stays (for a bus, every key of it). A
+     bus's row opens its policy for whoever holds `insurance` (App.swap: Profile, this list, the policy). */
+  function insRefusals(list, ctx) {
+    var IW = root.InsureWords;
+    if (!IW || typeof IW.refusals !== 'function' || !ctx || !ctx.rows) return [];
+    try { return IW.refusals(list, ctx.rows('buses'), ctx.role, ctx.user) || []; } catch (e) { return []; }
   }
 
-  function refusedSpec() {
+  function pills(K, key, fix) {
+    return '<span class="pf-pills">' +
+      (fix ? '<button type="button" class="pf-pill" data-act="pfFix" data-args="' + K.esc(key) + '">' + K.esc(W.t('pfFix')) + '</button>' : '') +
+      '<button type="button" class="pf-pill pf-pill-red" data-act="pfDrop" data-args="' + K.esc(key) + '">' + K.esc(W.t('pfDiscard')) + '</button></span>';
+  }
+
+  /* One bus's row. The pills cannot sit inside a button, so the part that opens the policy is its own button in the
+     kit's row classes, beside them. */
+  function insRow(K, g, ctx) {
+    var stale = g.kind !== 'plain';
+    var title = g.busId ? W.t('inRefRow', { reg: g.reg }) : W.t('inRefInsRow');
+    var sub = stale ? W.t('inRefShort') : whyText(String(g.reason || ''));
+    var main = '<span class="k-row-title">' + K.esc(title) + '</span>' + (sub ? '<span class="k-row-sub">' + K.esc(sub) + '</span>' : '');
+    var opens = !!(g.busId && ctx && ctx.can && ctx.can('insurance'));
+    return '<div class="k-row">' +
+      (opens ? '<button type="button" class="k-row-main" data-act="pfPolicy" data-args="' + K.esc(g.busId) + '">' + main + '</button>'
+             : '<span class="k-row-main">' + main + '</span>') +
+      '<span class="k-row-r">' + pills(K, g.keys.join('\n'), !stale) + '</span>' +
+      '</div>';
+  }
+
+  function refusedBody(names, ctx) {
+    var K = Ki(), list = refusedList(), taken = {}, html = [];
+    if (!list.length) return K.empty({ icon: 'check-circle', title: W.t('pfNotSent') });
+    insRefusals(list, ctx).forEach(function (g) {
+      g.keys.forEach(function (k) { taken[k] = true; });
+      html.push(insRow(K, g, ctx));
+    });
+    list.forEach(function (r) {
+      if (taken[r.key]) return;
+      html.push(K.row({ title: names[r.key] || W.t((KINDS[r.store] || ['pfRecOther'])[0]), sub: whyText(r.reason), right: { html: pills(K, r.key, true) } }));
+    });
+    return '<div class="pf-refs">' + K.group({ rows: html }) + '</div>';
+  }
+
+  function refusedSpec(args, ctx) {
     var K = Ki(), names = {}, draw = null;
     return {
-      name: 'pfRefused', title: W.t('pfNotSent'), detent: 'large', body: refusedBody(names),
+      name: 'pfRefused', title: W.t('pfNotSent'), detent: 'large', body: refusedBody(names, ctx),
       onClose: function () { if (drawList === draw) drawList = null; },
       onOpen: function (h) {
         var s = root.Sync;
         draw = function () {
-          h.update(refusedBody(names));
+          h.update(refusedBody(names, ctx));
           Promise.all(refusedList().map(function (r) {
             return names[r.key] ? false : nameOf(r).then(function (name) { names[r.key] = name; return true; });
-          })).then(function (read) { if (read.some(Boolean)) K.afterPress(function () { h.update(refusedBody(names)); }); });
+          })).then(function (read) { if (read.some(Boolean)) K.afterPress(function () { h.update(refusedBody(names, ctx)); }); });
         };
         draw();
         drawList = draw;
         if (told.length) forgetSaid();      // the list shows them
-        K.on(h.el, 'pfFix', function (b) { if (s.retry(String(b.args))) K.toast(W.t('pfSentAgain')); draw(); });
+        /* a bus's row carries every refused key of that bus, one a line: each is sent again, as Discard lets go of each */
+        K.on(h.el, 'pfFix', function (b) {
+          var any = false;
+          String(b.args).split('\n').forEach(function (k) { if (s.retry(k)) any = true; });
+          if (any) K.toast(W.t('pfSentAgain'));
+          draw();
+        });
         K.on(h.el, 'pfDrop', function (b) {
           K.dialog({ title: W.t('pfDiscardTitle'), body: W.t('pfDiscardMsg'), ok: W.t('pfDiscard'), danger: true }).then(function (yes) {
             if (!yes) return;
-            Promise.resolve(s.discard(String(b.args))).then(draw);
+            /* every key is tried; one that could not be let go of is said (shNotSaved), and the list shows what is still refused */
+            Promise.all(String(b.args).split('\n').map(function (k) { return Promise.resolve().then(function () { return s.discard(k); }); }))
+              .then(draw, function () { K.toast(W.t('shNotSaved')); draw(); });
           });
+        });
+        K.on(h.el, 'pfPolicy', function (b) {
+          if (!ctx.can('insurance')) return;
+          A().swap(h, 'policy', { busId: String(b.args) });
         });
       }
     };

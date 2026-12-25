@@ -35,6 +35,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 
 os.environ["DB_PATH"] = tempfile.mktemp(suffix=".db")
 os.environ.pop("ENABLE_DEMO_SEED", None)
@@ -545,14 +546,53 @@ def scenes(p):
         p.twice("the %s says the insurer was told by phone" % who["role"], who, ("claims", cur(
             "claims", "cl-" + inc, toldOtherWayAt=stamp(), toldHow="phone", toldRef="R-1")))
         p.twice("the %s writes the claim number" % who["role"], who, ("claims", cur("claims", "cl-" + inc, claimNo="CN-991")))
-        p.twice("the %s saves the garage settings" % who["role"], who, ("meta", {
+        if p.pair:  # the steps, the follow-ups and the close are written by a version that names what it changed
+            p.twice("the %s writes when the surveyor comes" % who["role"], who, ("claims", cur(
+                "claims", "cl-" + inc, survey={"name": "Mr Sharma", "phone": "", "date": "2027-01-04"})))
+            p.twice("the %s writes a follow-up on it" % who["role"], who, ("claimnotes", {
+                "id": "cn-" + n.replace("-", ""), "claimId": "cl-" + inc, "incidentId": inc, "text": "surveyor called", "lookAgain": None}))
+            p.twice("the %s closes the claim" % who["role"], who, ("claims", cur(
+                "claims", "cl-" + inc, closed={"how": "withdrawn", "date": None, "why": "too small"})))
+        p.twice("the %s saves the garage settings" % who["role"], who, ("meta", dict(row("meta", "garage")[0] or {}, **{
             "key": "garage", "lat": 25.3, "lng": 83.0, "radiusM": 200, "locSet": True, "name": "Mahalaxmi", "biz": "Mahalaxmi",
-            "lateCutoff": "09:30", "labourRate": 250, "policyInsurer": {}}))
+            "lateCutoff": "09:30", "labourRate": 250, "policyInsurer": {}})))
     for who in (OWNER, SUP, CM, OFFICE):
         p.twice("the %s notes a conversation with a crew member" % who["role"], who, ("crewnotes", {
             "id": "cn-%s-%s" % (who["role"], x), "crewId": d1, "at": stamp(), "by": who["id"], "kind": "coaching",
             "text": "asked to call passengers before the stop", "scoreAt": 81, "starsAt": 4.1, "reviewsAt": 12,
             "createdAt": stamp()}))
+
+    print(" The insurance tracker: a save is the bus with its paper, the policy, and which insurer it is with")
+    p.lands(OWNER, ("meta", dict(cur("meta", "garage"), insurers=[{"id": "in-1", "name": "Alpha", "email": "", "cc": [], "hours": 48}])))
+    for who in (OWNER, SUP, OFFICE):
+        n = who["role"] + "-" + x
+        bus, one, two = "b-ins-" + n, "2027-12-30", "2027-12-31"
+        p.lands(OWNER, ("buses", {"id": bus, "regNo": "UP65 " + n, "odometer": 1000, "docs": [], "photos": []}))
+
+        def held(store, rid, **change):
+            """This person's own copy of a record, with `change` made to it. The office's, cut to what it is sent, says
+            that only the insurance part of it counts (v2/insure.js partOf)."""
+            got = S.redact_for(who, {"store": store, "id": rid, "data": row(store, rid)[0]})["data"]
+            return (store, dict(got, **(dict(change, _insurancePart=True) if got.get("_redacted") else change)))
+
+        def paper(day):
+            return [{"type": "Insurance", "number": "OG " + n, "expiry": int(time.mktime(time.strptime(day, "%Y-%m-%d"))) * 1000, "photo": ""}]
+        term = {"kind": "policy", "busId": bus, "number": "OG " + n, "start": "2027-01-01", "premium": 40000, "idv": 900000, "cover": "comp",
+                "pdf": [], "how": "typed"}
+        links = dict(row("meta", "garage")[0].get("policyInsurer") or {}, **{S.claim_mail.norm_policy("OG " + n): "in-1"})
+        p.twice("the %s adds a bus's policy" % who["role"], who, held("buses", bus, docs=paper(one)),
+                ("policies", dict(term, id="po-%s-%s" % (bus, one), expiry=one)), held("meta", "garage", policyInsurer=links))
+        p.twice("the %s puts its premium right" % who["role"], who, held("policies", "po-%s-%s" % (bus, one), premium=41000))
+        p.twice("the %s corrects its last day" % who["role"], who, held("buses", bus, docs=paper(two)),
+                ("policies", dict(term, id="po-%s-%s" % (bus, two), expiry=two, premium=41000, correctedFrom="po-%s-%s" % (bus, one))),
+                ("policies", dict(cur("policies", "po-%s-%s" % (bus, one)), _deleted=True, correctedTo="po-%s-%s" % (bus, two))))
+        p.twice("the %s puts the policy's document on it" % who["role"], who, held("policies", "po-%s-%s" % (bus, two),
+                pdf=["/uploads/" + "a" * 32 + ".pdf"]))
+        p.twice("the %s marks the renewal in hand" % who["role"], who, ("policies", {
+            "id": "hand-" + bus, "kind": "hand", "busId": bus, "on": True, "note": "with the agent"}))
+        p.twice("the %s marks the bus not on the road" % who["role"], who, ("policies", {
+            "id": "off-" + bus, "kind": "off", "busId": bus, "on": True, "reason": "sold", "otherWhy": ""}))
+        p.twice("the %s puts it back on the road" % who["role"], who, held("policies", "off-" + bus, on=False))
 
     print(" The names redBus shows")
 

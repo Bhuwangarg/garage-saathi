@@ -20,7 +20,9 @@
  *     custom property;
  *   - that build's own worker takes the page over, and with no signal after that the app opens whole, from that same build
  *     and no other;
- *   - no error on any page but the ones no signal makes.
+ *   - no error on any page but the ones no signal makes;
+ *   - a phone whose database a later build has moved on (a store more, a higher number) still opens it with this one, once
+ *     that later build is taken back.
  *
  * RED, each with one line of next/sw.js taken out (22 Dec): without FRESH -- the build before names one shell file fewer --
  * the open after it is taken back still runs the build put away; without skipWaiting() in the install, an open with no
@@ -130,6 +132,29 @@ async function serve(b, at) {
         const next = await K.open(phone, at, read);
         check(at + '  ' + what + ': and the open after runs it too', whole(next, b), show(next));
       }
+      /* A build after this one moves the phone's database on and is taken back. A browser never opens a database at a lower
+       * number than it has: without openNamed()'s second try (v2/db.js) this build has no copy at all on that phone. */
+      const later = await K.open(phone, at, read);
+      const was = await later.page.evaluate(async () => {
+        const name = DB.name(), all = await DB.all('meta');            // opened by this build: every store is there
+        const now = (await indexedDB.databases()).find((d) => d.name === name).version;
+        await new Promise((res, rej) => {
+          const q = indexedDB.open(name, now + 1);
+          q.onupgradeneeded = () => q.result.createObjectStore('later', { keyPath: 'id' });
+          q.onsuccess = () => { q.result.close(); res(); };
+          q.onerror = () => rej(q.error);
+        });
+        return { now, rows: all.length };
+      }).catch((e) => ({ error: String(e) }));
+      const after = await K.open(phone, at, read);
+      const got = await after.page.evaluate(async () => {
+        await DB.put('usage', { id: 'back-1', n: 1 });
+        const db = await new Promise((res, rej) => { const q = indexedDB.open(DB.name()); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+        const is = db.version; db.close();
+        return { is, rows: (await DB.all('meta')).length, kept: !!(await DB.get('usage', 'back-1')) };
+      }).catch((e) => ({ error: String(e) }));
+      check(at + '  a phone whose database a later build moved on: this build opens it, reads it and writes to it',
+        was.now > 0 && got.is === was.now + 1 && got.kept === true && got.rows === was.rows, JSON.stringify({ was, got }));
       await phone.close();
     }
   } catch (e) {

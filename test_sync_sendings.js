@@ -29,6 +29,8 @@
  *      so does the next save of it after an answer was lost, and one made after an answer that was long on its way
  *   9  a change the server refuses: what somebody else changed on the record is on the phone under it, also when their
  *      copy had come down while the change was still on its way, and was left for the push
+ *  10  a bus's papers are one field and many things: two people who put two different ones right both keep what they
+ *      typed, whoever is sent last, with an answer lost in between, and from a page of the version before
  *
  * The devices are the sync engine's own files against the real server on a clock the checks move (sync_days_kit.js).
  *
@@ -197,7 +199,7 @@ CASES.push(['3  put back when the first sending never arrived: nobody changed an
 CASES.push(['3b nor when one had arrived, the next did not, and it was put back to the one that had', async () => {
   const [w, sup, own] = await garage('u-sup', 'u-own');
   await saveLost(w, sup, 'jobcards', 'j1', { priority: 'high' });
-  sup.neverArrives = 1; sup.online = true;
+  sup.neverArrives = 2; sup.online = true;             // it is still out when the signal is said to be back, so it goes again at once
   await sup.save('jobcards', 'j1', { priority: 'urgent' });
   sup.fire('online');
   await w.run(1500);
@@ -268,7 +270,7 @@ CASES.push(['4d nor by the next sending, once it was answered while something el
     sup.down = 100;
     check('the priority was answered, and the remark waits', !sup.online && sup.waiting().length === 1 && (await w.data('jobcards', 'j1')).priority === 'high');
     if (between) {                                     // another one, which never arrived, and back to the one that was answered
-      sup.neverArrives = 1; sup.online = true;
+      sup.neverArrives = 2; sup.online = true;         // out when the signal is said to be back: it goes again at once
       await sup.save('jobcards', 'j1', { priority: 'urgent' });
       sup.fire('online');
       await w.run(1500);
@@ -617,6 +619,58 @@ CASES.push(['9d and a copy with nothing new in it is not asked for again', async
   check('the ones the changes were made on came down again, and were not put down to be read once more', noted === null, J(noted));
   await holds(w, 'the changes went', 'jobcards', 'j1', { priority: 'high' });
   await holds(w, 'both', 'parts', 'p1', { minQty: 7 });
+  await w.close();
+}]);
+
+const PAPERS = [{ type: 'Insurance', number: 'P-1', expiry: 1 }, { type: 'Fitness', number: 'F-1', expiry: 1 }, { type: 'Permit', number: 'R-1', expiry: 1 }];
+/* `docs` as a page writes it: the list this device holds, with one paper's day changed, or one paper more. */
+const dayOf = async (d, number, expiry) => ({ docs: (await d.row('buses', 'b1')).docs.map((p) => (p.number === number ? Object.assign({}, p, { expiry }) : p)) });
+const moreOf = async (d, paper) => ({ docs: (await d.row('buses', 'b1')).docs.concat([paper]) });
+const days = (row) => (row.docs || []).reduce((o, p) => { o[p.number] = p.expiry; return o; }, {});
+async function papered(...people) {
+  const all = await garage(...people);
+  await all[0].seed('u-own', [['buses', 'b1', Object.assign({}, FIXTURE[0][2], { docs: PAPERS })]]);
+  await all[0].run(9000);
+  return all;
+}
+CASES.push(['10 two people put two different papers of one bus right, one of them with no signal: both stand', async () => {
+  const [w, sup, own] = await papered('u-sup', 'u-own');
+  sup.online = false;
+  await sup.save('buses', 'b1', await dayOf(sup, 'P-1', 5));
+  await sup.save('buses', 'b1', await moreOf(sup, { type: 'PUC', number: 'U-1', expiry: 9 }));
+  await saveSent(w, own, 'buses', 'b1', await dayOf(own, 'F-1', 2));
+  sup.online = true; sup.fire('online');
+  await w.settle();
+  const there = days(await w.data('buses', 'b1'));
+  check('the insurance day and the paper added with no signal are on the server', there['P-1'] === 5 && there['U-1'] === 9, J(there));
+  check('and the fitness day put right at the desk meanwhile is still there', there['F-1'] === 2 && there['R-1'] === 1, J(there));
+  const said = sup.sent[sup.sent.length - 1].records.filter((r) => r.store === 'buses')[0] || {};
+  check('the push said which papers it changed', same(said.papers, [['Insurance', 'P-1'], ['PUC', 'U-1']]), J(said.papers));
+  await agreed(w, 'both papers', [sup, own], 'buses', 'b1');
+  await w.close();
+}]);
+CASES.push(['10b the same with the answer lost, and the desk changing the paper that had gone', async () => {
+  const [w, sup, own] = await papered('u-sup', 'u-own');
+  await saveLost(w, sup, 'buses', 'b1', await dayOf(sup, 'P-1', 5));
+  check('the first went, and its answer did not come', days(await w.data('buses', 'b1'))['P-1'] === 5 && sup.waiting().length === 1);
+  await saveSent(w, own, 'buses', 'b1', await dayOf(own, 'P-1', 6));        // on the copy with 5 in it: seen, and changed
+  await saveSent(w, own, 'buses', 'b1', await dayOf(own, 'F-1', 2));
+  await w.settle();                                                          // the phone has its line back and sends the same again
+  const there = days(await w.data('buses', 'b1'));
+  check('what the desk put after it stands, and so does the other paper', there['P-1'] === 6 && there['F-1'] === 2, J(there));
+  await agreed(w, 'sent again', [sup, own], 'buses', 'b1');
+  await w.close();
+}]);
+CASES.push(['10c an odometer typed on an old copy says nothing of the papers', async () => {
+  const [w, sup, own] = await papered('u-sup', 'u-own');
+  sup.online = false;
+  await sup.save('buses', 'b1', { odometer: 1500 });
+  await saveSent(w, own, 'buses', 'b1', await dayOf(own, 'F-1', 2));
+  sup.online = true; sup.fire('online');
+  await w.settle();
+  await holds(w, 'the odometer is there', 'buses', 'b1', { odometer: 1500 });
+  check('and the paper put right meanwhile', days(await w.data('buses', 'b1'))['F-1'] === 2);
+  await agreed(w, 'odometer and paper', [sup, own], 'buses', 'b1');
   await w.close();
 }]);
 

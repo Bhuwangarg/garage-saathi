@@ -122,6 +122,7 @@ var NextBusAdmin = (function (root) {
 
   function Kt() { return root.Kit; }
   function esc(s) { return Kt().esc(s); }
+  function pic(s) { return Kt().pic(s); }                      // the address a record's picture is asked at
   function isNum(v) { return typeof v === 'number' && isFinite(v); }
   function live(r) { return !!r && !r._deleted; }
   function text(v) { var s = v == null ? '' : String(v).replace(/^\s+|\s+$/g, ''); return s === '' ? null : s; }
@@ -330,7 +331,7 @@ var NextBusAdmin = (function (root) {
     if (!ctx.can('addBus')) return lockedSpec(W.t('baNew'));
     var companies = distinct(rowsOf(ctx, 'buses').map(function (b) { return b.company; }), 40);
     var body =
-      K.group({ rows: [K.field({ id: 'ba-reg', label: W.t('baReg'), stack: true, autocap: 'characters', placeholder: 'RJ14 PB 8117' })] }) +
+      K.group({ rows: [K.field({ id: 'ba-reg', label: W.t('baReg'), stack: true, autocap: 'characters', placeholder: 'RJ14 PB 8117', value: args && args.reg ? String(args.reg) : undefined })] }) +
       '<p class="sh-err" id="ba-dup" role="alert" hidden></p>' +
       '<datalist id="ba-companies">' + options(companies) + '</datalist>' +
       K.group({
@@ -465,13 +466,20 @@ var NextBusAdmin = (function (root) {
 
   function slotHtml(has, src, label, key) {
     return '<label class="ct-slot' + (has ? ' ct-slot-has' : '') + '">' +
-      (has ? '<img class="ct-slot-img" alt="" src="' + esc(src) + '">' : root.Icon('camera', 28) + '<span class="ct-slot-t">' + esc(label) + '</span>') +
+      (has ? '<img class="ct-slot-img" alt="" src="' + pic(src) + '">' : root.Icon('camera', 28) + '<span class="ct-slot-t">' + esc(label) + '</span>') +
       '<input class="k-vh" type="file" accept="image/*" capture="environment" data-ba-photo="' + esc(key) + '"></label>';
   }
 
   function paperSpec(args, ctx) {
     var K = Kt(), def = paperDef(args && args.kind);
     var title = def ? W.t(def.word) : W.t('baPaperNo');
+    /* spec 4.14: insurance is a policy now. Whoever calls this, it opens the bus's policy for who holds `insurance` and draws nothing
+       itself (no photo box, no Remove, no date box); anybody else gets the lock. The other four papers are below, untouched. */
+    if (def && def.key === 'insurance') {
+      if (!ctx.can('insurance')) return lockedSpec(title);
+      ctx.open('policy', { busId: String(args.busId) });
+      return null;
+    }
     if (!ctx.can('addBus')) return lockedSpec(title);
     var bus = busById(ctx, args && args.busId);
     if (!bus || !def) return goneSpec(title);
@@ -703,7 +711,7 @@ var NextBusAdmin = (function (root) {
       function cell(label, key) {
         var inp = '<input class="k-vh" type="file" accept="image/*" capture="environment" data-ba-photo="' + key + '">';
         return '<div><p class="fl-lab-t">' + esc(label) + '</p>' + (st[key]
-          ? '<label class="ba-ph"><img class="fl-thumb" alt="" src="' + esc(st[key]) + '">' + inp + '</label>'
+          ? '<label class="ba-ph"><img class="fl-thumb" alt="" src="' + pic(st[key]) + '">' + inp + '</label>'
           : '<label class="fl-add" aria-label="' + esc(tk) + '">' + root.Icon('camera', 22) + inp + '</label>') + '</div>';
       }
       if (asBill) return slotHtml(!!st.bill, st.bill, W.t('baBill'), 'bill');

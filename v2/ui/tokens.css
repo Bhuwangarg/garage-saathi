@@ -173,9 +173,9 @@
   /* Desk only: the left rail that replaces the bottom bar at >= 1024px. --pad 8 +
    * mark 20 + --s2 8 + label (~84 Latin, wider in Devanagari) + --pad 8, so 160
    * leaves 32 of slack. Yard has no rail, hence no yard value.
-   * Vertically: twelve items at --tap 32px is 384px of a 768px office screen, so
-   * every slot a supervisor or an owner holds fits and More disappears entirely
-   * at a desk. Content keeps 1024 - 160 = 864px. */
+   * Vertically: fifteen items at --tap 32px is 480px of a 768px office screen, so
+   * every slot an owner holds fits and More disappears entirely at a desk (the
+   * supervisor's rail keeps five behind More on purpose; see RAIL_OFF). Content keeps 1024 - 160 = 864px. */
   --rail-w: 160px;
     /* The widest a column of prose or rows gets at a desk, so a 1366px screen
      * does not stretch one sentence across the whole of it. Consumed by Today

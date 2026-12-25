@@ -51,6 +51,9 @@ global.Cost = require(path.join(V2, 'cost.js'));
 global.Outside = require(path.join(V2, 'outside.js'));
 global.Seats = require(path.join(V2, 'seats.js'));
 global.Caps = require(path.join(V2, 'caps.js'));
+global.ClaimRules = require(path.join(V2, 'claimrules.js'));
+global.Insure = require(path.join(V2, 'insure.js'));
+global.InsureWords = require(path.join(NEXT, 'insurewords.js'));
 global.S = { user: null, cache: {} };
 const screens = {};
 global.App = { screen(id, def) { screens[id] = def; }, defineSheet() {} };
@@ -121,13 +124,19 @@ function formattersMadeBy(fn) {
 }
 
 /* The owner's Inbox with `bills` unpaid bills older than 30 days (two dates a row), a stock count short on every
-   part (the day of the count on each row), gate checks waiting (the time each was sent), papers running out and
-   pending challans with dates. */
+   part (the day of the count on each row), gate checks waiting (the time each was sent), papers and policies running out
+   (the day the renewal was taken in hand on every second one), pending challans with dates, and accidents: of four, two whose
+   insurer waits (the day and the hour), one told and quiet since, one a supervisor would not claim (a day each). */
 function inboxCache(bills) {
   const buses = [], purchases = [], gatechecks = [], challans = [], parts = [], lines = [];
+  const policies = [], incidents = [], claims = [];
   for (let i = 0; i < 40; i++) {
     const reg = 'RJ14 PA ' + (1000 + i);
-    buses.push({ id: 'b' + i, regNo: reg, docs: [{ type: 'Insurance', number: 'I' + i, expiry: NOW + (i % 25) * DAY }] });
+    buses.push({ id: 'b' + i, regNo: reg, docs: [{ type: 'Fitness', number: 'F' + i, expiry: NOW + (i % 25) * DAY }, { type: 'Insurance', number: 'I' + i, expiry: NOW + (i % 25) * DAY }] });
+    if (i % 2) policies.push({ id: 'hand-b' + i, kind: 'hand', busId: 'b' + i, on: true, by: 'u-own', at: NOW - i * DAY });
+    incidents.push({ id: 'i' + i, type: 'accident', busId: 'b' + i, at: NOW - (i + 1) * HOUR });
+    if (i % 4 === 1) claims.push({ id: 'cl-i' + i, incidentId: 'i' + i, toldOtherWayAt: NOW - (20 + i) * DAY, toldOtherWayBy: 'u-own' });
+    if (i % 4 === 2) claims.push({ id: 'cl-i' + i, incidentId: 'i' + i, notClaimSuggest: { why: 'a scratch', by: 'u-own', at: NOW - i * HOUR } });
     gatechecks.push({ id: 'g' + i, busId: 'b' + i, userId: 'u-sup', status: 'awaiting', sentAt: NOW - (i + 1) * 37 * 60000, items: { brakes: { ok: false, label: 'Brakes' } } });
     challans.push({ id: reg.replace(/ /g, ''), rc: reg, pendingCount: 1, pendingFine: 500, fetchedAt: NOW - DAY,
       challans: [{ status: 'Pending', date: '2026-' + String(1 + (i % 11)).padStart(2, '0') + '-1' + (i % 9) }] });
@@ -138,11 +147,11 @@ function inboxCache(bills) {
   return {
     buses, purchases, gatechecks, challans, parts, audits: [{ id: 'au1', at: NOW - 3 * DAY, lines }], stockmoves: [],
     breakdowns: [], driverreports: [], drivers: [], dutylog: [], gatepasses: [], jobcards: [], ledger: [], nightlist: [],
-    users: [{ id: 'u-own', name: 'Owner' }]
+    policies, incidents, claims, claimnotes: [], meta: [{ id: 'garage', key: 'garage' }], users: [{ id: 'u-own', name: 'Owner' }]
   };
 }
 
-test('#2c: an Inbox of 300 old bills, 40 gate checks, 40 papers, 40 challans and a short count makes no date formatter per row', () => {
+test('#2c: an Inbox of 300 old bills, 40 gate checks, 40 papers, 40 policies, 40 accidents, 40 challans and a short count makes no date formatter per row', () => {
   ['en', 'hi'].forEach((lang) => {
     W.setLang(lang);
     try {
@@ -151,13 +160,32 @@ test('#2c: an Inbox of 300 old bills, 40 gate checks, 40 papers, 40 challans and
       const made = formattersMadeBy(() => { ix = I.index(cache, 'owner', NOW, 'u-own', []); });
       const kinds = {};
       ix.rows.concat(ix.unranked).forEach((r) => { kinds[r.kind] = (kinds[r.kind] || 0) + 1; });
-      assert.ok(kinds.oldBill === 300 && kinds.gateDecide === 40 && kinds.stock === 40 && kinds.busPaper > 20 && kinds.challan === 40,
+      assert.ok(kinds.oldBill === 300 && kinds.gateDecide === 40 && kinds.stock === 40 && kinds.busPaper > 20 && kinds.challan === 40 &&
+        kinds.insurance === 40 && kinds.claim >= 20 && kinds.quietClaim === 10 && kinds.notClaim === 10,
         'the fixture must raise every kind that names a date, or this proves nothing: ' + JSON.stringify(kinds));
       /* three patterns (day and month, weekday, hour and minute): at most one each, the first time, in this language */
       assert.ok(made <= 3, lang + ': ' + made + ' date formatters made for ' + (ix.rows.length + ix.unranked.length) +
         ' rows; one per language and pattern is the whole cost (toLocaleDateString builds one on every call)');
       const again = formattersMadeBy(() => { I.index(inboxCache(600), 'owner', NOW, 'u-own', []); });
       assert.strictEqual(again, 0, lang + ': the second Inbox, twice the size, made ' + again + ' more');
+    } finally { W.setLang('en'); }
+  });
+});
+
+test('#2c: the list of every bus\'s policy, a day on each row, makes one formatter per language, and each day reads as toLocaleDateString wrote it', () => {
+  const cache = inboxCache(0), read = (store) => cache[store] || [];
+  ['en', 'hi'].forEach((lang) => {
+    W.setLang(lang);
+    try {
+      let lines = [];
+      const made = formattersMadeBy(() => { Insure.listOf(read, NOW).sections.forEach((s) => s.rows.forEach((e) => lines.push(InsureWords.state(e.st).line))); });
+      /* two of the forty run out today and are said without a day */
+      assert.ok(lines.length === 40 && lines.filter((l) => /202[67]/.test(l)).length === 38, 'forty rows, a day on each but two: ' + JSON.stringify(lines.slice(0, 3)));
+      assert.ok(made <= 1, lang + ': ' + made + ' date formatters made for ' + lines.length + ' rows');
+      values().filter((v) => typeof v === 'number' && Math.abs(v) < 8e15).forEach((v) => {
+        assert.strictEqual(InsureWords.date(v), new Date(v).toLocaleDateString(loc(), { day: 'numeric', month: 'short', year: 'numeric' }), lang + ' date(' + v + ')');
+      });
+      ['', null, undefined, NaN, Infinity, 1e20].forEach((v) => assert.strictEqual(InsureWords.date(v), '', lang + ': no day, no words: ' + v));
     } finally { W.setLang('en'); }
   });
 });

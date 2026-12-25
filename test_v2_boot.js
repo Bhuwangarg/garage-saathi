@@ -62,10 +62,6 @@ const ORDER = [
    * from a piece on Fuel & tyres, which is why they are a ui/ builder and not
    * jobcard.js (docs/v2/plan/outside-repair-frontend-slices.md, slice OR2). */
   'ui/passes.js',
-  /* CHANGED ON PURPOSE, insurance-claim-mail (5 Dec 2026): the claim's sheets -- the claim, "told another way" and
-   * the insurers -- reached from People, Attention, a bus's page and Me, so a ui/ builder like passes.js and not a
-   * screen. Every neighbour is resolved at call time; at load it registers its words and declares `Claim`. */
-  'ui/claims.js',
   'ui/nav.js',
   'db.js', 'sync.js', 'pullapply.js', 'night.js',
   /* outside.js is pure, like the three above it: rows and `now` go in, a number
@@ -84,7 +80,20 @@ const ORDER = [
    * (audit D7; docs/v2/plan/round5-back-and-sheets-ui.md). It listens to the router, so it comes after it, and the
    * frame and boot call it, so it comes before them. */
   'history.js',
-  'cache.js', 'shell.js',
+  'cache.js',
+  /* CHANGED ON PURPOSE, insurance-tracker (15 Dec 2026): the rules and the writes of a claim and of a policy, moved out
+   * of the two sheet files so that Saathi Next can load them. Data modules: each resolves its neighbours at call time
+   * and at load declares one name, so neither has an entry in DEPS. */
+  'claimrules.js', 'insure.js',
+  /* CHANGED ON PURPOSE, insurance-claim-mail (5 Dec 2026): the claim's sheets -- the claim, "told another way" and
+   * the insurers -- reached from People, Attention, a bus's page and Me, so a ui/ builder like passes.js and not a
+   * screen. At load it takes its rules from ClaimRules, registers its words and declares `Claim`.
+   * CHANGED ON PURPOSE, insurance-tracker (15 Dec 2026): it stood after ui/passes.js, and follows its rules now. */
+  'ui/claims.js',
+  /* CHANGED ON PURPOSE, insurance-tracker (15 Dec 2026): the policy sheets (insurance-tracker-frontend-slices.md
+   * section 4). At load it takes its rules from Insure; it calls Claim.* for its words at call time. */
+  'ui/policy.js',
+  'shell.js',
   /* The login, which is NOT a screen and is deliberately not in screens/: it
    * must be reachable holding no capability, so it can never appear in
    * Caps.SCREENS -- the list SCREENS_SLOT is checked against. It sits with the
@@ -106,6 +115,8 @@ const STYLES = ['ui/tokens.css', 'ui/components.css', 'ui/screens.css', 'ui/logi
                 'ui/buses.css', 'ui/fuel.css', 'ui/money.css', 'ui/people.css', 'ui/reviews.css',
                 // CHANGED ON PURPOSE, insurance-claim-mail: the claim's sheets' own stylesheet (v2/ui/claims.js).
                 'ui/claims.css',
+                // CHANGED ON PURPOSE, insurance-tracker: the Policies register, the walk and the policy sheets.
+                'ui/insurance.css',
                 'ui/store.css', 'ui/me.css',
                 // The Saathi design system (docs/v2/plan/saathi-design-ui.md), linked last.
                 'ui/saathi.css'];
@@ -122,6 +133,10 @@ const STYLES = ['ui/tokens.css', 'ui/components.css', 'ui/screens.css', 'ui/logi
  * adjacent pair throw; it cannot, without introducing the load-time coupling the
  * codebase spent effort removing, so the swap is caught here instead. */
 const DEPS = {
+  // The claim's sheets take the rules by name as they load, and register their words.
+  'ui/claims.js': ['ui/words.js', 'claimrules.js'],
+  /* insurance-tracker: the policy sheets build on the photo viewer, the overlay, the claim's words and their own rules. */
+  'ui/policy.js': ['ui/icons.js', 'ui/words.js', 'ui/overlay.js', 'ui/photos.js', 'insure.js', 'ui/claims.js'],
   'ui/states.js': ['ui/icons.js'],
   'ui/overlay.js': ['ui/icons.js'],
   'ui/photos.js': ['ui/icons.js'],

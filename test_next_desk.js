@@ -3,7 +3,10 @@
  * it builds itself -- no server, no port -- and exits non-zero on any failure)
  *
  * What the slice cut (saathi-next-frontend-slices.md, N7) asks this file to hold:
- *   1. places per role come from caps: the office has People and Reviews and nothing else under today's caps
+ *   1. places per role come from caps: the office has People, Insurance and Reviews and nothing else under today's caps
+ *      (Insurance: insurance-tracker-next-ui.md section 3 and 11.6, changed on purpose in slice 5b; the item sits right
+ *      after People for the owner, the supervisor and the office, and its count is the screen's own count(), with the
+ *      dark pill the Inbox has)
  *   2. a sheet opened while the desk is mounted renders into the detail pane, not as a sheet over the page
  *   3. unmounting puts sheets back
  * and what the desk has to get right and nothing else would notice:
@@ -48,19 +51,33 @@ const ids = (role) => Desk.places(role).map((p) => p.id);
 
 /* ================================================================= part 1: places */
 
-test('owner: Today, Inbox, Money, Buses, On time, People, Fuel, Reviews', () => {
-  assert.deepStrictEqual(ids('owner'), ['today', 'inbox', 'money', 'buses', 'ontime', 'people', 'fuel', 'stock', 'reviews']);
+test('owner: Today, Inbox, Money, Buses, On time, People, Insurance, Fuel, Reviews', () => {
+  assert.deepStrictEqual(ids('owner'), ['today', 'inbox', 'money', 'buses', 'ontime', 'people', 'insurance', 'fuel', 'stock', 'reviews']);
 });
 
-test('supervisor: Yard, Tonight, Inbox, Buses, On time, People, Fuel, Stock, Reviews, Money (Money as a Fleet segment)', () => {
-  assert.deepStrictEqual(ids('supervisor'), ['yard', 'tonight', 'inbox', 'buses', 'ontime', 'people', 'fuel', 'stock', 'reviews', 'fmoney']);
+test('supervisor: Yard, Tonight, Inbox, Buses, On time, People, Insurance, Fuel, Stock, Reviews, Money (Money as a Fleet segment)', () => {
+  assert.deepStrictEqual(ids('supervisor'), ['yard', 'tonight', 'inbox', 'buses', 'ontime', 'people', 'insurance', 'fuel', 'stock', 'reviews', 'fmoney']);
   const m = Desk.places('supervisor').filter((p) => p.id === 'fmoney')[0];
   assert.strictEqual(m.screen, 'fleet');
   assert.strictEqual(m.seg, 'money');
 });
 
-test('office sees only People and Reviews under today\'s caps (ux.md "Office")', () => {
-  assert.deepStrictEqual(ids('office'), ['people', 'reviews']);
+test('office sees only People, Insurance and Reviews under today\'s caps (ux.md "Office", insurance ui section 3)', () => {
+  assert.deepStrictEqual(ids('office'), ['people', 'insurance', 'reviews']);
+});
+
+test('the Insurance place: the insurance screen, shield, under Fleet for all three, urgent (the dark pill), only with the insurance cap', () => {
+  ['owner', 'supervisor', 'office'].forEach((r) => {
+    const p = Desk.places(r).filter((x) => x.id === 'insurance')[0];
+    assert.ok(p, r + ' has no Insurance place');
+    assert.deepStrictEqual({ screen: p.screen, word: p.word, icon: p.icon, section: p.section, urgent: p.urgent },
+      { screen: 'insurance', word: 'insurance', icon: 'shield', section: 'fleet', urgent: true }, r);
+  });
+  const real = global.Caps.can;
+  try {
+    global.Caps.can = (role, cap) => cap !== 'insurance' && real(role, cap);
+    ['owner', 'supervisor', 'office'].forEach((r) => assert.ok(ids(r).indexOf('insurance') < 0, r + ' keeps Insurance without the cap'));
+  } finally { global.Caps.can = real; }
 });
 
 test('the roles that keep the phone layout have no desk places', () => {
@@ -74,7 +91,7 @@ test('a place is drawn only while its cap is held', () => {
     assert.ok(ids('owner').indexOf('inbox') < 0, 'Inbox still there without viewAttention');
     assert.ok(ids('owner').indexOf('money') >= 0);
     global.Caps.can = (role, cap) => cap !== 'crewReviews' && real(role, cap);
-    assert.deepStrictEqual(ids('office'), ['people']);
+    assert.deepStrictEqual(ids('office'), ['people', 'insurance']);
     global.Caps.can = () => false;
     assert.deepStrictEqual(ids('owner'), []);
   } finally { global.Caps.can = real; }
@@ -112,6 +129,17 @@ test('desk.css: 220 / 400 / the rest; tokens only; nothing blurs; no desk rule o
   });
 });
 
+test('the pane\'s handle has the three names a sheet reads: pane is true, clean() does nothing, dirty() is false', () => {
+  /* the kit's handle has the same two methods (next/kit.js handleOf), so a caller need not know where it is */
+  const kit = read(path.join(NEXT, 'kit.js')), kh = kit.slice(kit.indexOf('function handleOf'));
+  ['clean', 'dirty'].forEach((n) => assert.ok(new RegExp('\\b' + n + ': function').test(kh), 'the kit has no ' + n));
+  const h = Desk._handleFor({ h: { el: null }, spec: {} });
+  ['update', 'close', 'clean', 'dirty'].forEach((n) => assert.strictEqual(typeof h[n], 'function', 'the pane\'s handle has no ' + n));
+  assert.strictEqual(h.pane, true, 'a sheet cannot tell it is in the pane');
+  assert.strictEqual(h.clean(), undefined);
+  assert.strictEqual(h.dirty(), false);
+});
+
 /* ================================================================= part 2: a real page */
 
 test('in a real page: sheets go to the detail pane, the picker stays a modal, unmount restores sheets', async () => {
@@ -138,7 +166,9 @@ test('in a real page: sheets go to the detail pane, the picker stays a modal, un
       };
       var plain = function (t) { return function (el) { el.innerHTML = '<div class="k-header"><h1 class="k-title">' + t + '</h1></div>'; }; };
       var defs = { inbox: { render: rowsOf, count: function () { return 7; } }, today: { render: plain('Today') }, money: { render: plain('Money') },
-        fleet: { render: plain('Fleet') }, people: { render: plain('People') }, reviews: { render: plain('Reviews') } };
+        fleet: { render: plain('Fleet') }, people: { render: plain('People') }, reviews: { render: plain('Reviews') },
+        insurance: { render: plain('Insurance'), count: function () { return window.__insN; } } };
+      window.__insN = 3;
       window.App = { registry: function () { return { screens: defs, sheets: {} }; } };
       window.mk = function (role) { return { user: { id: 'u-test', name: 'Test Owner (owner)', role: role }, role: role, can: function (c) { return Caps.can(role, c); },
         now: function () { return Date.now(); }, rows: function () { return []; }, redraw: function () {}, desk: true }; };
@@ -147,15 +177,19 @@ test('in a real page: sheets go to the detail pane, the picker stays a modal, un
     const q = (sel) => page.evaluate((s) => document.querySelectorAll(s).length, sel);
     const text = (sel) => page.evaluate((s) => { const e = document.querySelector(s); return e ? e.textContent.trim() : null; }, sel);
 
-    /* office first: two places, no more */
+    /* office first: three places, no more (Insurance after People, insurance ui 11.6) */
     await page.evaluate(() => Desk.mount(document.getElementById('screen'), mk('office')));
-    assert.deepStrictEqual(await page.$$eval('.dk-item', (e) => e.map((x) => x.querySelector('span span').textContent)), ['People', 'Reviews']);
+    assert.deepStrictEqual(await page.$$eval('.dk-item', (e) => e.map((x) => x.querySelector('span span').textContent)), ['People', 'Insurance', 'Reviews']);
+    assert.strictEqual(await text('.dk-item.on'), 'People', 'the office\'s desk no longer opens on People');
+    assert.strictEqual(await text('.dk-nav .dk-item[data-args="insurance"] .dk-count.dk-count-ink'), '3', 'the Insurance count is the screen\'s own count(), in the dark pill');
+    await page.evaluate(() => { window.__insN = null; Desk.redraw(mk('office')); });
+    assert.strictEqual(await q('.dk-nav .dk-item[data-args="insurance"] .dk-count'), 0, 'a count of null (data not read) drew a number');
     await page.evaluate(() => { Desk.unmount(); S.route = null; });
 
     /* owner */
     await page.evaluate(() => Desk.mount(document.getElementById('screen'), mk('owner')));
     const items = await page.$$eval('.dk-item', (e) => e.map((x) => x.querySelector('span span').textContent));
-    assert.deepStrictEqual(items, ['Today', 'Inbox', 'Money', 'Buses', 'On time', 'People', 'Fuel', 'Stock', 'Reviews']);
+    assert.deepStrictEqual(items, ['Today', 'Inbox', 'Money', 'Buses', 'On time', 'People', 'Insurance', 'Fuel', 'Stock', 'Reviews']);
     assert.strictEqual(await text('.dk-item.on'), 'Today');
     assert.strictEqual(await text('.dk-nav .dk-item[data-args="inbox"] .dk-count'), '7', 'the Inbox count is the screen\'s own count()');
 

@@ -1,4 +1,4 @@
-/* Garage Saathi v2 — the capability table and the thirteen screens.
+/* Garage Saathi v2 — the capability table and the fifteen screens.
  *
  * Data and one predicate. No DOM, no store, no clock.
  *
@@ -106,6 +106,11 @@
     // whoever logs the accident (`logIncident`); sent by these two, the server's v2_perms.CLAIM_SENDERS.
     // "Owner only" is this one line and that one (insurance-claim-mail-contract.md §1). NEW, not v1's.
     sendClaim: ['owner', 'supervisor'],
+    // Not claiming (the owner's answer 7, 15 Dec 2026; insurance-tracker-owner-answers.md section 6): only the owner
+    // marks a claim "not claiming" or takes the mark off, and the server refuses it from any other role; the supervisor
+    // may suggest it, with a reason. Two capabilities, so a screen never works one out from the other.
+    notClaim: ['owner'],
+    suggestNotClaim: ['owner', 'supervisor'],
     // Issuing the slip that lets a unit out of the gate, and signing off what
     // comes back against it. The supervisor sends the work out, so it is theirs.
     outsideJob: ['owner', 'supervisor'],
@@ -176,6 +181,13 @@
     requestPart: ['supervisor', 'owner'],      // ask the store to issue a part against a job
     money: ['owner', 'supervisor'],            // Money tab (owner-weighted)
     fleet: ['owner', 'supervisor'],            // Fleet tab
+    // Policies: the register of every bus's insurance policy, and the one policy sheet. Declared by
+    // Policies; Buses (its Insurance row) and Attention (its insurance rows) list it in `gates`.
+    // insurance-tracker-ui.md section 0. NEW, not v1's.
+    // CHANGED ON PURPOSE, insurance-tracker owner answers (15 Dec 2026, answers 3 and 4): the office keeps the policies,
+    // so it is the third role -- and the last: nobody else sees a policy's document or its premium. The server's copy
+    // is v2_perms.INSURANCE_ROLES. `fleet` did not move with it: the office still does not open Buses.
+    insurance: ['owner', 'supervisor', 'office'],
     people: ['owner', 'supervisor'],           // People tab (owner-weighted)
     bills: ['owner', 'supervisor', 'store'],   // Bills tab (store manages supplier bills)
     // Marking a supplier's bill as paid is money leaving the business, so the
@@ -261,9 +273,9 @@
   }
 
   /* ---------------------------------------------------------------------- *
-   * SCREENS — the thirteen (DECISIONS.md §15), in RAIL ORDER.
+   * SCREENS — the fifteen (DECISIONS.md §15 named thirteen; Policies and Claims make 15), in RAIL ORDER.
    *
-   * THIRTEEN SCREENS, TWELVE DESTINATIONS: `jobcard` has `nav: false` and is
+   * FIFTEEN SCREENS, FOURTEEN DESTINATIONS: `jobcard` has `nav: false` and is
    * reached from `jobs`, exactly as the foundation already says for mechanic
    * ("5 destinations, 4 tabs") and store.
    *
@@ -312,7 +324,7 @@
        * `insights` and `dashboard` are v1's five "what is wrong?" screens
        * folded into these rows (v2-ux.md §5.1: pilferage, insights, safety,
        * breakdowns, alerts, storehealth, gatechecks all become rows here). */
-      gates: ['gateDecide', 'verifyJob', 'challans', 'insights', 'dashboard'],
+      gates: ['gateDecide', 'verifyJob', 'challans', 'insights', 'dashboard', 'insurance', 'notClaim'],
     },
     jobs: {
       title: 'Jobs', word: 'scJobs', order: 3, nav: true, mark: 'job',
@@ -352,10 +364,25 @@
       // `assignDriver` is card 8's link to the Duty board (§1.9). Both were gated
       // correctly in the screen and absent here, so the "no capability is held
       // without a path" sweep could not see either one. Found by slice B.
-      gates: ['addBus', 'logService', 'challans', 'liveMap', 'addJob', 'assignDriver'],
+      gates: ['addBus', 'logService', 'challans', 'liveMap', 'addJob', 'assignDriver', 'insurance'],
+    },
+    /* Policies and Claims (insurance-tracker-ui.md section 1). CHANGED ON PURPOSE, insurance-tracker
+     * (14 Dec 2026): two screens enter the rail directly after Buses, every later `order` moves down
+     * by two, and the pinned "thirteen screens" in test_v2_router.js / test_v2_shell.js / test_v2_ui.js
+     * become fifteen. Neither is in the owner's or the supervisor's NAV_SLOTS, so on their phones both sit in More;
+     * Policies is in the office's own (NAV_SLOTS below), who keeps the policies. */
+    policies: {
+      title: 'Policies', word: 'scPolicies', order: 6, nav: true, mark: 'shield',
+      declares: ['insurance'],
+      gates: ['addBus'],
+    },
+    claims: {
+      title: 'Claims', word: 'scClaims', order: 7, nav: true, mark: 'doc',
+      declares: ['logIncident'],
+      gates: ['sendClaim', 'notClaim', 'suggestNotClaim'],
     },
     store: {
-      title: 'Store', word: 'scStore', order: 6, nav: true, mark: 'part',
+      title: 'Store', word: 'scStore', order: 8, nav: true, mark: 'part',
       declares: ['viewStore'],
       // `bills` is the operational half of the split — managing the bill is
       // here, the spend total is Money's. `viewWarranty` survives as a flag on
@@ -364,7 +391,7 @@
               'manageComponents', 'viewWarranty', 'requestPart'],
     },
     money: {
-      title: 'Money', word: 'scMoney', order: 7, nav: true, mark: 'money',
+      title: 'Money', word: 'scMoney', order: 9, nav: true, mark: 'money',
       // screens-money-people.md §0.1 declares BOTH. Owner and supervisor hold
       // each of them, so "any of which admits" and "all of which admit" are the
       // same set today; it is written as the declaration the spec gives.
@@ -372,16 +399,16 @@
       gates: ['viewCompanyBilling', 'bills', 'challans', 'dashboard'],
     },
     people: {
-      title: 'People', word: 'scPeople', order: 8, nav: true, mark: 'person',
+      title: 'People', word: 'scPeople', order: 10, nav: true, mark: 'person',
       declares: ['crewPerf'],
       // §0.1's inner gates, plus the crew bank's bulk archive and the blended
       // score. Salary is behind `money` — the gate, not the screen (§3.4).
       gates: ['manageDrivers', 'crewNote', 'manageCrewLogins', 'manageStaff',
               'logIncident', 'money', 'bulkArchiveCrew', 'viewScoreboard',
-              'people', 'sendClaim'],
+              'people', 'sendClaim', 'notClaim', 'suggestNotClaim'],
     },
     duty: {
-      title: 'Duty board', word: 'scDuty', order: 9, nav: true, mark: 'seat',
+      title: 'Duty board', word: 'scDuty', order: 11, nav: true, mark: 'seat',
       /* Two capabilities, row-scoped exactly as Attention is: a crew manager
        * holds `assignDriver` and not `gateCheck`, so he sees tonight's buses and
        * their seats and no check action; a supervisor holds both
@@ -391,12 +418,12 @@
       gates: [],
     },
     gate: {
-      title: 'Gate round', word: 'scGate', order: 10, nav: true, mark: 'gate',
+      title: 'Gate round', word: 'scGate', order: 12, nav: true, mark: 'gate',
       declares: ['gateCheck'],
       gates: [],
     },
     fuel: {
-      title: 'Fuel & tyres', word: 'scFuel', order: 11, nav: true, mark: 'fuel',
+      title: 'Fuel & tyres', word: 'scFuel', order: 13, nav: true, mark: 'fuel',
       declares: ['addFuel', 'manageComponents'],
       /* `addFuel` admits four roles because the crew manager is at the pump.
        * Correcting a fill somebody else appended, and writing a bus's recorded
@@ -405,12 +432,12 @@
       gates: ['editFuelFill', 'writeBusOdometer', 'fleet', 'viewStore', 'outsideJob', 'gatePass'],
     },
     reviews: {
-      title: 'Reviews', word: 'scReviews', order: 12, nav: true, mark: 'review',
+      title: 'Reviews', word: 'scReviews', order: 14, nav: true, mark: 'review',
       declares: ['crewReviews'],
       gates: ['manageDrivers', 'crewNote', 'logIncident'],
     },
     me: {
-      title: 'Me', word: 'scMe', order: 13, nav: true, mark: 'me',
+      title: 'Me', word: 'scMe', order: 15, nav: true, mark: 'me',
       declares: OPEN_BY_DESIGN,
       openReason: 'Every row inside is own-record or capability-scoped, and the '
         + 'own-record rows exist for all eight roles (v2-ux.md §4.3).',
@@ -467,8 +494,9 @@
    * carried them, so at yard density nothing changes at all.
    *
    * An empty or missing list leaves a role's rail exactly as it was, which is every other role. */
+  // 14 Dec 2026 (insurance-tracker): Policies and Claims join the three, for the same five-in-front reason.
   const RAIL_OFF = {
-    supervisor: ['money', 'people', 'reviews'],
+    supervisor: ['policies', 'claims', 'money', 'people', 'reviews'],
   };
 
   const NAV_SLOTS = {
@@ -477,7 +505,9 @@
     mechanic: ['today', 'jobs', 'store', 'me'],
     store: ['today', 'store', 'jobs', 'fuel', 'me'],
     crewmanager: ['today', 'duty', 'people', 'fuel', 'reviews', 'me'],
-    office: ['today', 'people', 'reviews', 'me'],
+    // CHANGED ON PURPOSE, insurance-tracker owner answers (15 Dec 2026): the office keeps the policies, so Policies is in
+    // its bar, second as Store is the storekeeper's. Left out, it would be a More with one row in it.
+    office: ['today', 'policies', 'people', 'reviews', 'me'],
   };
 
   /* The capabilities v2's screen set genuinely retires: held by a role, used by
@@ -550,7 +580,7 @@
   /* The nav, from screens-shell.md §1.3's slot table.
    *
    * `density` is `'desk'` or `'yard'` (Boot.density()). At desk the rail holds
-   * all twelve and there is no More at all; at yard six is the ceiling.
+   * all fourteen and there is no More at all; at yard six is the ceiling.
    *
    * ONE SLOT MEANS NO NAV. A driver and a conductor hold Me and nothing else,
    * and a nav with one item is a lie about there being somewhere else to go —
@@ -578,7 +608,7 @@
     if (!rest.length) return { items: items, more: [] };
     /* At desk the rail holds every destination the role is SHOWN, and for
      * most roles that is all of them with no More AT ALL (screens-shell.md
-     * §1.3) — twelve items is 12 x --tap 32px = 384px of a 768px column,
+     * §1.3) — fourteen items is 14 x --tap 32px = 448px of a 768px column,
      * which is why the overflow sheet is a phone-width answer only. The one
      * exception is RAIL_OFF, below: the supervisor's three. The rail is in
      * rail order, which is the order the two desks say to each other. */
@@ -599,7 +629,7 @@
   }
 
   /* The desk rail. It held EVERY destination and had no More at all
-   * (screens-shell.md 1.3) -- twelve items is 12 x --tap 32px = 384px of a 768px column, so the
+   * (screens-shell.md 1.3) -- fourteen items is 14 x --tap 32px = 448px of a 768px column, so the
    * overflow sheet was a phone-width answer only. That still holds for every role whose RAIL_OFF
    * is empty, and this returns the identical shape for them.
    *

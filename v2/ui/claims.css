@@ -65,3 +65,19 @@
 [data-v2] .pe-claim-dim { color: var(--ink-dim); }
 [data-v2] .pe-claim-lines { white-space: pre-line; }
 [data-v2] .pe-claim-ok { color: var(--ok); }
+
+/* insurance-tracker-ui.md section 9, appended to v2/ui/claims.css: the claim's "What has happened since". */
+[data-v2] .pc-step .lead.ok { color: var(--ok); }
+[data-v2] .pc-step .lead.dim { color: var(--ink-dim); }
+[data-v2] .pc-step-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); padding: var(--s3) 0; border-bottom: 1px solid var(--line); }
+[data-v2] .pc-pay { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: var(--s2); }
+[data-v2] .pc-pay > label { display: flex; align-items: center; gap: var(--s2); min-height: var(--tap); cursor: pointer; }
+[data-v2] .pc-pay input[type="radio"] { width: var(--s5); height: var(--s5); margin: 0; accent-color: var(--accent); }
+[data-v2] .pc-close { display: flex; flex-wrap: wrap; gap: var(--s2); }
+[data-v2] .pc-note-t { white-space: pre-line; overflow-wrap: anywhere; }
+
+/* insurance-tracker-owner-answers.md section 6: a suggestion waiting for the owner, under the claim's state line. */
+[data-v2] .pc-suggest { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
+[data-v2] .pc-suggest .pe-claim-why > span { min-width: 0; overflow-wrap: anywhere; }
+/* With nothing suggested its region is empty, and an empty part of the form would still take the gap round it. */
+[data-v2] [data-pc-region="suggest"]:empty { display: none; }

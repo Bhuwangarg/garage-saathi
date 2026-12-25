@@ -101,7 +101,8 @@ Auth key: **S** = session bearer. **—** = none. **GPS** = `GPS_INGEST_TOKEN`.
 |---|---|---|---|---|---|---|---|---|
 | 1 ★ | GET | `/health` | — | anyone | — | `200 {ok,db,dbMode,dbOk,commit,build,schemaVersion,protocol,flags,rateLimit{},photos,r2{},gpsIngest,…}` | never non-200 — **the truth is in the body, not the status** | yes |
 | 2 | GET | `/` + static | — | anyone | — | the shell; `s-maxage=600`, `sw.js` `no-cache` | 404 | yes |
-| 3 | GET | `/uploads/<32hex>.(jpg\|png\|pdf)` | — | anyone | — | the file | 404 | yes; dead on Vercel (photos are on R2) |
+| 3 ★ | GET | `/photos/<32hex>.(jpg\|png\|pdf)`; `/uploads/<…>` the same (22 Dec 2026) | the picture pass, or S | anyone signed in | — | the file, `private, max-age=2592000, immutable`, no CORS header | 401 (a page that says to sign in, for a browser), 404, 502 when the photo store does not answer | yes |
+| 3b ★ | POST | `/photos/out` | — or S, also an ended one | anyone | — | `200 {ok}`; takes the pass away, `Clear-Site-Data: "cache"`. With a good session the pass is that person's; with one that has only run its hours nothing goes: `{ok, kept:true}` | — | yes |
 | 4 ★ | GET | `/roster` | — | anyone | — | `200 {users:[{id,name,role}]}` | — | yes |
 | 5 ★ | GET | `/my/coaching` | S | all 8 | — | `200 {notes:[{week,hi,en,at}]}` ≤6, newest first | 401, 429 | yes |
 | 6 ★ | GET | `/my/reviews` | S | all 8 | — | `200 {crewId,reviews:[…],days:90}` ≤300, no PNR/seat/time; `{crewId:null,reviews:[]}` if the login has no crew record | 401, 429 | yes |
@@ -676,7 +677,8 @@ Break the else branch and `test_pushstale.py` goes red. Break a merge rule and
 > Server-bugs report of 17 Dec, D2 and W2; review of 18 Dec, R2-2. Revised a third
 > time on 19 Dec; the server half and the sync lane's client half are built against it.
 > Amended on 22 Dec: a go or a hold on a gate check, a push sent again, and which
-> sending of a change a push is.
+> sending of a change a push is. On 23 Dec: the stores of the insurance tracker, a
+> bus's papers one by one, and a store the build before did not have.
 
 §4.3's comparison misses the commonest loss. A phone pushes the **whole record**,
 and its edit can be newer than a change its copy predates: the supervisor closed a
@@ -685,8 +687,8 @@ naming the supervisor as its closer. Where a guard or the merge had changed the
 payload, §4.2's re-stamp applied the phone's old values even when its stamp lost.
 
 **The wire.** A record of `jobcards`, `buses`, `drivers`, `components` or
-`gatechecks`, and since 22 Dec 2026 of `breakdowns`, `vendors` or `purchases` (the
-**paired stores**), may carry, beside `data`, a top-level `base` — a non-negative
+`gatechecks`, since 22 Dec 2026 of `breakdowns`, `vendors` or `purchases`, and since
+23 Dec of `policies`, `claims` or `meta` (the **paired stores**), may carry, beside `data`, a top-level `base` — a non-negative
 integer, the server `updatedAt` of the copy the change started from — and `touched`,
 the list of **top-level fields** where the record differs from that copy, possibly
 empty. The two always travel together, and neither is ever stored. The server's stamps
@@ -702,7 +704,11 @@ phone knowing, the answer lost: a server without the row takes the record whole
 whatever `touched` names, as it takes any new one, and one with the row keeps what
 others have written on it since. Naming every field each time, a card sent again hours
 after the office had put a mechanic on it and closed it went back to an open card with
-nobody on it (the seams' check, 22 Dec).
+nobody on it (the seams' check, 22 Dec). A field with nothing in it (`null`, `""`, an
+empty list or object) is not named: nobody typed it, and where the id says what the record
+is, somebody else may have made the same one. A policy's id is its bus and its last day:
+a document put on it from a phone that did not have the record yet made one with no
+premium, and took the premium off the one everybody else had (23 Dec).
 
 A gate check starts `open`. Run with no signal, the push of its start lost too, it comes
 for the first time as `awaiting` or `released`: that is its start and that step, judged
@@ -722,8 +728,8 @@ unless a rule of §4.4 decides it (the readings, the unions, the per-key maps,
 `partsUsed`, a piece's `history`) or the sender's role never receives it (§3); a guard
 that refuses a field being cleared refuses its removal. The guards then judge the
 record as it will be stored, as they judge one sent from the latest copy, and the
-merge and the write follow. **Nothing on this path is refused as `"stale"`**; a guard
-can still refuse. `base` below the stored stamp is an old copy: the write is
+merge and the write follow. **Nothing on this path is refused as `"stale"`** (but an edit
+of a policy whose last day was corrected, below); a guard can still refuse. `base` below the stored stamp is an old copy: the write is
 re-stamped above the stored row and its own stamp, so its author pulls the stored
 record. `base` at or past it, with its own stamp not above the stored row: stamped
 just above it. A field both this device and someone since changed takes this
@@ -746,8 +752,26 @@ of a record to write on it. Whether a record is theirs to write on is judged on 
 stored one. A driver fills in the gate check they started (`userId`), which is the one
 they are sent (§3.4), and not a round the office runs that names them as the driver.
 
+**The insurance stores (23 Dec).** A policy, a claim and the garage's settings were judged
+whole, and what the server stamps into the first two (`changedAt`, a step's `at`) read as a
+correction of the payload, so an OLDER save won: a premium typed with no signal took the
+number, the premium and the document the owner had put on the policy since, and an estimate
+that had been put right went back. They go field by field now, and `policyInsurer` of the
+garage row by policy number as before. `insurers` is one list: of two people who change two
+insurers at the same moment, the later list stands. What the office writes of a bus and of the
+garage row is judged by `part_write` as before, whatever pair comes with it
+(`insurance-tracker-owner-answers.md` §6a).
+
+**A policy whose last day was corrected (23 Dec).** The day is in the id, so a correction of
+it is a new record and a tombstone of the old one that names it (`correctedTo`). An edit of
+the old one from a copy of before that, `base` (or, without the pair, the stamp) below the
+tombstone's, is refused as `"stale"` and changes nothing; its author is told that somebody
+changed the policy first. Written over the tombstone it brought the wrong day back beside the
+right one, or was lost without a word. The first sending of the correction itself, sent again,
+is `applied` as ever, and somebody who has the tombstone can take the correction back.
+
 **Everything else is as before** — no `base`, `base` without a list of strings in
-`touched`, a delete, a write onto a deleted record, and a pair on any other store:
+`touched`, a delete, a write onto any other deleted record, and a pair on any other store:
 §4.3 as it was, the D2 bug, the un-delete rule and the stale refusal of a departure
 undone by an older copy (§4.4 `drivers`) included. v1 and older phones are unchanged.
 
@@ -855,6 +879,15 @@ which it was, so every sending has a name and the server keeps which ones it too
   into the phone's snapshot of that copy before its request goes out, so the next try says
   the same from another tab or after the app was closed. A record made on the phone names
   every field in its first sending and has them out of the list from then on (above).
+- **A bus's papers one by one** (23 Dec). `docs` is one field with every paper of the bus
+  in it, so naming it took the sender's old copy of each of the others along. A push of a
+  bus whose `docs` it names carries `papers` beside `touched`: `[[type, number], …]`, every
+  paper this change, or a sending of it with no answer, has changed, added or taken off.
+  Every other paper is the stored one, there or not there as it is stored; of two stored
+  papers with one type and number, both. The guards judge the record after that, as they do
+  after `touched`. A push without `papers` (an older phone) is read as before, and so is a
+  list that is not of pairs. A crew member's `docs` is a map by paper and has no such list
+  yet: two people who change two papers of one person still have the later copy of both.
 - **The server** keeps, for each record of the paired stores, the last sending it took from
   each page: whose, its number, the stamp it left and whether it was stored as sent. The
   latest sixteen pages; in a column of its own, `records.heard`, which the server adds at
@@ -945,6 +978,17 @@ while the pull with the card's move to somebody else was on its way back had the
 refused and the card in My work as it had been, until the note was let go. When the change
 goes through, nothing is asked for.
 
+**A store the build before did not have (23 Dec).** A pull goes past a record of a store its
+build does not know, and the cursor does not come that way twice: what others saved in
+`policies` while a phone still had the day before's page open never reached it, and it then
+corrected policies without their premium and their document. So each person's copy keeps the
+names of the stores it has been filled with (`v2Stores`), and the first start of a build with
+more reads the new ones from their beginning, behind the cursor, as the store of a refused
+change is (above). A copy with no such names was filled by a build that knew every
+store but `policies` and `claimnotes`. **A build with new stores that was taken back and is
+put live again must keep its names under another key**: a phone that had it once has the names
+already, and the days it spent on the build before are what it has to read.
+
 Without `sending`, or with one not of this shape, a record is judged by `base` and
 `touched` alone, and so it is by a server that keeps none (`hears` false or missing: one
 from before this, or one whose database would not take the column). The phone still names
@@ -975,7 +1019,10 @@ refusal would not have been reached for most of these anyway.
 **What it does not fix.** A field two people changed goes to whichever change first
 arrives later, whatever either clock said; §4.4's rules still decide the readings,
 lists and maps. A gate check's `items` is one field, so a phone that changed one item
-sends them all, and another item changed since goes back to what that phone held.
+sends them all, and another item changed since goes back to what that phone held. A paper
+of a bus is one thing in the same way: two people who change the same paper at the same
+time have the later copy of the whole paper, and its policy record, which goes field by
+field, can then say something else until one of them saves it again.
 Every other store still goes by whole record and stamp (§4.3). And a change made on a
 phone before it took the build that sends the pair travels without it, as before.
 
@@ -996,6 +1043,9 @@ changes and fields several do, cards made on the phone, gate checks, refusals, a
 tab, signal and answers lost, clocks hours off -- and at the end of each everybody holds
 what the server holds, a field has the value of the last change of it to arrive, and
 whoever's change did not go through was told, and nobody else.
+`test_insurance_seam.js` has two and three people change one bus's policy, its paper, the
+garage's settings and a claim, one of them with no signal, and opens a phone that was on the
+build before.
 `test_push_base.py` also fails if the stores `v2/db.js` `R_FIELDS` keeps a base for
 and the stores the server reads the pair on part.
 
@@ -1409,6 +1459,14 @@ rule 5). It goes to the owner in §9(g) as a separate production change.
 
 ## 12. `/uploads` is not in this cut — and what v2 needs from whoever fixes it
 
+**Fixed, 22 Dec 2026** (`saathi-next-photos-signed-in-ui.md`). A picture is asked of this server at `/photos/<name>`, and opens for
+whoever has the **picture pass**: the cookie `gs_photos`, `<login id>.<good until>.<signature>`, HttpOnly, good for 36 hours, given
+by `POST /auth/login` and by any `GET /pull` whose request has none, another login's, or one with less than a day left; taken
+away by a pull that is answered 401 and by `POST /photos/out`. A pull answered 401 because the login is gone or has another PIN also
+says `Clear-Site-Data: "cache"`: that phone drops the pictures it kept. It opens pictures and nothing else. The address stored in a
+record is as it was, so it survives the record (below), and the app turns it into the one it asks (`Kit.pic`). Nothing changed
+for `/upload`, `/upload/delete`, or a picture that travels inline. What was written in November:
+
 `LIVE-ISSUES.md` issue 7: `GET /uploads/<name>` needs no login, and neither does
 `GET /roster`. Fixing the first means either a service worker attaching a token to
 every `<img>`, or short-lived signed URLs — and a wrong move stops photographs
@@ -1489,6 +1547,7 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **A copy an earlier build left wrong is read again, once** (`v2ReadAgain`, one for each person's copy) — a phone whose clock ran ahead kept its own copy of a record over what others changed after it, and the server's pulls passed over records two containers wrote at once. Both are mended (§4.3, §2.2), and the copies already wrong stayed so. A page a tick behind the cursor, without the GPS events: at the fleet's size 21 pages for the owner and the supervisor, 9 for the store, 5 for a mechanic, 1 for a driver. No server change. | The sweep's lead (the whole app's review, `test_seam_data_upgrade.js` 7) |
 | 2026-12-22 | **§4.4, `parts`: `levelAt`; `trips`: a closed trip stays closed, and `closedBy`** — a level set on a phone that had not heard of the morning's issues put the count back to before them, and the difference stood as unexplained against whoever set it; expenses saved by a phone that had not heard of the close opened the trip again. | The parity build (saathi-next-parity-ui.md C14, C15; `test_level_and_close.js`, `test_level_and_close.py`) |
 | 2026-12-22 | **§2, `503` when the database has no connection free; §2.2, a value of the wrong kind** — a request holds a connection for as long as its transaction and not for as long as it lasts, and none while it queues to write. One write that stood still for 20 s took 89 of a test database's 100 connections with 100 phones asking, and 22 of their requests were answered 500; now it takes 8 and all are answered. A job card whose crew was not a list, or a piece whose history was not, raised, and everything else its phone had to send waited behind it for good. | The sweep's lead (the whole app's review, `test_pgconn.py`, `test_pg_live.py`, `test_odd_values.py`) |
+| 2026-12-22 | **§2 rows 3 and 3b, §12: pictures and papers open only for somebody signed in** — `/photos/<name>` with the picture pass that sign-in and the pull give; `/uploads/<name>` the same. | The owner's decision of 22 Dec (`test_photos_signed_in.py`) |
 | 2026-12-22 | **§4.7, a slow answer does not move the phone's clock** — an offset that fits between the question and the answer stays. One taken as of the answer's arrival stamped the next saves early by the time it was on its way, and a second save of a part was refused as older. No server change. | The sweep's lead (`test_sync_days.js`, day 1020 of fields one person changes) |
 | 2026-12-22 | **§4.4 `gatechecks`, a held check gone over again** — no server change: what `_guard_gatecheck` has asked for all along is written down. An answer changed on a held check is sent with `status: open`; both new apps sent it as `held` and had it refused, "invalid gate check status". | The sweep's lead (`test_next_gate.js` G4, `test_v2_gate.js`, `test_gatecheck.py`) |
 | 2026-12-22 | **§12, a picture on its way** — no server change. The queued pictures were uploaded inside the sync's own tick, before its push and its pull: one upload that got no answer stopped everything on that phone, the next person's sign-in too. They go beside it now; what each kind of record does meanwhile is written down. A bill goes with its picture inside only when the server says it cannot keep the picture, no longer whenever an upload failed. | The sweep's lead (`test_next_photo_line_browser.js`) |
@@ -1505,3 +1564,8 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§2, row 23: one's own PIN** — the PIN in use now goes with it (`old`), a wrong one counts as a wrong sign-in, and the answer has the token the phone goes on with. Anybody who picked up a phone that was signed in could change its PIN, and the change signed that phone out. A PIN made for somebody else is as it was. | The builders of the small rules (`saathi-next-small-rules-ui.md` 2; `test_small_rules.py`, `test_pg_live.py`) |
 | 2026-12-22 | **§4.4, `buses`: a reading that was typed too high** — the owner alone puts it down; a supervisor could, on the latest copy, and nobody could on an old one, where the correction was lost without a word. `odoFix` says which number was wrong, so that it stands on an old copy and an old phone's whole record does not bring the number back. No version has a form in which a supervisor puts the reading down; a service they log below a last service that was typed too high keeps its day, and the last service stays where it was until the owner corrects it. | The builders of the small rules (`saathi-next-small-rules-ui.md` 4; `test_small_rules.py`, `test_push_base.py`, `test_pg_live.py`) |
 | 2026-12-22 | **§4.4, `vendors`: the same new supplier twice** — two phones that had not heard of each other each made one, and the bills of one shop stood under two. The second to arrive is folded into the first (`sameAs`). Server only; an older phone is covered too. | The builders of the small rules (`saathi-next-small-rules-ui.md` 6.2; `test_small_rules.py`, `test_pg_live.py`) |
+| 2026-12-23 | **§4.7, `papers`: which papers of a bus a push changed** — two people who put two papers of one bus right, each on a copy from before the other's change, ended with the later phone's old date on the other's paper: `docs` is one field, and naming it named them all. An older phone sends no list and is judged as before; an older server ignores it. | The insurance join (`test_push_base.py`, `test_sync_sendings.js` 10–10c) |
+| 2026-12-23 | **§4.5, the signal is back** — no server change. After a long time without signal the wait between two tries has grown to five minutes. The signal coming back ended the wait and not what it had grown to, so the first request to fail on the line that was just back cost five minutes more; and a request still out from before was counted when it gave up: six minutes to the server with the signal there, measured. It goes at once now, or after the first wait of four seconds. | The insurance join (`test_sync_line.js` L12) |
+| 2026-12-23 | **§4.7, `policies`, `claims` and `meta` are paired stores** — an older save of a policy, a claim or the garage's settings no longer wins over a later one: the server keeps its own value of every field a push does not name. A record made on the phone names no field it has empty. | The sweep's lead (an independent check of the insurance tracker, `test_insurance_seam.js`) |
+| 2026-12-23 | **§4.7, a policy whose last day was corrected** — an edit of the old term from a copy of before is refused as `"stale"` and its author told; it came back beside the right one, or was lost. Server only. | The sweep's lead (the same check, `test_insurance_seam.js` 9) |
+| 2026-12-23 | **§4.7, a store the build before did not have** — each copy keeps the names of the stores it was filled with (`v2Stores`), and a build with more reads the new ones from their beginning: what was saved in one on its first day never reached a phone with the day before's page open. A build with new stores that is taken back and put live again needs another key. No server change. | The sweep's lead (the same check, `test_seam_data_upgrade.js`, `test_insurance_seam.js` 8) |

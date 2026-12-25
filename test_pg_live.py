@@ -1207,7 +1207,7 @@ try:
         def watch():                       # from the admin database, so this connection is not counted
             with psycopg.connect(ADMIN, autocommit=True) as c:
                 while not done.is_set():
-                    n = c.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=%s", (name,)).fetchone()[0]
+                    n = c.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=%s AND backend_type='client backend'", (name,)).fetchone()[0]
                     peak[0] = max(peak[0], n)
         watcher = threading.Thread(target=watch)
         watcher.start()
@@ -1223,7 +1223,7 @@ try:
             done.set()
             watcher.join()
         with psycopg.connect(ADMIN, autocommit=True) as c:
-            after = c.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=%s", (name,)).fetchone()[0]
+            after = c.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=%s AND backend_type='client backend'", (name,)).fetchone()[0]
         check("all 72 polls of three bursts of 24 were answered", answers.count(200) == 72,
               "answers %s" % collections.Counter(answers))
         check("no more than PG_MAX_CONNS (3), and one for the request that is writing, were open at once (at most %d seen)"
@@ -1295,6 +1295,37 @@ try:
         made = c.execute("SELECT count(*) FROM pg_indexes WHERE tablename='changelog'").fetchone()[0]
     check("three containers that start at once on a database without the log's table all serve, and it is made",
           len(three) == 3 and made == 3 and all(x.req("GET", "/health")[0] == 200 for x in three), "%d indexes" % made)
+    # On Supabase every table is served to whoever holds the project's public key, unless it has row level security: the
+    # role below stands for that key's.
+    with psycopg.connect(url, autocommit=True) as c:
+        web = "gs_web_%d" % os.getpid()
+        tables = [r[0] for r in c.execute("SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r'")]
+        c.execute("CREATE ROLE %s" % web)
+        try:
+            c.execute("INSERT INTO changelog(id, at, store) VALUES ('cl-seen', 1, 'fuel')")
+            c.execute("INSERT INTO bt_pings(reg, at, lat, lng) VALUES ('PGWEB1', 1, 26.9, 75.8)")
+            c.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO %s" % web)
+            count = lambda: {t: c.execute("SELECT count(*) FROM %s" % t).fetchone()[0] for t in tables}
+            there = count()
+            c.execute("SET ROLE %s" % web)
+            seen = {t: n for t, n in count().items() if n}
+            changed = c.execute("UPDATE bt_pings SET lat=0").rowcount + c.execute("DELETE FROM users").rowcount
+            try:
+                c.execute("INSERT INTO bt_pings(reg, at, lat, lng) VALUES ('PGWEB1', 2, 0, 0)")
+                changed += 1
+            except psycopg.errors.InsufficientPrivilege:
+                pass
+            c.execute("RESET ROLE")
+        finally:
+            c.execute("RESET ROLE")
+            c.execute("DROP OWNED BY %s" % web)
+            c.execute("DROP ROLE %s" % web)
+            c.execute("DELETE FROM changelog WHERE id = 'cl-seen'")
+            c.execute("DELETE FROM bt_pings WHERE reg = 'PGWEB1'")
+    check("a database login that is not the server's own reads and changes nothing in any of the server's %d tables, even "
+          "where it was given every right to them" % len(tables),
+          len(tables) >= 18 and there["changelog"] == 1 and there["users"] > 1 and there["bt_pings"] == 1 and not seen
+          and not changed, "%d tables; seen %s; changed %d" % (len(tables), seen, changed))
     for x in three[1:]:
         x.stop()
     srv = three[0]
