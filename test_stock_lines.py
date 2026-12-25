@@ -532,7 +532,7 @@ for how in ("in one push", "its part first", "its answer lost, and sent again"):
     shows(p, 7, a, old, sup)
     check("...and the change log has the count as it was sent", all("untaken" not in x["fields"] for x in S.read_changelog(store="audits", limit=500)["rows"]))
 
-case("...one saved with an issue before the update, both sent after it: the push goes by its lines, so nobody has taken that count")
+case("...one saved with an issue before the update, both sent after it: the number counted stands in its record, not on its line")
 p = new_part()
 a, b = two(p)
 a.lines = False
@@ -542,6 +542,30 @@ a.lines = True
 b.line(p, -1, 10)
 clean(b.send(), a.send())
 shows(p, 6, a, b)
+
+case("...and what a colleague had taken before it, which that phone had not heard of: it is in the number, and comes off once")
+for how in ("the issue first", "the count first"):
+    p = new_part()
+    a, b = two(p)
+    b.line(p, -2, 1)
+    a.lines = False
+    a.count(p, 8, 5)
+    a.lines = True
+    clean(*[x.send() for x in ((b, a) if how == "the issue first" else (a, b))])
+    a.line(p, -3, 6)
+    clean(a.send())
+    shows(p, 5, a, b)
+
+case("...its record sent ahead of it: what the same person took before the count is still to come, and comes off")
+p = new_part()
+a, b = two(p)
+a.lines = False
+a.line(p, -2, 1)
+a.count(p, 7, 5)
+a.lines = True
+b.edit(p, 10, name="V-belt")
+clean(b.send(), a.send(only=["audits"]), a.send())
+shows(p, 7, a, b)
 
 case("...one that found the shelf as the book has it says nothing, as ever")
 p = new_part()

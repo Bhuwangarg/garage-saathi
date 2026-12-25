@@ -5636,11 +5636,12 @@ def _in_first_count(part, stamp, actor):
     return _whole(made) and part.get("_createdBy") == actor["id"] and stamp <= made
 
 
-def _shelf_counts(c, since, pids):
+def _shelf_counts(c, since, pids, mine):
     """{part: when it was last counted}, by the audits of phones from before the lines.
 
     Such a phone sends the count itself on its part and says when only in the audit it saves beside it. One that found no
-    difference says nothing, as on every phone. Nor does one whose count was not taken (_note_untaken)."""
+    difference says nothing, as on every phone. Nor does one whose count was not taken (_note_untaken), and nor does one
+    of `mine`, the person who sends the lines now: what they took before they counted was in the book they counted by."""
     out = {}
     for text, stamp in c.execute("SELECT data,updatedAt FROM records WHERE store='audits' AND updatedAt>?",
                                  (int(since),)).fetchall():
@@ -5648,7 +5649,7 @@ def _shelf_counts(c, since, pids):
             audit = json.loads(text)
         except Exception:
             continue
-        if not isinstance(audit, dict) or audit.get("_deleted"):
+        if not isinstance(audit, dict) or audit.get("_deleted") or audit.get("by") == mine:
             continue
         for l in _as_list(audit.get("lines")):
             said = _number(l.get("variance")) and _line_says({"partId": l.get("partId"), "at": audit.get("at"),
@@ -5664,16 +5665,30 @@ def _note_untaken(c, audits, untaken):
     A phone from before the lines sends the count on the part, and the part may be refused as older than a colleague's
     change; the audit that says when it was made is stored all the same. An issue from before that time, coming later from
     a phone that had no signal, then moved nothing, though no count had it: two belts gone from the shelf and never from
-    the book, and nobody told. So with a count saved before the update and sent after it: such a push goes by its lines,
-    what stands on its parts is not read, and its line says only the difference.
+    the book, and nobody told.
 
-    `audits`: {id: record} of those this push has stored; `untaken` says of a part whether its count was not taken. Noted
-    where they lie: no phone needs to hear of it."""
+    `audits`: {id: record} of those this push has stored; `untaken`: the parts it had refused. Noted where they lie: no
+    phone needs to hear of it."""
     for rid, audit in audits.items():
         gone = sorted({l["partId"] for l in _as_list(audit.get("lines")) if isinstance(l, dict) and _number(l.get("variance"))
-                       and isinstance(l.get("partId"), str) and untaken(l["partId"])})
+                       and isinstance(l.get("partId"), str) and l["partId"] in untaken})
         if gone:
             c.execute("UPDATE records SET data=? WHERE store='audits' AND id=?", (_json_text(dict(audit, untaken=gone)), rid))
+
+
+def _say_counts(fresh, audits):
+    """What was counted, on the line of a shelf count that was saved before the update and is sent after it.
+
+    Such a line has only the difference to its phone's book; the number stands in the record of the count, saved in the
+    same moment. By the difference alone, what a colleague had taken before the count and the phone had not heard of came
+    off twice: once in the difference, once by its own line. `fresh`, `audits`: what this push has stored."""
+    said = {(l["partId"], _number(a.get("at")), abs(_number(l.get("variance")) or 0)): l.get("counted") for a in audits.values()
+            for l in _as_list(a.get("lines")) if isinstance(l, dict) and isinstance(l.get("partId"), str)}
+    for line, _ in fresh if said else ():
+        if line.get("counted") is None and isinstance(line.get("partId"), str):
+            n = said.get((line["partId"], _number(line.get("at")), _number(line.get("qty"))))
+            if n is not None:
+                line["counted"] = n
 
 
 def _price_by_lines(part, said, moves_it):
@@ -5728,7 +5743,7 @@ def _count_by_lines(c, fresh, actor):
     # Only a line that is older than its part can be from before a count that has come already.
     late = {pid: min(m[1] for m, _, _ in said) for pid, said in says.items() if pid in parts}
     late = {pid: at for pid, at in late.items() if at < parts[pid][1]}
-    shelf = _shelf_counts(c, min(late.values()), late) if late else {}
+    shelf = _shelf_counts(c, min(late.values()), late, actor["id"]) if late else {}
     since = lambda pid: (_number(parts[pid][0].get("countedAt")) or 0) if pid in parts else 0
     after = lambda pid, m: m[1] > since(pid) and m[1] >= shelf.get(pid, 0)
     newest = {pid: max([m[1] for m, _, _ in said if m[3] is not None and after(pid, m)] or [0]) for pid, said in says.items()}
@@ -7304,8 +7319,7 @@ def push(records, actor=None):
             records = [r for r in records if not (_goes_by_lines(r) and r["store"] == "parts")] + [_COUNTS] + last
         for r in records:
             if r is _COUNTS:
-                said = {l["partId"] for l, _ in fresh if isinstance(l.get("partId"), str) and _number(l.get("counted")) is not None}
-                _note_untaken(c, audits, lambda pid: pid not in said)
+                _say_counts(fresh, audits)
                 owed, first = _count_by_lines(c, fresh, actor) if fresh else ({}, {})
                 continue
             # One record the server cannot read is refused on its own, by name. It used to raise here
@@ -7851,7 +7865,7 @@ def push(records, actor=None):
             rev = _put_count(c, pid, owed[pid], actor, rev, lines, counted)
         if audits and not by_lines:
             gone = {r["id"] for r in refused if r["store"] == "parts" and isinstance(r["id"], str)}
-            _note_untaken(c, audits, lambda pid: pid in gone)
+            _note_untaken(c, audits, gone)
         if moves or counted:
             rev = _log_stock_moves(c, moves, applied_ledger, actor, rev, counted)
         _write_log(c, lines)

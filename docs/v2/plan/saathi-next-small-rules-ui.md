@@ -200,7 +200,8 @@ Words only: no state, field or server rule. An older phone shows the old word un
 | Two deliveries of one part, 10 at 100, from two phones without signal | both prices in the average, whichever comes first |
 
 - **Older phone.** No mark, so nothing changes for it; until it has updated it can still overwrite a count. A shelf count
-  saved before the update and sent after it has no `counted`: its line moves the count by the difference it found.
+  saved before the update and sent after it has no `counted` on its line: the number is read from its `audits` record, or,
+  where that comes later, the line moves the count by the difference it found.
 - **Limits.** Of a count this phone had not heard of, only the clocks say whether a line came before it: a clock that was put
   wrong since the last pull can put the line on the wrong side, and the next count puts it right. A count that finds no
   difference writes no line, as today. The average goes by what is on
