@@ -306,7 +306,7 @@ function frame(src) {
     document: doc, navigator: { onLine: true, userAgent: 'node', language: 'en' },
     location: { href: 'http://localhost/v2/', origin: 'http://localhost', pathname: '/v2/', reload() {} },
     sessionStorage: store(), localStorage: store(),
-    addEventListener() {}, removeEventListener() {}, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
+    addEventListener(type, fn) { doc.addEventListener(type, fn); }, removeEventListener() {}, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
     matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
     Router: { current: () => ({ id: 'people', params: { list: 'talk' } }), onChange() {} },
     Shell: { mount(id, p) { mounts.push([id, p]); } },
@@ -316,6 +316,7 @@ function frame(src) {
   vm.runInContext(src || BOOT_JS, w, { filename: 'boot.js' });
   w.Boot.S.user = { id: 'u-office', role: 'office' };
   return { w, doc, field, inSheet, body, mounts,
+           fire(type, ev) { (listeners[type] || []).slice().forEach((f) => f(Object.assign({ pointerId: 1, isPrimary: true, button: 0 }, ev))); },
            leave() { doc.activeElement = body; (listeners.focusout || []).slice().forEach((f) => f({})); } };
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -343,6 +344,38 @@ frameRule('a field in a sheet is not the screen\'s: the screen under it is drawn
   f.w.Boot.redraw();
   await sleep(400);
   assert.deepEqual(f.mounts, [['people', { list: 'talk' }]], 'the screen under an open sheet was not drawn: ' + JSON.stringify(f.mounts));
+});
+
+/* A press is on from pointerdown until its click: a button drawn again in between gets no click (25 Dec 2026, "Take photo"). */
+frameRule('the frame\'s redraw waits for a press: drawn after its click, after a lift that brings none, and after 2 s of holding on', async (src) => {
+  const f = frame(src), drawn = [['people', { list: 'talk' }]];
+  f.w.Boot._watchPress();
+  f.fire('pointerdown');
+  f.w.Boot.redraw();
+  await sleep(300);
+  f.fire('pointerup');
+  await sleep(100);
+  assert.deepEqual(f.mounts, [], 'the screen was drawn between the press and its click');
+  f.fire('click');
+  await sleep(250);
+  assert.deepEqual(f.mounts, drawn, 'the screen was not drawn once after the click: ' + JSON.stringify(f.mounts));
+  f.mounts.length = 0;
+  f.fire('pointerdown'); f.fire('pointercancel');      // a scroll begun on a button
+  f.w.Boot.redraw();
+  await sleep(250);
+  assert.deepEqual(f.mounts, drawn, 'a press that became a scroll held the screen: ' + JSON.stringify(f.mounts));
+  f.mounts.length = 0;
+  f.fire('pointerdown'); f.fire('pointerup');          // let go beside the button: no click
+  f.w.Boot.redraw();
+  await sleep(800);
+  assert.deepEqual(f.mounts, drawn, 'a press that brought no click held the screen: ' + JSON.stringify(f.mounts));
+  f.mounts.length = 0;
+  f.fire('pointerdown');                               // held on
+  f.w.Boot.redraw();
+  await sleep(1500);
+  assert.deepEqual(f.mounts, [], 'the screen was drawn under a press of a second and a half');
+  await sleep(900);
+  assert.deepEqual(f.mounts, drawn, 'a press held on kept the screen from being drawn for more than 2 s: ' + JSON.stringify(f.mounts));
 });
 
 /* ---------- each rule, broken once ---------- */
@@ -373,6 +406,10 @@ const MUTANTS = [
   [FRAME_CHECKS, BOOT_JS, 'the answer\'s redraw is a route redraw, which never waits', '    redraw: function () { redraw(); },', '    redraw: function () { redraw({ route: true }); },',
    'the frame\'s redraw the answer goes through'],
   [FRAME_CHECKS, BOOT_JS, 'the frame offers the answer no redraw', '    redraw: function () { redraw(); },', '', 'the frame\'s redraw the answer goes through'],
+  [FRAME_CHECKS, BOOT_JS, 'a redraw under a press', '      if (!moved && pressing()) { redraw(); return; }\n', '', 'the frame\'s redraw waits for a press'],
+  [FRAME_CHECKS, BOOT_JS, 'a lift that brings no click is not the end of a press', '      if (press && ev.pointerId === press.id) press.until = Math.min(press.until, Date.now() + CLICK_MS);', '',
+   'the frame\'s redraw waits for a press'],
+  [FRAME_CHECKS, BOOT_JS, 'a press held on holds the screen for ever', 'until: Date.now() + PRESS_MS };', 'until: Infinity };', 'the frame\'s redraw waits for a press'],
   [FRAME_CHECKS, BOOT_JS, 'the waiting redraw never comes when the field lets go', '        waitingForBlur = false;\n        redraw();', '        waitingForBlur = false;',
    'the frame\'s redraw the answer goes through'],
 ];
