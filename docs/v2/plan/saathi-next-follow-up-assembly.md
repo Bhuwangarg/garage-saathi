@@ -57,3 +57,16 @@ job sent back reads 3 rows 2.3 KB, writes 1.9 KB; row put away reads 1 row, writ
 - A driver's report names its part in the reader's language, and one of today says today, not "0 days ago".
 - Money and the Inbox take one challan result per bus: an old one under another spelling of the plate made a second row.
 - `/agent/coaching` covers long numbers in the notes, as the crew's own page does.
+
+## Mended after the check (25 Dec)
+
+- A send-back was lost when the same phone, with no signal, closed the job again before it had gone; and a start, a
+  finish or a closing made before its person had heard of a send-back counted for the next repair. Rule 10 of the UI
+  file's section 1: how often a copy says the job was sent back says which repair it is about, on the server and on the
+  phone. `test_rework.py`, `test_v2_pullapply.js`, `test_sent_back.js`; 585 random days with nothing lost.
+- A passenger's number written with a dot, a stroke, a comma, brackets or a long dash reached the crew member.
+- A crew member's reviews page read every review there is; it reads those of the 90 days it shows (3.7 to 1.8 MB with
+  4,000 invented reviews).
+- A supervisor could put away the row about the parts they took themselves.
+- **Going back:** the version before sends the put-away rows to every login, on no screen. Before it goes back the owner
+  runs `DELETE FROM records WHERE store='meta' AND id LIKE 'away:%';`.

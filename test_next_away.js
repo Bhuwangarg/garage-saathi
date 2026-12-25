@@ -156,6 +156,19 @@ test('a waiting gate check and an unsafe bus are never hidden, whatever a record
   });
   assert.ok(reg.sheets.inboxItem({ id: 'oldBill:pur1' }, ctxFor(c)).body.indexOf('data-control="inbox-away"') >= 0);
 });
+test('the row about the parts somebody took themselves is not theirs to put away; the owner may, and then nobody has it', () => {
+  const c = world(), offers = (id, who, role) => {
+    global.S.cache = c; global.S.user = { id: who, name: who, role };
+    return reg.sheets.inboxItem({ id }, ctxFor(c, { user: { id: who, name: who, role }, role, can: (cap) => global.Caps.can(role, cap) })).body.indexOf('data-control="inbox-away"') >= 0;
+  };
+  c.ledger = offBook(6, 'u-sup').concat(offBook(1, 'u-st2'));
+  assert.deepStrictEqual([offers('pilferage:u-sup', 'u-sup', 'supervisor'), offers('pilferage:u-sup', 'u-sup2', 'supervisor'), offers('pilferage:u-sup', 'u-own', 'owner')], [false, true, true]);
+  c.ledger = offBook(6, 'u-own').concat(offBook(1, 'u-st2'));
+  assert.ok(offers('pilferage:u-own', 'u-own', 'owner'), 'the owner and a row of their own');
+  c.ledger = offBook(6, 'u-sup').concat(offBook(1, 'u-st2'));
+  c.meta = [putRec(the(c, 'pilferage:u-sup'))];
+  assert.ok(!I.index(c, 'supervisor', NOW, 'u-sup', []).rows.concat(I.index(c, 'supervisor', NOW, 'u-sup', []).unranked).some((r) => r.id === 'pilferage:u-sup'), 'put away by the owner, and still on theirs');
+});
 test('the row\'s date says whether it can get worse', () => {
   const c = world(); global.S.cache = c; global.S.user = owner;
   const says = (id) => reg.sheets.inboxItem({ id }, ctxFor(c)).body;

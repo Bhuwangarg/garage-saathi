@@ -124,7 +124,7 @@ var NextInbox = (function (root) {
     attClaimSuggestWhy: { en: 'Suggested {date}. Reason: {why}', hi: '{date} को सुझाव दिया। कारण: {why}' }
   });
 
-  /* put a row away, see what was put away, bring one back. awWhyKind is for Profile's "Not sent". */
+  /* put a row away, see what was put away, bring one back. awWhyKind and awWhyOwn are for Profile's "Not sent". */
   W.register({
     awPut: { en: 'Put away for 7 days', hi: '7 दिन के लिए अलग रखें' },
     awPutSub: { en: 'Back on {0}, or earlier if it gets worse', hi: '{0} को वापस आएगा, बिगड़े तो पहले' },
@@ -137,6 +137,7 @@ var NextInbox = (function (root) {
     awBack: { en: 'Bring back', hi: 'वापस लाएं' },
     awIsBack: { en: 'Back in the Inbox', hi: 'इनबॉक्स में वापस' },
     awWhyKind: { en: 'A gate check or a driver\'s report cannot be put away', hi: 'गेट चेक या ड्राइवर की रिपोर्ट अलग नहीं रखी जा सकती' },
+    awWhyOwn: { en: 'Parts you took yourself are for somebody else to put away', hi: 'आपके अपने निकाले पुर्जों की लाइन कोई दूसरा ही अलग रख सकता है' },
     /* a report the crew ticked "not safe to drive" */
     n4IUnsafeTick: { en: 'Not safe to drive. {0}', hi: 'चलाना सुरक्षित नहीं। {0}' }
   });
@@ -222,6 +223,7 @@ var NextInbox = (function (root) {
       ref: o.ref || null, basis: basis,
       /* the numbers that say how bad the matter is, not known as 0; null for a row that cannot be put away */
       was: o.was ? o.was.map(function (v) { return num(v) || 0; }) : null,
+      own: !!o.own,                                      // about the person who reads it: for somebody else to put away
       rank: basis === null ? null : (band === 4 ? Math.abs(basis) : -basis)
     };
   }
@@ -333,7 +335,7 @@ var NextInbox = (function (root) {
       if (n < PILFER_MIN || n < Math.max(avg, 1) * PILFER_OVER) continue;
       var v = value[key] > 0 ? value[key] : null, who = personName(users, key);
       var made = row(KINDS[3], {
-        id: key, was: [n], basis: v, title: who, why: W.t('n4IPilferWhy', [String(n), String(Math.round(avg))]),
+        id: key, was: [n], own: key === String(me.id) && me.role !== 'owner', basis: v, title: who, why: W.t('n4IPilferWhy', [String(n), String(Math.round(avg))]),
         act: actMoney(v), ref: { userId: key },
         facts: [fact('n4FWho', who), fact('n4FWhat', W.t('n4IPilfer')), fact('n4FAmount', v === null ? '' : money(v))]
       });
@@ -1139,7 +1141,7 @@ var NextInbox = (function (root) {
 
   /* One tap and no second question: it can be brought back. Not on a gate check or a driver's report (no `was`). */
   function putGroup(r, ctx) {
-    if (!r.was || !ctx.can('viewAttention')) return '';
+    if (!r.was || r.own || !ctx.can('viewAttention')) return '';
     /* a count that cannot grow, and a paper that has run out already, cannot get worse */
     var worse = r.was.length && !((r.kind === 'busPaper' || r.kind === 'crewPaper') && r.was[0]);
     var K = Kt();

@@ -31,7 +31,7 @@ Every point adds to a screen that exists. No role gains a tab, and no phone gets
 - **It comes back by itself** after 7 days, or earlier when the thing behind it gets worse: one more breakdown, a larger
   fine, a paper that runs out. The UI file says it for each kind of row.
 - **Never.** A gate check waiting for a decision and a driver's report cannot be put away. The row is not there, and the
-  server refuses it.
+  server refuses it. A supervisor does not put away the row about the parts they took themselves; the owner may.
 - **Not done.** No choice of days, no reason asked, no putting away of a whole kind, nothing new in the older apps.
 
 ## F3. A crew member's own pages
@@ -77,7 +77,8 @@ Every point adds to a screen that exists. No role gains a tab, and no phone gets
 - F1: The count stays with the mechanics who were on the job when it was sent back, also when somebody else repairs it again.
 - F1: The person who closed a job may also send it back. Only signing off needs a second person.
 - F1: When two people send the same job back at the same time, the first stands and counts once. The second one's reason is not kept.
-- F1: A storekeeper's or a mechanic's old copy of a card no longer opens a closed job. Today it can, unless the job is signed off.
+- F1: A storekeeper's or a mechanic's old copy of a card no longer opens a closed job. Today it can, unless the job is signed off. The first app sends whole cards, and an old one of those still opens a job that was never sent back.
+- F1: What a person did before their phone had heard that the job was sent back is of the repair before: a start, a finish, a closing or a sign-off then changes nothing, and the note, the hours and the photos stay. Nobody is told so in words: the job says who sent it back, when and why.
 - F1: An outside job that was sent back can be closed again on the bill it has. New after photos are asked only for a repair done in the garage.
 - F2: What was put away is kept in the settings store (`meta`), which every phone already has, one small row each. Only the owner and the supervisors receive these rows.
 - F2: Every open driver's report counts as a bus reported unsafe here, as the Inbox already groups them. So none of them can be put away.

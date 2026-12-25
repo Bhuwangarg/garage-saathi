@@ -68,17 +68,29 @@ lines there carry `closedBy` and `verifiedBy` over from the stored card, so the 
 4. The same move when the last entry sent is one the card has: the card was closed again since. Its status and closing
    stay, the rest of the write lands.
 5. The same move from done by any other role: status and closing stay, the rest lands. From verified: refused as today.
+   A whole card from the first app still opens one that was never sent back (`test_push_base.py` holds it).
 6. A move to done with a `closedAt` that an entry holds is the first closing arriving late: the card stays open.
 7. A real closing after a send-back, not of an outside job, needs more after photos, stored and sent together, than the
    last entry's `after`. Else: "a job sent back needs new after photos to close".
 8. `_old_round()` empties a `startAt`, `completeAt` or `outAt` that is equal to the one in an entry.
 9. `_FILLED_IN["jobcards"]` gets `reworks` and `reworkCount`, so that a request sent again is known as the same.
+10. **Which repair a copy is about** (the check of 25 Dec) is how often it says the job was sent back: the larger of
+   `reworkCount` and the entries, and no clock. *Lower* than the stored card's: status, closing, sign-off, start, finish
+   and out stay as stored; the rest lands, and each photo that comes raises `after` of the last entry by one. *Higher*,
+   from the owner or a supervisor: the entries the server lacks are new, the first about the stored closing, a later one
+   about a closing that phone made itself; what it did since is taken, named or not, and a closing among it is judged as
+   a new one (rule 7, its own closer, no signature). *The same*: rules 2 to 8. A second closing that comes late on a
+   closed job changes nothing of the first, nor of its signature.
+   The phone asks the same (`gateSteps()` in `v2/pullapply.js`): on a copy sent back more often than its own it does not
+   put those fields back. A closing waits on the phone for its photos, and closed the next repair when they had gone.
 
 **Two at once, or a lost answer** (contract 4.7). The same request twice counts once: by its `sending`, and without one by
 the entry's id. Two people send the job back: the second finds it open, and the first entry stands on both phones. A
 sign-off just before the send-back does not stop it; one just after it is refused as today ("a job must be closed before
 it can be signed off"). A mechanic's note or photo made meanwhile lands beside it.
 **An older phone** shows the job as open, without who and why. If it closes the job on the old photos, rule 7 refuses it.
+**Left as it is.** Photos taken before a send-back whose phone heard of it before they had gone count as new ones: to
+tell them apart the server would have to refuse a mechanic who never presses Start.
 
 **Tests.** `test_rework.py` (new), each red without the rule in brackets: the server's own entry, count 1, closing and
 sign-off gone, also after the next write (2); the same request twice, with `sending`, without it and without `base` (4, 9);
@@ -86,6 +98,8 @@ a made-up entry and a count of 9 from a storekeeper, a mechanic and a supervisor
 copy with a note (5); a late first closing (6); closing on the old photos (7); the first `completeAt` from an old copy (8).
 `test_sent_again.py` and `test_push_base.py` stay green unchanged. `test_next_jobcard.js`: the row, the reason, two new
 photos. `test_next_s6.js`: the count stays with who was on it. `test_next_floor.js`: "Up next", with the badge.
+`test_sent_back.js` (new): the phones and the server together, a closing that waits for its photos, one phone that sends
+back and closes again with no signal, and random days on a bad line (10).
 
 ## 2. F2. Put an Inbox row away
 
@@ -129,11 +143,13 @@ A row is away while `state` is `away`, `until` is ahead, and none of its numbers
 | `awList`; `awTitle`; `awNone` | Put away ({0}); Put away; Nothing is put away | अलग रखे ({0}); अलग रखे; कुछ भी अलग नहीं रखा है |
 | `awBack`; `awIsBack` | Bring back; Back in the Inbox | वापस लाएं; इनबॉक्स में वापस |
 | `awWhyKind` (for `WHY`, rule 1) | A gate check or a driver's report cannot be put away | गेट चेक या ड्राइवर की रिपोर्ट अलग नहीं रखी जा सकती |
+| `awWhyOwn` (for `WHY`, rule 1) | Parts you took yourself are for somebody else to put away | आपके अपने निकाले पुर्जों की लाइन कोई दूसरा ही अलग रख सकता है |
 
 **Server.** `_guard_rules`, `meta`: a key that starts with `away:` goes to a new `_guard_away()`. For any other key but
 `garage` the answer stays "only the garage settings are shared". Other roles may not write this store today already.
 1. The kind is read from the key, not from the body. `gateDecide` and `unsafe`: "a gate check or a driver's report cannot
    be put away". A kind that is not in the table: today's sentence. A delete: "an Inbox row is brought back, not deleted".
+   `pilferage:` and the writer's own id, not the owner's: "parts you took yourself are for somebody else to put away".
 2. A `tap` that the stored row has in `taps`: the stored row stands and nothing is refused.
 3. Otherwise the row is built again from the fields above: `by` is the login, `at` the server's time, `until` seven days
    later, `was` at most three numbers, `taps` the last ten.

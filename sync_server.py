@@ -3317,6 +3317,8 @@ def _guard_away(rid, data, actor, old):
         return None
     now, tap, row, was = now_ms(), _away_tap(data), data.get("row"), data.get("was")
     away = data.get("state") == "away"
+    if away and rid == _away_key("pilferage:" + actor["id"]) and actor["role"] != "owner":
+        return "parts you took yourself are for somebody else to put away"
     built = {k: data[k] for k in _META if k in data}
     built.update(
         key=rid, kind=kind, state="away" if away else "back", tap=tap, at=now, by=actor["id"],

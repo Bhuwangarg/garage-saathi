@@ -576,6 +576,7 @@ var Profile = (function (root) {
     'a job sent back needs new after photos to close': 'rwWhyPhotos',
     'sending a job back needs a reason': 'pfWhyBackReason',
     "a gate check or a driver's report cannot be put away": 'awWhyKind',
+    'parts you took yourself are for somebody else to put away': 'awWhyOwn',
     'an Inbox row is brought back, not deleted': 'pfWhyAwayKept',
     'the reading of this bus changed after it was opened': 'pfWhyOdoMoved'
   };

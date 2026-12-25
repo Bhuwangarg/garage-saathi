@@ -183,6 +183,16 @@ for row_id in ("claim:inc-1", "insurance:b-1", "quietClaim:inc-1", "notClaim:inc
 for rid in ("seeded", "away", "awayx:stock:a/b"):
     r = push(OWNER, wire(OLD, {"key": rid, "value": True}))
     check("a record of a phone's own (%s) is still its own" % rid, reasons(r) == [ONLY_GARAGE], r)
+OWN = "parts you took yourself are for somebody else to put away"
+for kind in KINDS:
+    r = push(SUP, wire(kind, put("pilferage:" + SUP["id"], SUP, [7])))
+    check("a supervisor and the parts they took themselves, %s: refused, and nothing is kept" % kind, reasons(r) == [OWN]
+          and not row("away:pilferage:" + SUP["id"])[1], r)
+check("  ...another's row is theirs to put away", landed(push(SUP, wire(NEXT, put("pilferage:u-other", SUP, [7])))), "")
+check("  ...and the owner puts away any, their own too", landed(push(OWNER, wire(NEXT, put("pilferage:" + SUP["id"], OWNER, [7]))))
+      and landed(push(OWNER, wire(NEXT, put("pilferage:" + OWNER["id"], OWNER, [7])))), "")
+check("  ...which the supervisor may bring back", landed(push(SUP, wire(NEXT, dict(put("pilferage:" + SUP["id"], SUP, [7], tap="t-back"), state="back"))))
+      and row("away:pilferage:" + SUP["id"])[0]["state"] == "back", row("away:pilferage:" + SUP["id"])[0])
 before = row("away:busPaper:b-1/Fitness")
 for kind in KINDS:
     r = push(OWNER, wire(kind, dict(d, _deleted=True)))
