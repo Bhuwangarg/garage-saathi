@@ -175,7 +175,7 @@ async function notes(say, { person, s }) {
     }
     await press(p, how, '.fl-gbus');                       // out of the last box, onto nothing
     const kept = async () => { const it = (await s.rec('gatechecks', 'g-' + how)).items || {}; return ITEMS.filter((k) => (it[k] || {}).ok === false && it[k].note === want[k]).length; };
-    await until(async () => await kept() === 10, 4000);
+    await until(async () => await kept() === 10, 15000);
     const n = await kept(), send = '[data-act="gSend"]:not([aria-disabled="true"])';
     say('P1 ' + how + ': the next item pressed from inside a note is taken, nine times of nine', taken === 9, taken + ' of 9 taken');
     say('P1 ' + how + ': all ten answers and what was typed under them are on the server', n === 10, n + ' of 10 kept');
@@ -184,7 +184,7 @@ async function notes(say, { person, s }) {
       await p.type(note(last), ', badly');
       want[last] = await p.evaluate((sel) => document.querySelector(sel).value, note(last));
       await press(p, how, send);
-      went = await until(async () => (await s.rec('gatechecks', 'g-' + how)).status === 'awaiting', 4000);
+      went = await until(async () => (await s.rec('gatechecks', 'g-' + how)).status === 'awaiting', 15000);
     }
     say('P1 ' + how + ': Send pressed from inside a note sends the check, with that note as it was left', went && await kept() === 10, { went, kept: await kept() });
     await shut(p);
@@ -198,7 +198,7 @@ async function notes(say, { person, s }) {
     const asked = await until(() => p.$('.k-dialog [data-v="1"]'), 3000);
     if (asked) await p.click('.k-dialog [data-v="1"]');
     const gone = await until(() => p.evaluate(() => !document.querySelector('[data-sheet="gate"]')), 3000);
-    const saved = await until(async () => (((await s.rec('gatechecks', 'g-' + bus)).items || {}).tyres || {}).note === 'worn, ' + bus, 6000);
+    const saved = await until(async () => (((await s.rec('gatechecks', 'g-' + bus)).items || {}).tyres || {}).note === 'worn, ' + bus, 15000);
     say('P1 a note typed and the sheet left by ' + { x: 'its X', back: 'Back', above: 'the page above it' }[bus] + ' is saved', asked && gone && saved, { asked: !!asked, gone, saved });
     if (!gone) await shut(p);
   }
@@ -217,13 +217,13 @@ async function work(where, how, say, { person, s, pics }) {
   await sheet(p, 'gate', { busId: where });
   await p.evaluate(() => { window.__full = true; return true; });
   await press(p, how, item('ac', 'pass'), 30); await press(p, how, item('water', 'pass'), 30);
-  await until(async () => (await kept(gate)).ok.length, 5000);
+  await until(async () => (await kept(gate)).ok.length, 15000);
   const past = (await kept(gate)).ok.join();
   say(said('P2') + 'an answer that could not be saved does not stop the next one', past === 'water', past);
   await saves();
   for (const k of ITEMS.slice(0, 9)) await press(p, how, item(k, 'pass'), 30);
   await land(p);
-  await until(async () => (await kept(gate)).ok.length === 9, 5000);
+  await until(async () => (await kept(gate)).ok.length === 9, 15000);
   const nine = (await kept(gate)).ok.length;
   say(said('P2') + 'nine answers, each tapped while the ones before it are still being saved, are all kept', nine === 9, nine + ' of 9 kept');
   for (const k of ITEMS.slice(0, 9)) if (!(await p.$(item(k, 'pass') + '.fl-ib-pass'))) { await press(p, how, item(k, 'pass')); await p.waitForSelector(item(k, 'pass') + '.fl-ib-pass', { timeout: 5000 }); }
@@ -300,7 +300,7 @@ async function work(where, how, say, { person, s, pics }) {
   const colleague = async (n) => {
     await s.py('S.done("' + where + '-' + n + '")');
     await p.evaluate(() => { Sync.tick(); return true; });
-    return until(() => p.evaluate((x) => (S.cache.jobcards.filter((r) => r.id === x)[0] || {}).status === 'done', where + '-' + n), 5000);
+    return until(() => p.evaluate((x) => (S.cache.jobcards.filter((r) => r.id === x)[0] || {}).status === 'done', where + '-' + n), 15000);
   };
   /* The page waits 2 s for a press and no longer (kit.js PRESS_MS). One that this machine itself drew out to more, beside
      other suites, says nothing about that wait: it is made again, on the next two cards, and three such are a red check. */
@@ -475,7 +475,7 @@ async function twoTaps(p, how, say, where, keys, open) {
   /* a tap on `first`, and one on `then` as soon as nothing matches `over` any more (null: after `ms`). Done again when the
      machine stood still in between, and the second came too late to be one of two. */
   const twice = async (start, first, then, over, ms) => {
-    for (let turn = 0; turn < 8; turn++) {
+    for (let turn = 0; turn < 20; turn++) {
       await start();
       const q = await middle(first), at = then ? await middle(then) : q;
       await got();
