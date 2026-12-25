@@ -55,7 +55,7 @@ async function before() {
   const who = ['u-owner', 'u-sup', 'u-store', s2, 'u-m1'];
   for (let i = 0; i < all.length; i++) { await all[i].open(); await all[i].signIn(who[i]); }
 }
-async function sync(...list) { for (const d of list) if (!await d.sync()) throw new Error(d.name + ' did not finish syncing: ' + JSON.stringify(d.owes())); }
+async function sync(...list) { for (const d of list) if (!await d.sync()) { const i = d.Sync.info(); throw new Error(d.name + ' did not finish syncing: ' + JSON.stringify([d.owes(), i.status, i.lastError])); } }
 const server = async (st, id) => (await K.row(st, id) || {}).data;
 const close = (d, id, hours) => d.edit(id, (c) => { c.labourHours = hours; c.status = 'done'; c.closedAt = Date.now(); c._closedHere = d.uid; });
 const signOff = (d, id) => d.edit(id, (c) => { if (!d.NextJob.mayVerify(c, d.S.user, d.ctx().can)) return false; c.status = 'verified'; c.verifiedBy = d.uid; c.verifiedAt = Date.now(); });

@@ -34,6 +34,7 @@ var NextCrew = (function (root) {
   var CONTACTS = { emg: 1, ref: 1 };
 
   var DAY = 86400000;
+  var INC_PHOTOS = 6;          /* spec 4.15: up to six photos on an incident */
   var CAP = 200;
 
   var DOCS = [
@@ -192,6 +193,17 @@ var NextCrew = (function (root) {
       crLogInc: { en: 'Log the incident', hi: 'घटना दर्ज करें' },
       crNeedWhat: { en: 'Choose what happened', hi: 'क्या हुआ चुनें' },
       crIncLogged: { en: 'Incident logged', hi: 'घटना दर्ज हुई' },
+      /* spec 8.5: the incident sheet's bus and photos, and what it offers after an Accident. meInsRemoveYes is insurers.js's, the same text */
+      peIncBus: { en: 'Bus', hi: 'बस' },
+      peIncBusSeat: { en: '{reg} (his seat)', hi: '{reg} (उसकी सीट)' },
+      peIncBusOther: { en: 'Not this bus', hi: 'यह बस नहीं' },
+      peIncFindBus: { en: 'Type the bus number', hi: 'बस नंबर लिखिए' },
+      peIncPhotos: { en: 'Photos', hi: 'फोटो' },
+      pcAccidentSaved: { en: 'Accident saved. The insurer has not been told yet.', hi: 'दुर्घटना सेव हुई। बीमा कंपनी को अभी नहीं बताया गया है।' },
+      pcPrepare: { en: 'Prepare the insurance claim', hi: 'बीमा क्लेम तैयार करें' },
+      pcNotNow: { en: 'Not now', hi: 'अभी नहीं' },
+      crIncPhotoN: { en: 'Photo {n} of 6', hi: 'फ़ोटो {n}, कुल 6' },
+      meInsRemoveYes: { en: 'Remove', hi: 'हटाएं' },
       crIScratch: { en: 'Scratch', hi: 'खरोंच' },
       crIDent: { en: 'Dent', hi: 'डेंट' },
       crIHarsh: { en: 'Harsh braking', hi: 'झटके से ब्रेक' },
@@ -538,9 +550,13 @@ var NextCrew = (function (root) {
     if (reviewId) r.reviewId = reviewId;
     return r;
   }
-  function incidentRecord(driverId, type, cost, note, by, now) {
+  /* busId and photos are the claim's (spec 4.15): given, the record carries them. busId null is "not this bus"; undefined leaves the key out. */
+  function incidentRecord(driverId, type, cost, note, by, now, busId, photos) {
     var c = Number(digits(cost));
-    return { id: uid('inc-'), driverId: String(driverId), type: type || 'other', at: now, cost: isFinite(c) ? c : 0, note: trim(note), by: by || null };
+    var r = { id: uid('inc-'), driverId: String(driverId), type: type || 'other', at: now, cost: isFinite(c) ? c : 0, note: trim(note), by: by || null };
+    if (busId !== undefined) r.busId = busId === null || busId === '' ? null : String(busId);
+    if (photos && photos.length) r.photos = photos.slice(0, INC_PHOTOS);
+    return r;
   }
 
   /* The newest draft coaching note of a person (v2 draftFor): by week, status 'draft'. */
@@ -1128,30 +1144,141 @@ var NextCrew = (function (root) {
     };
   }
 
+  /* spec section 5: a write tests the capability again at the moment of writing, from the login as it is now, not as it was at open */
+  function mayNow(cap) {
+    var ok = false;
+    try { ok = !!(root.App && root.App.context && root.App.context(false).can(cap)); } catch (e) { ok = false; }
+    if (!ok) K().toast(t('shNoOpen'));
+    return ok;
+  }
+  /* one listener per element and kind, however often onOpen runs on the same handle (the desk runs it again) */
+  function onceOn(el, type, key, fn) {
+    var m = el.__crW || (el.__crW = {});
+    if (!m[key]) {
+      m[key] = { fn: null };
+      el.addEventListener(type, function (ev) { if (m[key].fn) m[key].fn(ev); });
+    }
+    m[key].fn = fn;
+  }
+
   function incidentSpec(args, ctx) {
     if (!ctx.can('logIncident')) return noOpen();
     if (!(args && args.crewId)) { pickFirst('incident', args, ctx, function (p) { return !!p; }); return null; }
     var Kt = K(), d = personOf(ctx, args.crewId);
     if (!d) return noPerson('incident', t('crIncident'));
     var type = '';
+    /* the bus (4.15): his seat's, one picked by its number, or none. `on` is the chip lit: 'seat', 'none' or 'pick'; nothing is lit with no seat */
+    var seatBus = null;
+    function findSeat() { var seat = seatsOf(ctx) ? seatsOf(ctx).where(d.id) : null; seatBus = seat ? busRow(ctx, seat.busId) : null; }
+    findSeat();
+    ensure(ctx, ['buses']);      /* the buses may not be read yet: the seat's chip and the picker need them */
+    var bus = { on: seatBus ? 'seat' : '', id: seatBus ? String(seatBus.id) : null, reg: seatBus ? busReg(seatBus) : '' };
+    var photos = [], saving = false;
     function kindChips() { return Kt.chips({ id: 'crInc', on: type, items: INC_KINDS.map(function (k) { return { id: k[0], label: t(k[1]) }; }) }); }
+    function busChips() {
+      var items = [];
+      if (seatBus) items.push({ id: 'seat', label: t('peIncBusSeat', { reg: busReg(seatBus) }) });
+      items.push({ id: 'none', label: t('peIncBusOther') });
+      items.push({ id: 'pick', label: bus.on === 'pick' ? bus.reg : t('peIncFindBus') });
+      return '<div class="in-chips">' + Kt.chips({ id: 'crBus', on: bus.on, items: items }) + '</div>';
+    }
+    function photoTiles() {
+      var out = photos.map(function (p, i) {
+        return '<button type="button" class="k-press" data-act="crPhotoDel" data-args="' + i + '" aria-label="' + esc(t('crIncPhotoN', { n: i + 1 })) + '"><img class="fl-thumb" src="' + pic(p) + '" alt=""></button>';
+      }).join('');
+      if (photos.length < INC_PHOTOS) out += '<label class="fl-add" aria-label="' + esc(t('crIncPhotoN', { n: photos.length + 1 })) + '">' + root.Icon('camera', 22) +
+        '<input class="k-vh" type="file" accept="image/*" capture="environment" data-cr-photo></label>';
+      return '<div class="fl-thumbs">' + out + '</div>';
+    }
     var body = '<div class="k-section"><h2 class="k-section-t">' + esc(t('crWhat')) + '</h2></div><div data-crinc>' + kindChips() + '</div>' +
+      '<div class="k-section"><h2 class="k-section-t">' + esc(t('peIncBus')) + '</h2></div><div data-crbus>' + busChips() + '</div>' +
       Kt.group({ rows: [Kt.field({ id: 'cr-cost', label: t('crCost'), inputmode: 'numeric', unit: '₹' })] }) +
-      Kt.group({ head: t('crNote'), rows: [textArea('cr-inote')] });
+      Kt.group({ head: t('crNote'), rows: [textArea('cr-inote')] }) +
+      '<div class="k-section"><h2 class="k-section-t">' + esc(t('peIncPhotos')) + '</h2></div><div data-crphotos>' + photoTiles() + '</div>';
     return {
-      name: 'incident', title: t('crIncident'), sub: String(d.name || d.id), detent: 'medium', body: body, actions: [saveButton(t('crLogInc'), t('crNeedWhat'))],
+      name: 'incident', title: t('crIncident'), sub: String(d.name || d.id), detent: 'large', body: body, actions: [saveButton(t('crLogInc'), t('crNeedWhat'))],
       onOpen: function (h) {
         var el = h.el;
-        wireSave(h, { check: function () { return type ? '' : t('crNeedWhat'); }, save: save });
+        function drawBus() { var n = el.querySelector('[data-crbus]'); if (n) n.innerHTML = busChips(); }
+        function drawPhotos() { var n = el.querySelector('[data-crphotos]'); if (n) n.innerHTML = photoTiles(); }
+        drawBus(); drawPhotos();     /* from the state now: the desk runs this again on the same handle */
+        /* an Accident is a claim: a bus nobody chose is not saved as "no bus" without him saying so ("Not this bus"), spec 4.15 */
+        var ws = wireSave(h, { check: function () { return !type ? t('crNeedWhat') : (type === 'accident' && !bus.on ? t('peIncFindBus') : ''); }, save: save });
+        /* when the buses arrive: his seat's chip appears (only the chips are drawn again, never a field), unless a bus was already chosen */
+        Promise.resolve(ctx.load(['buses'])).then(function () {
+          findSeat();
+          if (!bus.on && seatBus) { bus.on = 'seat'; bus.id = String(seatBus.id); bus.reg = busReg(seatBus); }
+          drawBus(); ws.check();
+        }, function () { /* the chips stay as they were; an Accident still asks for a bus */ });
         Kt.on(el, 'crInc', function (b) { type = String(b.args); el.dispatchEvent(new root.Event('input', { bubbles: true })); });
+        Kt.on(el, 'crBus', function (b) {
+          var pick = String(b.args), before = { on: bus.on, id: bus.id, reg: bus.reg };
+          if (pick === 'seat') { bus.on = 'seat'; bus.id = String(seatBus.id); bus.reg = busReg(seatBus); }
+          else if (pick === 'none') { bus.on = 'none'; bus.id = null; bus.reg = ''; }
+          else {
+            var items = rows(ctx, 'buses').map(function (x) { return { id: x.id, title: busReg(x), sub: String(x.model || '') }; })
+              .sort(function (a, c) { return String(a.title).localeCompare(String(c.title)); });
+            drawBus();
+            Kt.picker({ title: t('peIncFindBus'), search: true, items: items }).then(function (it) {
+              if (it) { bus.on = 'pick'; bus.id = String(it.id); bus.reg = String(it.title); } else { bus.on = before.on; bus.id = before.id; bus.reg = before.reg; }
+              drawBus();
+              if (it) el.dispatchEvent(new root.Event('input', { bubbles: true }));
+            });
+            return;
+          }
+          drawBus();
+          el.dispatchEvent(new root.Event('input', { bubbles: true }));
+        });
+        onceOn(el, 'change', 'photo', function (ev) {
+          var tg = ev.target;
+          if (!tg || !tg.getAttribute || !tg.hasAttribute('data-cr-photo') || !tg.files || !tg.files[0]) return;
+          var NJ = root.NextJob;
+          if (!NJ || typeof NJ.shrink !== 'function') return;
+          NJ.shrink(tg.files[0], 900).then(function (data) {
+            if (!data || photos.length >= INC_PHOTOS) return;
+            photos.push(data); drawPhotos();
+            el.dispatchEvent(new root.Event('input', { bubbles: true }));
+          });
+        });
+        Kt.on(el, 'crPhotoDel', function (b) {
+          var i = Number(b.args);
+          Kt.dialog({ title: t('crIncPhotoN', { n: i + 1 }), ok: t('meInsRemoveYes'), cancel: t('cancel'), danger: true }).then(function (yes) {
+            if (!yes || !photos[i]) return;
+            photos.splice(i, 1); drawPhotos();
+          });
+        });
+        function accidentSaved(rec) {
+          h.clean();
+          h.update(Kt.empty({ icon: 'check-circle', title: t('pcAccidentSaved') }));
+          var a = el.querySelector('.k-sheet-act');
+          if (a) a.innerHTML = Kt.button({ kind: 'secondary', label: t('pcNotNow'), act: 'crNotNow' }) + Kt.button({ label: t('pcPrepare'), act: 'crPrepare' });   /* one above the other: side by side the second does not fit at 360 px */
+          Kt.on(el, 'crNotNow', function () { h.close(); });
+          Kt.on(el, 'crPrepare', function (b) { App.swap(h, 'claim', { incidentId: rec.id }, { back: false, el: b }); });
+        }
         function save() {
-          if (!ctx.can('logIncident')) return false;
-          var rec = incidentRecord(d.id, type, val(el, 'cr-cost'), val(el, 'cr-inote'), ctx.user && ctx.user.id, ctx.now());
-          return ctx.write('incidents', rec).then(function () { savedToast('crIncLogged'); h.close(); });
+          if (saving) return false;
+          if (!mayNow('logIncident')) return false;
+          saving = true;
+          var rec = incidentRecord(d.id, type, val(el, 'cr-cost'), val(el, 'cr-inote'), ctx.user && ctx.user.id, ctx.now(), bus.id, photos);
+          var S = root.Sync;
+          /* marked as this phone's in the very write that puts the bytes on the record, queued once it is written */
+          if (rec.photos && S && typeof S.markTaken === 'function') rec.photos.forEach(function (p) { try { S.markTaken(rec, 'photos', p); } catch (e) { /* still on the record */ } });
+          return ctx.write('incidents', rec).then(function () {
+            if (rec.photos && S && typeof S.queuePhoto === 'function') rec.photos.forEach(function (p) { try { S.queuePhoto('incidents', rec.id, 'photos', p); } catch (e) { /* still on the record */ } });
+            if (rec.type === 'accident') { accidentSaved(rec); return; }
+            savedToast('crIncLogged'); h.close();
+          }, function (e) { saving = false; throw e; });
         }
       }
     };
   }
+
+  function busRow(ctx, id) {
+    var l = rows(ctx, 'buses'), i;
+    for (i = 0; i < l.length; i++) if (String(l[i].id) === String(id)) return l[i];
+    return null;
+  }
+  function busReg(b) { return String(b && (b.regNo || b.id) || ''); }
 
   /* ===== rvNames ============================================================================================ */
 

@@ -214,7 +214,10 @@ check('a third sheet brings its own close rules: the replaced sheet\'s question 
   noErrors(t);
 });
 
-check('a picker opened as the third resolves when it is closed, and a picker replaced by another sheet resolves at once', async (t) => {
+/* A PICKER IS THE ONE SHEET THAT STANDS ON TWO OTHERS (Kit.openSheet): it is a question about the second sheet, and taking its
+   place threw away what was typed there or asked to. Until the insurance pages came it did take it; the three checks that
+   said so (this one, and the two about typing below) say the new rule. Any other third sheet still takes the second's place. */
+check('a picker over two sheets stands on both and resolves when it is closed, and a picker replaced by another sheet resolves at once', async (t) => {
   const p = t.p;
   await p.evaluate(() => {
     window.__got = 'pending';
@@ -223,10 +226,15 @@ check('a picker opened as the third resolves when it is closed, and a picker rep
     Kit.picker({ title: 'Pick one', items: [{ id: 'x', title: 'Thing X' }] }).then((it) => { window.__got = it; });
     return true;
   });
-  await waitFor(p, () => { const s = document.querySelectorAll('.k-sheet'); return s.length === 2 && /Pick one/.test(s[1].textContent); }, null, 4000, 'the picker did not take the second sheet\'s place');
+  await waitTop(p, 'picker', 4000);
+  must(json(await names(p)) === json(['tA', 'tB', 'picker']), 'the picker does not stand on both: ' + json(await names(p)));
+  await waitFor(p, () => { const r = document.querySelector('.k-sheet[data-sheet="picker"] .k-sheet-title').getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && !!e.closest('.k-sheet[data-sheet="picker"]'); }, null, 3000, 'the picker is not the sheet on top on the page');
   await p.click((await topSel(p)) + ' .k-close');
   await waitFor(p, () => window.__got !== 'pending', null, 3000, 'the picker\'s promise was left hanging after its sheet closed');
   must((await p.evaluate(() => window.__got)) === null, 'a closed picker resolves null');
+  await waitTop(p, 'tB', 3000);
+  await p.evaluate(() => { Kit.sheet.close(); return true; });
+  await waitTop(p, 'tA', 3000);
   await p.evaluate(() => { Kit.sheet.close(); return true; });
   await waitFor(p, () => !document.querySelector('.k-sheet'), null, 3000, 'sheet A did not close');
   /* a picker as the second sheet, and a third opened over it (not by the person: a picker is a question) */
@@ -365,31 +373,42 @@ check('a search typed in a second sheet is not typing: a third takes its place, 
   noErrors(t);
 });
 
-check('a picker asked for over a second sheet with typing waits for the answer: Keep editing resolves it null, Discard opens it and it picks', async (t) => {
+check('a picker asked for over a second sheet with typing opens at once and asks nothing: it picks, and what was typed stands under it', async (t) => {
   const p = t.p;
   await p.evaluate(() => {
+    window.__log = [];
     Kit.sheet.open({ name: 'tA', title: 'Sheet A', body: '<p>a</p>' });
-    Kit.sheet.open({ name: 'tB', title: 'Sheet B', body: '<input id="b-in" aria-label="b">' });
+    Kit.sheet.open({ name: 'tB', title: 'Sheet B', body: '<input id="b-in" aria-label="b">', onClose: () => window.__log.push('B closed') });
     return true;
   });
   await p.type('.k-sheet[data-sheet="tB"] #b-in', 'typed in B');
   const pick = () => p.evaluate(() => { window.__got = 'pending'; Kit.picker({ title: 'Pick one', search: true, items: [{ id: 'x', title: 'Thing X' }, { id: 'y', title: 'Thing Y' }] }).then((it) => { window.__got = it; }); return true; });
+  const stands = async (what) => {
+    must(!(await p.$('.k-dialog')), what + ' asked ' + json(await asked(p)));
+    must((await valueOf(p, '.k-sheet[data-sheet="tB"] #b-in')) === 'typed in B' && !(await p.evaluate(() => window.__log.length)), what + ': the second sheet is not as it was');
+  };
   await pick();
-  await askedKitWords(p, 'a picker took the place of a second sheet with typing');
-  await answer(p, 0);
-  await waitFor(p, () => window.__got !== 'pending', null, 3000, 'Keep editing left the picker\'s promise hanging');
-  must((await p.evaluate(() => window.__got)) === null, 'a picker that never opened resolves null');
-  must(json(await names(p)) === json(['tA', 'tB']) && (await valueOf(p, '#b-in')) === 'typed in B', 'Keep editing did not keep the second sheet as it was');
-  await pick();
-  await askedKitWords(p, 'asked a second time, the picker came');
-  await answer(p, 1);
   await waitTop(p, 'picker', 3000);
-  /* the picker opened after the question is wired as one opened at once: its search narrows, a row picks */
+  await stands('a picker over a second sheet with typing');
+  await p.click('.k-sheet[data-sheet="picker"] .k-close');
+  await waitFor(p, () => window.__got !== 'pending', null, 3000, 'the picker\'s X left its promise hanging');
+  must((await p.evaluate(() => window.__got)) === null, 'a closed picker resolves null');
+  await waitTop(p, 'tB', 3000);
+  await stands('closing the picker');
+  await pick();
+  await waitTop(p, 'picker', 3000);
   await p.type('.k-sheet[data-sheet="picker"] #k-picker-q', 'thing y');
   await waitFor(p, () => document.querySelectorAll('.k-sheet[data-sheet="picker"] [data-act="pick"]').length === 1, null, 3000, 'the picker\'s search did not narrow the list');
   await p.click('.k-sheet[data-sheet="picker"] [data-act="pick"][data-args="y"]');
-  await waitFor(p, () => window.__got !== 'pending', null, 3000, 'picking in a picker opened after the question resolved nothing');
+  await waitFor(p, () => window.__got !== 'pending', null, 3000, 'picking in a picker over two sheets resolved nothing');
   must(json(await p.evaluate(() => window.__got)) === json({ id: 'y', title: 'Thing Y' }), 'the pick: ' + json(await p.evaluate(() => window.__got)));
+  await waitTop(p, 'tB', 3000);
+  await stands('the pick');
+  /* and the typing is still typing: closing the second sheet asks */
+  await p.click('.k-sheet[data-sheet="tB"] .k-close');
+  await askedKitWords(p, 'closing the second sheet after a pick');
+  await answer(p, 1);
+  await waitTop(p, 'tA', 3000);
   noErrors(t);
 });
 

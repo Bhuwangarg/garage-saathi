@@ -172,7 +172,7 @@ function newIDB(dbs) {
       later(() => {
         const d = dbs[name] || (dbs[name] = { version: 0, stores: {} });
         if (v < d.version) {                    // what a browser answers a build older than the one that left the disk
-          req.error = new Error('VersionError: the requested version (' + v + ') is less than the existing version (' + d.version + ')');
+          req.error = Object.assign(new Error('The requested version (' + v + ') is less than the existing version (' + d.version + ').'), { name: 'VersionError' });
           if (req.onerror) req.onerror();
           return;
         }

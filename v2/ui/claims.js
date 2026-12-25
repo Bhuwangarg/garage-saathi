@@ -8,6 +8,18 @@
  *   Claim.attentionItems(read, now)       what Attention's `claim` kind ranks (UI 4)
  *   Claim.hours / hoursWords / ...        the one rule each, shared with People, Attention and Buses
  *
+ * THE RULES AND THE WRITES ARE IN v2/claimrules.js (ClaimRules), which draws nothing, so that Saathi Next reads and writes
+ * a claim by the same ones. This file is the words, the markup and the open sheet. v2's screens still ask Claim for a
+ * rule: it hands most of them on as they are, and turns into words the codes the rest answer in.
+ *
+ * And, since insurance-tracker-ui.md section 6 (built against insurance-tracker-contract.md 4.2, 4.3; test:
+ * test_v2_claim_since.js): the claim after the insurer was told -- "What has happened since" (its steps, its
+ * follow-ups, its close and reopen), "Not claiming this one" on a draft, and the rules Claims and Attention read:
+ *   Claim.stageOf / stageWords / isOpen / isClosed / lastWritten / amountsOf / repairSoFar / quietItems / notesOf
+ *   Claim.suggestOf / suggestItems        a supervisor's "suggest not claiming", waiting for the owner
+ *                                         (insurance-tracker-owner-answers.md 6)
+ * No other file of v2 but claimrules.js reads a claim step field or a follow-up note: they ask here (frontend slices 0.3).
+ *
  * WHY A ui/ FILE AND NOT screens/claim.js. The UI spec lets the claim's code live in its own file "under
  * v2/screens/ loaded by People", but every file there is held by scripts/predeploy-gate.sh to the screen
  * contract (a registered route, mount, unmount, its own load), and the claim is not a screen: it is a sheet
@@ -28,16 +40,31 @@
 (function (root) {
   'use strict';
 
-  var H = 3600000;
-  var DEFAULT_HOURS = 48;
-  var MAX_DAMAGE = 12;          // the incident's and the claim's together (UI 11.4; claim_mail.MAX_DAMAGE_PHOTOS)
-  var PLACE_MAX = 200, NOTE_MAX = 2000, REF_MAX = 120, CLAIM_NO_MAX = 60;
+  // Every rule and every write is claimrules.js's, taken by name here so the drawing below reads as it did.
+  var Rules = root.ClaimRules;
+  if (!Rules) throw new Error('ui/claims.js needs claimrules.js loaded before it');
+  var MAX = Rules.MAX, MAX_DAMAGE = MAX.damage, PLACE_MAX = MAX.place, NOTE_MAX = MAX.note, REF_MAX = MAX.ref, CLAIM_NO_MAX = MAX.claimNo;
+  var FOLLOW_MAX = MAX.follow, SURVEYOR_MAX = MAX.surveyor, PHONE_MAX = MAX.phone, DEDUCT_MAX = MAX.deduct, PAY_REF_MAX = MAX.payRef;
+  var GARAGE_MAX = MAX.garage, WHY_MAX = MAX.why;
+  var FUTURE_MS = Rules.FUTURE_MS, STEPS = Rules.STEPS;
+  var policyKey = Rules.policyKey, isAddress = Rules.isAddress, ymd = Rules.ymd, hhmm = Rules.hhmm, fromBoxes = Rules.fromBoxes, dayMs = Rules.dayMs;
+  var paperDay = Rules.paperDay, dayStr = Rules.dayStr, today = Rules.today, claimIdOf = Rules.claimIdOf;
+  var paperInForce = Rules.paperInForce, licenceOf = Rules.licenceOf, incidentPhotos = Rules.incidentPhotos;
+  var insurersOf = Rules.insurersOf, userName = Rules.userName, suggesterName = Rules.suggesterName;
+  var stateOf = Rules.stateOf, isTold = Rules.isTold, isClosed = Rules.isClosed, suggestOf = Rules.suggestOf, mayReopen = Rules.mayReopen;
+  var windowHours = Rules.windowHours, hours = Rules.hours, resolve = Rules.resolve, attachmentsFor = Rules.attachmentsFor;
+  var stepOf = Rules.stepOf, stepFilled = Rules.stepFilled, stageOf = Rules.stageOf, amountsOf = Rules.amountsOf, repairSoFar = Rules.repairSoFar;
+  var noteAt = Rules.noteAt, notesOf = Rules.notesOf, closerName = Rules.closerName, closerAt = Rules.closerAt;
+  var fieldsOf = Rules.fieldsOf, paperOf = Rules.paperOf, insurerOf = Rules.insurerOf, stoppersOf = Rules.stoppersOf, draftOf = Rules.draftOf;
+  var load = Rules.load, uploadingOf = Rules.uploadingOf, busOf = Rules.busOf, noteIdFor = Rules.noteIdFor, formStart = Rules.formStart;
+  var me = Rules.me, can = Rules.can, offline = Rules.offline, now = Rules.now, get = Rules.get, all = Rules.all, kick = Rules.kick;
+
   var KEEP_MS = 500;            // the draft kept at most once every half second (UI 2, 10 "May": 300-800)
   var CHECK_MS = 9000;          // after this the preview counts as slow; Send still waits for it (review finding 3)
   var POLL_MS = 3000;           // a ticked photo still uploading: looked at again until it has gone
-  var FUTURE_MS = 5 * 60000;    // the server's own allowance (claim_mail.FUTURE_SKEW_MS)
   var BUS_PICK = 'pc-claim-bus';
   var MARK = 20, SMALL = 16;
+  var NOTES_PAGE = 10;          // follow-ups drawn ten at a time (UI 6.3)
 
   /* ---------- the words ------------------------------------------------- *
    * Every line here is new and its Hindi is a draft for the owner ([HI DRAFT] in the UI spec), written into `hi`
@@ -136,6 +163,10 @@
                     hi: 'बीमा कागज़ {expiry} को खत्म हो गया था, दुर्घटना ({date}) से पहले।' },  // NEW (draft)
     pcSendExpired: { en: 'Policy ran out {expiry}. Send anyway to {insurer} ({address})',
                      hi: 'पॉलिसी {expiry} को खत्म हो गई थी। फिर भी {insurer} ({address}) को भेजें' },  // NEW (draft)
+    pcBeginsWhy: { en: 'This policy starts on {start}, after the accident on {date}. The one before it is not recorded here.',
+                   hi: 'यह पॉलिसी {start} से शुरू होती है, दुर्घटना ({date}) के बाद। इससे पहले की पॉलिसी यहाँ दर्ज नहीं है।' },  // NEW (draft)
+    pcSendBegins: { en: 'Policy starts {start}. Send anyway to {insurer} ({address})',
+                    hi: 'पॉलिसी {start} से शुरू होती है। फिर भी {insurer} ({address}) को भेजें' },  // NEW (draft)
     pcSending: { en: 'Sending to {insurer}...', hi: '{insurer} को भेज रहे हैं...' },  // NEW (draft)
     pcSentToast: { en: 'Sent to {insurer}', hi: '{insurer} को भेजा गया' },  // NEW (draft)
     pcAlreadySent: { en: 'Sent by {name} at {time}.', hi: '{name} ने {time} बजे भेजा।' },  // NEW (draft)
@@ -235,6 +266,107 @@
     pcSaveFailed: { en: 'Not saved. Try again.', hi: 'सेव नहीं हुआ। फिर कोशिश कीजिए।' },  // NEW (draft): People's peSaveFailed, its own id here
     pcNeedsNet: { en: 'Needs a connection', hi: 'कनेक्शन चाहिए' },  // as People's peNeedsNet (hindi/HINDI-WORDS.md)
 
+    // ---- What has happened since (insurance-tracker-ui.md 6) ---------------------------------------
+    pcStageNo: { en: 'Claim number in', hi: 'क्लेम नंबर मिला' },  // NEW (draft)
+    pcStageSurveyed: { en: 'Surveyed', hi: 'सर्वे हुआ' },  // NEW (draft)
+    pcStageEstimate: { en: 'Estimate sent', hi: 'एस्टीमेट भेजा' },  // NEW (draft)
+    pcStageApproved: { en: 'Approved', hi: 'मंज़ूर' },  // NEW (draft)
+    pcStagePaid: { en: 'Paid', hi: 'भुगतान हुआ' },  // NEW (draft)
+    pcClosedSettled: { en: 'Settled {date}', hi: 'निपटा {date}' },  // NEW (draft)
+    pcClosedRejected: { en: 'Rejected {date}', hi: 'नामंज़ूर {date}' },  // NEW (draft)
+    pcClosedWithdrawn: { en: 'Withdrawn {date}', hi: 'वापस लिया {date}' },  // NEW (draft)
+    pcClosedNot: { en: 'Not claimed', hi: 'क्लेम नहीं किया' },  // NEW (draft)
+    pcSince: { en: 'What has happened since', hi: 'तब से क्या हुआ' },  // NEW (draft)
+    pcNotYet: { en: 'Not yet', hi: 'अभी नहीं' },  // NEW (draft)
+    pcStepWrite: { en: 'Write', hi: 'लिखिए' },  // NEW (draft)
+    pcStepSave: { en: 'Save', hi: 'सेव करें' },  // NEW (draft)
+    pcStepCancel: { en: 'Cancel', hi: 'रद्द' },  // the chrome's `cancel` (from i18n-hi.js), its own id here
+    pcStepSaved: { en: 'Saved', hi: 'सेव हुआ' },  // NEW (draft)
+    pcStepSurvey: { en: 'Surveyor', hi: 'सर्वेयर' },  // NEW (draft)
+    pcSurveyName: { en: "Surveyor's name", hi: 'सर्वेयर का नाम' },  // NEW (draft)
+    pcSurveyPhone: { en: 'Phone', hi: 'फ़ोन' },  // NEW (draft)
+    pcSurveyDate: { en: 'Survey date', hi: 'सर्वे की तारीख़' },  // NEW (draft)
+    pcSurveyDone: { en: '{name}, {phone} · surveyed {date}', hi: '{name}, {phone} · सर्वे {date}' },  // NEW (draft)
+    /* The spec gives this one as the tail that replaces "· surveyed {date}"; it is the whole line here, the same shape
+     * as pcSurveyDone, so a part left empty (no phone, no name) is dropped from either the same way (tidy below). */
+    pcSurveyPlanned: { en: '{name}, {phone} · survey planned {date}', hi: '{name}, {phone} · सर्वे तय {date}' },  // NEW (draft)
+    pcStepEstimate: { en: 'Estimate sent', hi: 'एस्टीमेट भेजा' },  // NEW (draft)
+    pcEstAmount: { en: 'Amount we claimed (₹)', hi: 'हमने जितना क्लेम किया (₹)' },  // NEW (draft)
+    pcStepDate: { en: 'Date', hi: 'तारीख़' },  // NEW (draft)
+    pcAmountOn: { en: '₹{amount} on {date}', hi: '₹{amount}, {date}' },  // NEW (draft)
+    // {amount} is the rupees and {n} the cards: the count is what picks one or other (UI 6.2 "{one, other} on k").
+    pcRepairSoFar: { en: { one: 'Our repair cost so far: ₹{amount}, from 1 job card on {reg} since {date}.',
+                           other: 'Our repair cost so far: ₹{amount}, from {n} job cards on {reg} since {date}.' },
+                     hi: 'अब तक हमारा मरम्मत खर्च: ₹{amount}, {date} से {reg} के {n} जॉब कार्ड से।' },  // NEW (draft)
+    pcRepairNone: { en: 'No job cards on {reg} since the accident.', hi: 'दुर्घटना के बाद {reg} पर कोई जॉब कार्ड नहीं।' },  // NEW (draft)
+    pcStepApproved: { en: 'Approved', hi: 'मंज़ूर हुआ' },  // NEW (draft)
+    pcApprAmount: { en: 'Approved amount (₹)', hi: 'मंज़ूर रकम (₹)' },  // NEW (draft)
+    pcApprNote: { en: 'Deductions (optional)', hi: 'कटौती (ज़रूरी नहीं)' },  // NEW (draft)
+    pcApprNotePh: { en: 'e.g. depreciation ₹12,000, excess ₹1,000', hi: 'जैसे डेप्रिसिएशन ₹12,000, एक्सेस ₹1,000' },  // NEW (draft)
+    pcStepPaid: { en: 'Paid', hi: 'भुगतान' },  // NEW (draft)
+    pcPaidUs: { en: 'Paid to us', hi: 'हमें मिला' },  // NEW (draft)
+    pcPaidCashless: { en: 'Cashless: the insurer paid the garage', hi: 'कैशलेस: बीमा कंपनी ने गैराज को दिया' },  // NEW (draft)
+    pcPaidAmount: { en: 'Amount received (₹)', hi: 'मिली रकम (₹)' },  // NEW (draft)
+    pcPaidRef: { en: 'Payment reference (optional)', hi: 'भुगतान रेफ़रेंस (ज़रूरी नहीं)' },  // NEW (draft)
+    pcPaidGarage: { en: 'Which garage', hi: 'कौन सा गैराज' },  // NEW (draft)
+    pcPaidCashAmt: { en: 'Amount (optional)', hi: 'रकम (ज़रूरी नहीं)' },  // NEW (draft)
+    pcPaidLine: { en: '₹{amount} received {date} · ref {ref}', hi: '₹{amount} मिले {date} · रेफ़ {ref}' },  // NEW (draft)
+    pcCashLine: { en: 'Cashless to {garage}, {date}', hi: 'कैशलेस, {garage} को, {date}' },  // NEW (draft)
+    pcShort: { en: 'Received ₹{diff} less than approved.', hi: 'मंज़ूर से ₹{diff} कम मिले।' },  // NEW (draft)
+    /* Save is off "with one reason in .pe-err until its required fields hold a value" (UI 6.2); the spec names no words
+     * for the reasons, so these are the step's own. The phone and the amount are also the server's refusals (contract
+     * 4.3: a phone of [0-9 +-], whole rupees), said here before it can refuse them. */
+    pcSurveyNeed: { en: "Write the surveyor's name or the survey date.", hi: 'सर्वेयर का नाम या सर्वे की तारीख़ लिखिए।' },  // NEW (draft)
+    pcSurveyPhoneBad: { en: 'Write the phone in digits.', hi: 'फ़ोन अंकों में लिखिए।' },  // NEW (draft)
+    pcEstNeed: { en: 'Write the amount we claimed.', hi: 'क्लेम की रकम लिखिए।' },  // NEW (draft)
+    pcApprNeed: { en: 'Write the approved amount.', hi: 'मंज़ूर रकम लिखिए।' },  // NEW (draft)
+    pcPaidNeed: { en: 'Write the amount received.', hi: 'मिली रकम लिखिए।' },  // NEW (draft)
+    pcPaidNeedGarage: { en: 'Write which garage.', hi: 'कौन सा गैराज, लिखिए।' },  // NEW (draft)
+    pcAmountBad: { en: 'Write the amount in whole rupees.', hi: 'रकम पूरे रुपयों में लिखिए।' },  // NEW (draft)
+    pcStepNeedDate: { en: 'Choose the date.', hi: 'तारीख़ चुनिए।' },  // NEW (draft)
+    pcFollow: { en: 'Follow-ups', hi: 'फ़ॉलो-अप' },  // NEW (draft)
+    pcFollowWhat: { en: 'What happened', hi: 'क्या हुआ' },  // NEW (draft)
+    pcFollowPh: { en: 'e.g. called the surveyor, he wants the FIR copy', hi: 'जैसे सर्वेयर को फ़ोन किया, उन्हें FIR की कॉपी चाहिए' },  // NEW (draft)
+    pcLookAgain: { en: 'Look again on (optional)', hi: 'फिर कब देखें (ज़रूरी नहीं)' },  // NEW (draft)
+    pcFollowAdd: { en: 'Add the note', hi: 'नोट जोड़िए' },  // NEW (draft)
+    pcFollowAdded: { en: 'Note added', hi: 'नोट जुड़ा' },  // NEW (draft)
+    pcLookOn: { en: ' · look again {date}', hi: ' · {date} को फिर देखें' },  // NEW (draft)
+    pcMore: { en: 'Show {n} more', hi: '{n} और दिखाएँ' },  // NEW (draft)
+    pcCloseH: { en: 'Close the claim', hi: 'क्लेम बंद कीजिए' },  // NEW (draft)
+    pcSettle: { en: 'Settled', hi: 'निपट गया' },  // NEW (draft)
+    pcSettleNeedPaid: { en: 'Write what was paid first.', hi: 'पहले भुगतान लिखिए।' },  // NEW (draft)
+    pcReject: { en: 'Rejected', hi: 'नामंज़ूर' },  // NEW (draft)
+    pcRejectWhy: { en: "The insurer's reason", hi: 'बीमा कंपनी का कारण' },  // NEW (draft)
+    pcRejectSave: { en: 'Record as rejected', hi: 'नामंज़ूर दर्ज करें' },  // NEW (draft)
+    pcWithdraw: { en: 'Withdrawn', hi: 'वापस लिया' },  // NEW (draft)
+    pcWithdrawWhy: { en: 'Why', hi: 'क्यों' },  // NEW (draft)
+    pcWithdrawPh: { en: 'e.g. below the excess, not worth the no-claim bonus', hi: 'जैसे एक्सेस से कम, नो-क्लेम बोनस के लायक नहीं' },  // NEW (draft)
+    pcWithdrawSave: { en: 'Record as withdrawn', hi: 'वापस लिया दर्ज करें' },  // NEW (draft)
+    pcClosedToast: { en: 'Claim closed', hi: 'क्लेम बंद हुआ' },  // NEW (draft)
+    pcClosedBy: { en: 'Closed by {name}, {date}.', hi: '{name} ने बंद किया, {date}।' },  // NEW (draft)
+    pcReopen: { en: 'Reopen this claim', hi: 'क्लेम फिर खोलिए' },  // NEW (draft)
+    pcReopened: { en: 'Claim reopened', hi: 'क्लेम फिर खुला' },  // NEW (draft)
+    pcNotClaim: { en: 'Not claiming this one', hi: 'इसका क्लेम नहीं करेंगे' },  // NEW (draft)
+    pcNotClaimWhy: { en: 'The accident stays on record. Nothing goes to the insurer, and it leaves Attention.',
+                     hi: 'दुर्घटना रिकॉर्ड में रहेगी। बीमा कंपनी को कुछ नहीं जाएगा, और यह ध्यान दें से हट जाएगी।' },  // NEW (draft)
+    pcNotClaimPh: { en: 'e.g. a scratch, cheaper to repair ourselves', hi: 'जैसे खरोंच, खुद ठीक कराना सस्ता' },  // NEW (draft)
+    pcNotClaimSave: { en: 'Record: not claiming', hi: 'दर्ज करें: क्लेम नहीं' },  // NEW (draft)
+    pcNeedWhy: { en: 'Write why.', hi: 'कारण लिखिए।' },  // NEW (draft)
+    pcNotClaimLine: { en: 'Not claimed: {why}. {name}, {date}.', hi: 'क्लेम नहीं: {why}। {name}, {date}।' },  // NEW (draft)
+    pcNotClaimed: { en: 'Recorded: not claiming', hi: 'दर्ज हुआ: क्लेम नहीं' },  // NEW (draft)
+    // The owner's answer 7 (insurance-tracker-owner-answers.md 6): a supervisor suggests it, only the owner marks it.
+    pcSuggest: { en: 'Suggest not claiming', hi: 'क्लेम न करने का सुझाव दें' },  // NEW (draft)
+    pcSuggestWhy: { en: 'The owner decides. Until then the claim can still be sent.', hi: 'फ़ैसला मालिक का है। तब तक क्लेम भेजा जा सकता है।' },  // NEW (draft)
+    pcSuggestSave: { en: 'Suggest it to the owner', hi: 'मालिक को सुझाव दें' },  // NEW (draft)
+    pcSuggested: { en: 'Suggested to the owner', hi: 'मालिक को सुझाव दिया' },  // NEW (draft)
+    pcSuggestLine: { en: '{name} suggests not claiming: {why}', hi: '{name} का सुझाव, क्लेम न करें: {why}' },  // NEW (draft)
+    pcSuggestMine: { en: 'You suggested not claiming: {why}', hi: 'आपने क्लेम न करने का सुझाव दिया: {why}' },  // NEW (draft)
+    pcSuggestDrop: { en: 'Withdraw the suggestion', hi: 'सुझाव वापस लें' },  // NEW (draft)
+    pcSuggestDropped: { en: 'Suggestion withdrawn', hi: 'सुझाव वापस लिया' },  // NEW (draft)
+    pcMarkNot: { en: 'Mark not claiming', hi: 'क्लेम नहीं, दर्ज करें' },  // NEW (draft)
+    pcClaimIt: { en: 'Claim it', hi: 'क्लेम करें' },  // NEW (draft)
+    pcClaimingIt: { en: 'Suggestion cleared. The claim goes ahead.', hi: 'सुझाव हटाया। क्लेम आगे बढ़ेगा।' },  // NEW (draft)
+
     // ---- Me -> Garage setup -> Insurers (UI 5) --------------------------------------------------
     meIns: { en: 'Insurers', hi: 'बीमा कंपनियाँ' },  // NEW (draft)
     meInsHint: { en: { one: '1 insurer · where accident claims are sent', other: '{n} insurers · where accident claims are sent' },
@@ -312,112 +444,35 @@
   function copy(o) { var r = {}, k; for (k in (o || {})) if (has(o, k)) r[k] = o[k]; return r; }
 
   /* ====================================================================== *
-   * THE RULES, each written once (the server's claim_mail.py says the same in the same order)
+   * THE RULES' ANSWERS, IN WORDS. claimrules.js says a code; each is one of this file's word ids, here and nowhere else.
    * ====================================================================== */
 
-  function claimIdOf(incidentId) { return 'cl-' + incidentId; }
-  // contract 4.3: trimmed, upper-cased, every inner space removed. ' ab 12 / 34 ' -> 'AB12/34'.
-  function policyKey(n) { return String(n == null ? '' : n).replace(/\s+/g, '').toUpperCase(); }
-  var ADDRESS = /^[^@\s,;<>"'()[\]\\]+@[^@\s,;<>"'()[\]\\]+\.[^@\s,;<>"'()[\]\\.]+$/;
-  function isAddress(s) { return typeof s === 'string' && s.length <= 254 && ADDRESS.test(s); }
-  function normName(s) { return String(s == null ? '' : s).replace(/\s+/g, '').toLowerCase(); }
-
-  // A paper's or a licence's date as ms: a number as it is, 'YYYY-MM-DD' as that day (buses.js whenMs).
-  function dayMs(v) {
-    if (num(v)) return v;
-    if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(v)) return null;
-    var t = Date.parse(v.slice(0, 10) + 'T00:00:00Z');
-    return isFinite(t) ? t : null;
+  var STAGE_WORD = { told: 'pcStateToldShort', number: 'pcStageNo', surveyed: 'pcStageSurveyed', estimate: 'pcStageEstimate',
+                     approved: 'pcStageApproved', paid: 'pcStagePaid' };
+  /* The badge's words and tone: the stage, or the closing when closed. Claims and Attention draw the stage only
+   * through this, so "the same words are the stage" everywhere (UI 6.1) is this one table. tone: 'neutral' is
+   * `.badge`, 'ok' `.badge-ok`, 'bad' `.badge-bad`. */
+  function stageWords(cl, now) {
+    var s = Rules.stageInfo(cl, now);
+    return { text: stageText(s), tone: s.tone };
   }
-  function pad2(n) { return (n < 10 ? '0' : '') + n; }
-  // A moment as a local day 'YYYY-MM-DD' and a local 'HH:MM', which is what the date and time boxes hold.
-  function ymd(ms) { var d = new Date(ms); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
-  function hhmm(ms) { var d = new Date(ms); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
-  function fromBoxes(day, time) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day || '')) || !/^\d{2}:\d{2}$/.test(String(time || ''))) return null;
-    var t = new Date(day + 'T' + time + ':00').getTime();
-    return isFinite(t) ? t : null;
-  }
-  function paperDay(v) {
-    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v)) return v.slice(0, 10);
-    return num(v) ? ymd(v) : null;
+  function stageText(s) {
+    if (!s.closed) return say(STAGE_WORD[s.code]);
+    var on = s.date ? dayWords(s.date) : dateWords(s.at);
+    if (s.code === 'settled') return say('pcClosedSettled', { date: on });
+    if (s.code === 'rejected') return say('pcClosedRejected', { date: on });
+    if (s.code === 'withdrawn') return say('pcClosedWithdrawn', { date: on });
+    return say('pcClosedNot');
   }
 
-  // The incident's damage photos in the order `inc:<n>` counts: v1's single photo, then v2's list, each once.
-  function incidentPhotos(inc) {
-    var out = [], all = [(inc || {}).photo].concat(Array.isArray((inc || {}).photos) ? inc.photos : []), i;
-    for (i = 0; i < all.length; i++) {
-      var p = all[i];
-      if (typeof p === 'string' && text(p) && out.indexOf(p) < 0) out.push(p);
-    }
-    return out;
-  }
-  // The Insurance paper in force: removed papers skipped, the one that runs out last (round 9).
-  function paperInForce(bus) {
-    var best = null, docs = (bus && Array.isArray(bus.docs)) ? bus.docs : [], i;
-    for (i = 0; i < docs.length; i++) {
-      var d = docs[i];
-      if (!d || typeof d !== 'object' || d.removedAt) continue;
-      if (text(d.type).toLowerCase() !== 'insurance') continue;
-      if (!best) { best = d; continue; }
-      var a = dayMs(d.expiry), b = dayMs(best.expiry);
-      if (a !== null && (b === null || a > b)) best = d;
-    }
-    return best;
-  }
-  function licenceOf(driver) {
-    var docs = driver && driver.docs;
-    var l = docs && typeof docs === 'object' ? (docs.license || docs.licence) : null;
-    return l && typeof l === 'object' ? l : {};
-  }
-  function insurersOf(g) {
-    var l = g && g.insurers, out = [], i;
-    if (!Array.isArray(l)) return out;
-    for (i = 0; i < l.length; i++) if (l[i] && typeof l[i] === 'object' && l[i].id) out.push(l[i]);
-    return out;
-  }
-  // A link to an insurer no longer in the list is no link (contract 4.3).
-  function insurerFor(g, number) {
-    if (!text(number)) return null;
-    var links = g && g.policyInsurer, want = links && typeof links === 'object' ? links[policyKey(number)] : null;
-    if (!want) return null;
-    var list = insurersOf(g), i;
-    for (i = 0; i < list.length; i++) if (list[i].id === want) return list[i];
-    return null;
-  }
-  function windowHours(ins) {
-    var h = ins && ins.hours;
-    return num(h) && h >= 1 && h <= 720 ? Math.floor(h) : DEFAULT_HOURS;
-  }
-  function stateOf(cl) { return cl && cl.sentAt ? 'sent' : (cl && cl.toldOtherWayAt ? 'told' : 'draft'); }
-
-  // The claim's draft fields: the draft over the stored claim over the defaults (contract 4.1, claim_mail.resolve).
-  function resolve(inc, cl, draft) {
-    inc = inc || {}; cl = cl || {}; draft = draft || {};
-    function pick(k) { return has(draft, k) ? [true, draft[k]] : (has(cl, k) ? [true, cl[k]] : [false, null]); }
-    var bus = pick('busId')[1], at = pick('accidentAt')[1], place = pick('place')[1];
-    var note = pick('note'), photos = pick('photos')[1], attach = pick('attach')[1];
-    return {
-      busId: (typeof bus === 'string' && bus ? bus : null) || inc.busId || null,
-      accidentAt: num(at) ? at : (num(inc.at) ? inc.at : null),
-      place: typeof place === 'string' ? place : '',
-      note: note[0] ? (typeof note[1] === 'string' ? note[1] : '') : text(inc.note),
-      photos: Array.isArray(photos) ? photos.filter(function (p) { return typeof p === 'string' && text(p); }) : [],
-      attach: attach && typeof attach === 'object' ? attach : {}
-    };
+  // Attention's quiet claims, each with its stage as the badge says it.
+  function quietItems(read, now) {
+    return Rules.quietItems(read, now).map(function (q) {
+      return { incidentId: q.incidentId, claimNo: q.claimNo, reg: q.reg, driver: q.driver, stageText: stageText(q.stage), lastAt: q.lastAt,
+               lastBy: q.lastBy, days: q.days, look: q.look, note: q.note };
+    });
   }
 
-  /* HOURS LEFT AND LATE (UI 2.2), the one rule the sheet, the incident row and Attention use.
-   * left = window - (now - from) in hours: 1 or more is whole hours rounded down, 0 to 1 is "less than an hour",
-   * below 0 is late by the hours past, rounded up. Worked out when drawn; nothing ticks. */
-  function hours(fromMs, windowH, now) {
-    if (!num(fromMs)) return null;
-    var w = num(windowH) ? windowH : DEFAULT_HOURS;
-    var left = w - ((num(now) ? now : Date.now()) - fromMs) / H;
-    if (left >= 1) return { late: false, under: false, n: Math.floor(left), left: left };
-    if (left >= 0) return { late: false, under: true, n: 0, left: left };
-    return { late: true, under: false, n: Math.ceil(-left), left: left };
-  }
   function hoursWords(h) {
     if (!h) return '';
     if (h.late) return say('pcHoursLate', { n: h.n });
@@ -425,47 +480,12 @@
     return say('pcHoursLeft', { n: h.n });
   }
 
-  // Every item the claim could carry, held or not, in the mail's order (claim_mail.attachment_list).
-  function attachmentsFor(inc, fields, paper, lic) {
-    var ticks = (fields && fields.attach) || {}, out = [], n = 0, i;
-    function add(key, kind, src, def, idx) {
-      var held = typeof src === 'string' && !!text(src);
-      var on = typeof ticks[key] === 'boolean' ? ticks[key] : def;
-      out.push({ key: key, kind: kind, held: held, ticked: !!(held && on), src: held ? src : null, n: idx || 0 });
-    }
-    var ip = incidentPhotos(inc);
-    for (i = 0; i < ip.length; i++) { n++; add('inc:' + i, 'damage', ip[i], true, n); }
-    var cp = (fields && fields.photos) || [];
-    for (i = 0; i < cp.length; i++) { n++; add('cl:' + i, 'damage', cp[i], true, n); }
-    add('paper', 'paper', (paper || {}).photo, true);
-    add('licFront', 'licFront', (lic || {}).photo, false);
-    add('licBack', 'licBack', (lic || {}).photoBack, false);
-    return out;
-  }
+
   function attName(a) {
     if (a.kind === 'damage') return say('pcAttDamage', { n: a.n });
     return say(a.kind === 'paper' ? 'pcAttPaper' : (a.kind === 'licFront' ? 'pcAttLicFront' : 'pcAttLicBack'));
   }
 
-  /* WHAT STOPS SEND, in the UI's order (2.1 part 2), from the device's own records -- so the sheet can say it
-   * offline and the moment a link is chosen, before any push has landed. The server checks the same list again
-   * at the press (contract 2.2 step 6), and its own `too_many_photos` is added from the preview. */
-  function stoppersFor(o) {
-    var out = [], bus = o.bus, paper = bus ? paperInForce(bus) : null;
-    var reg = bus ? text(bus.regNo) || String(bus.id || '') : '';
-    var policy = text((paper || {}).number);
-    var ins = insurerFor(o.garage, policy);
-    if (!o.fields.busId || !bus) out.push({ code: 'no_bus' });
-    else if (!paper) out.push({ code: 'no_paper', reg: reg });
-    else if (!policy) out.push({ code: 'no_policy_number', reg: reg });
-    if (!insurersOf(o.garage).length) out.push({ code: 'no_insurers' });
-    else if (policy && !ins) out.push({ code: 'no_insurer', policy: policy });
-    if (ins && !isAddress(text(ins.email))) out.push({ code: 'no_address', insurer: text(ins.name), id: ins.id });
-    if (o.uploading > 0) out.push({ code: 'uploading', n: o.uploading });
-    if (num(o.fields.accidentAt) && o.fields.accidentAt > (num(o.now) ? o.now : Date.now()) + FUTURE_MS) out.push({ code: 'accident_in_future' });
-    if (o.tooMany) out.push({ code: 'too_many_photos' });
-    return out;
-  }
   function stopWords(st) {
     switch (st.code) {
       case 'no_bus': return say('pcStopNoBus');
@@ -480,98 +500,28 @@
     }
     return '';
   }
-  var STOP_CODES = ['no_bus', 'no_paper', 'no_policy_number', 'no_insurers', 'no_insurer', 'no_address',
-                    'accident_in_future', 'too_many_photos'];
 
-  /* An accident nobody has told the insurer about, for Attention (UI 4): live, of type accident, and its claim
-   * neither sent nor told. One item per accident; Attention words and ranks it. */
-  function attentionItems(read, now) {
-    var t = num(now) ? now : Date.now();
-    var incs = read('incidents') || [], claims = read('claims') || [], buses = read('buses') || [];
-    var drivers = read('drivers') || [], meta = read('meta') || [];
-    var byClaim = {}, byBus = {}, byDriver = {}, g = null, i;
-    for (i = 0; i < claims.length; i++) if (claims[i] && claims[i].id) byClaim[claims[i].id] = claims[i];
-    for (i = 0; i < buses.length; i++) if (buses[i] && buses[i].id && !buses[i]._deleted) byBus[buses[i].id] = buses[i];
-    for (i = 0; i < drivers.length; i++) if (drivers[i] && drivers[i].id) byDriver[drivers[i].id] = drivers[i];
-    for (i = 0; i < meta.length; i++) if (meta[i] && meta[i].key === 'garage') g = meta[i];
-    var out = [];
-    for (i = 0; i < incs.length; i++) {
-      var inc = incs[i];
-      if (!inc || inc._deleted || inc.type !== 'accident' || !inc.id) continue;
-      var cl = byClaim[claimIdOf(inc.id)];
-      if (cl && !cl._deleted && stateOf(cl) !== 'draft') continue;
-      var f = resolve(inc, cl && !cl._deleted ? cl : null, null);
-      var bus = f.busId ? byBus[f.busId] : null;
-      var paper = bus ? paperInForce(bus) : null;
-      var ins = insurerFor(g, text((paper || {}).number));
-      var w = windowHours(ins);
-      var d = byDriver[inc.driverId];
-      out.push({ incidentId: inc.id, driverId: inc.driverId || null, from: f.accidentAt,
-                 reg: bus ? text(bus.regNo) : '', driver: d ? text(d.name) : '',
-                 insurer: ins ? text(ins.name) : '', window: w, h: hours(f.accidentAt, w, t) });
-    }
+  /* The insurer sheet's refusals, the first in the order drawn (UI 5.3), with the field it is about. */
+  var INSURER_WORD = { noName: 'meInsNeedName', sameName: 'meInsSame', badMail: 'meInsBadMail', badCopy: 'meInsBadCc', badHours: 'meInsBadHours' };
+  function insurerProblem(v, list, selfId) {
+    var p = Rules.insurerProblem(v, list, selfId);
+    if (!p) return null;
+    var out = { word: INSURER_WORD[p.code], field: p.field };
+    if (p.arg !== undefined) out.arg = p.arg;
     return out;
   }
 
-  // The claim of one incident's row on a person's Incidents card and a bus's page (People 1.4, Buses 13.7).
-  function rowState(inc, cl, garage, buses, now) {
-    var c = cl && !cl._deleted ? cl : null;
-    var st = stateOf(c);
-    if (st === 'sent') return { state: 'sent', at: c.sentAt };
-    if (st === 'told') return { state: 'told', at: c.toldOtherWayAt };
-    var f = resolve(inc, c, null), bus = null, i;
-    for (i = 0; i < (buses || []).length; i++) if (buses[i] && buses[i].id === f.busId) bus = buses[i];
-    var ins = insurerFor(garage, text((paperInForce(bus) || {}).number));
-    return { state: 'draft', h: hours(f.accidentAt, windowHours(ins), now) };
-  }
-
-  /* The insurer sheet's refusals, the first in the order drawn (UI 5.3), with the field it is about. */
-  function insurerProblem(v, list, selfId) {
-    var name = text(v.name), i;
-    if (!name) return { word: 'meInsNeedName', field: 'name' };
-    for (i = 0; i < (list || []).length; i++) {
-      if (list[i] && list[i].id !== selfId && normName(list[i].name) === normName(name)) return { word: 'meInsSame', field: 'name' };
-    }
-    var mail = text(v.email);
-    if (mail && !isAddress(mail)) return { word: 'meInsBadMail', field: 'email', arg: mail };
-    var cc = ccList(v.cc);
-    for (i = 0; i < cc.length; i++) if (!isAddress(cc[i])) return { word: 'meInsBadCc', field: 'cc', arg: cc[i] };
-    if (cc.length > 5) return { word: 'meInsBadCc', field: 'cc', arg: cc[5] };
-    var h = text(v.hours);
-    if (h && !(/^\d+$/.test(h) && Number(h) >= 1 && Number(h) <= 720)) return { word: 'meInsBadHours', field: 'hours' };
-    return null;
-  }
-  function ccList(s) {
-    return String(s == null ? '' : s).split(/[,;]/).map(text).filter(function (x) { return !!x; });
-  }
+  // The first reason a step's (or a close's) fields cannot be saved, or null.
+  var STEP_WHY = { needSurvey: 'pcSurveyNeed', badPhone: 'pcSurveyPhoneBad', needEstimate: 'pcEstNeed', needApproved: 'pcApprNeed', needPaid: 'pcPaidNeed',
+                   badAmount: 'pcAmountBad', needDate: 'pcStepNeedDate', needGarage: 'pcPaidNeedGarage', needWhy: 'pcNeedWhy' };
+  function stepProblem(key, v, now) { var p = Rules.stepProblem(key, v, now); return p ? STEP_WHY[p] : null; }
 
   /* ====================================================================== *
-   * THE PAGE'S OWN READS -- resolved at call time, absent-safe
+   * THE PAGE, AND DAYS AS A PERSON READS THEM -- resolved at call time, absent-safe
    * ====================================================================== */
   function db() { return root.DB || null; }
   function sync() { return root.Sync || null; }
   function overlay() { return root.V2 || null; }
-  function me() { return (root.S && root.S.user) || null; }
-  function can(cap) {
-    var C = root.Caps, u = me();
-    return !!(C && typeof C.can === 'function' && u && C.can(u.role, cap));
-  }
-  function offline() {
-    var s = sync(), i = {};
-    try { i = s && s.info ? s.info() : {}; } catch (e) { i = {}; }
-    return !!(i.status === 'offline' || (root.navigator && root.navigator.onLine === false));
-  }
-  function now() { var s = sync(); try { return s && s.now ? s.now() : Date.now(); } catch (e) { return Date.now(); } }
-  function get(store, id) {
-    var D = db();
-    if (!D || typeof D.get !== 'function' || id == null || id === '') return Promise.resolve(null);
-    return Promise.resolve(D.get(store, id)).then(function (r) { return r || null; }, function () { return null; });
-  }
-  function all(store) {
-    var D = db();
-    if (!D || typeof D.all !== 'function') return Promise.resolve([]);
-    return Promise.resolve(D.all(store)).then(function (r) { return r || []; }, function () { return []; });
-  }
   function toast(t, kind) { var V = overlay(); if (V && typeof V.toast === 'function') V.toast(t, { kind: kind }); }
   function locale() { var W = root.W; return W && typeof W.lang === 'function' && W.lang() === 'hi' ? 'hi-IN' : 'en-IN'; }
   function dateWords(ms) {
@@ -580,12 +530,6 @@
     catch (e) { return ymd(ms); }
   }
   function dayWords(day) { var t = dayMs(day); return t === null ? '' : dateWords(t + new Date(t).getTimezoneOffset() * 60000); }
-  function userName(id, users) {
-    var u = me();
-    if (u && id && u.id === id) return text(u.name) || String(id);
-    for (var i = 0; i < (users || []).length; i++) if (users[i] && users[i].id === id) return text(users[i].name) || String(id);
-    return id ? String(id) : '';
-  }
 
   /* ====================================================================== *
    * THE CLAIM SHEET'S MARKUP -- pure: a context in, strings out (test_v2_claims.js reads these)
@@ -593,19 +537,6 @@
 
   /* ctx: { inc, claim, bus, driver, garage, users, vals, preview, pstate, canSend, offline, sending, result,
    *        uploading, now, insChange, fixBus, keptAt, linkState, busesForPick } */
-  function fieldsOf(ctx) {
-    var v = ctx.vals || {};
-    var f = resolve(ctx.inc, ctx.claim, v.draft || {});
-    return f;
-  }
-  function paperOf(ctx) { return ctx.bus ? paperInForce(ctx.bus) : null; }
-  function insurerOf(ctx) { return insurerFor(ctx.garage, text((paperOf(ctx) || {}).number)); }
-
-  function stoppersOf(ctx) {
-    var f = fieldsOf(ctx);
-    var tooMany = !!(ctx.preview && (ctx.preview.stoppers || []).some(function (s) { return s.code === 'too_many_photos'; }));
-    return stoppersFor({ fields: f, bus: ctx.bus, garage: ctx.garage, uploading: ctx.uploading || 0, now: ctx.now, tooMany: tooMany });
-  }
 
   function factPair(word, value, dim) {
     return '<div><p class="pe-claim-src">' + esc(word) + '</p><p class="pe-claim-fact' + (dim ? ' pe-claim-dim' : '') + '">'
@@ -616,19 +547,34 @@
     return v ? factPair(word, v, false) : factPair(word, say('pcNotRecorded'), true);
   }
 
+  /* The second badge on a told claim's state line (UI 6.1): its stage, or its closing. Nothing for "Told" alone, which
+   * the first badge already says. A coloured badge carries its mark too: never colour alone (UI 0). */
+  function stageBadge(ctx) {
+    var cl = ctx.claim;
+    if (!isClosed(cl) && stageOf(cl, ctx.now) === 'told') return '';
+    var sw = stageWords(cl, ctx.now);
+    var mark = sw.tone === 'ok' ? draw('ok', 14) + ' ' : (sw.tone === 'bad' ? draw('bad', 14) + ' ' : '');
+    return ' <span class="badge' + (sw.tone === 'neutral' ? '' : ' badge-' + sw.tone) + '" data-pc-stage>' + mark + esc(sw.text) + '</span>';
+  }
+
   function stateHtml(ctx) {
     var st = stateOf(ctx.claim);
+    // tabindex -1: a close or a reopen puts focus here, on the line that says what changed (UI 8).
+    if (st === 'notclaimed') {
+      return '<p class="pe-claim-state" data-pc-state tabindex="-1"><span class="badge">' + esc(say('pcClosedNot')) + '</span></p>';
+    }
     if (st === 'sent') {
       var c = ctx.claim;
-      var line = '<p class="pe-claim-state" data-pc-state><span class="badge badge-ok">' + draw('ok', 14) + ' ' + esc(say('pcStateSent'))
-        + '</span> <span>' + esc(dateWords(c.sentAt) + ', ' + hhmm(c.sentAt)) + '</span></p>';
+      var line = '<p class="pe-claim-state" data-pc-state tabindex="-1"><span class="badge badge-ok">' + draw('ok', 14) + ' ' + esc(say('pcStateSent'))
+        + '</span>' + stageBadge(ctx) + ' <span>' + esc(dateWords(c.sentAt) + ', ' + hhmm(c.sentAt)) + '</span></p>';
       if (ctx.result && ctx.result.kind === 'sent' && ctx.result.already) {
         line += '<p class="pe-claim-src">' + esc(say('pcAlreadySent', { name: ctx.result.byName || c.sentByName || '', time: hhmm(ctx.result.at || c.sentAt) })) + '</p>';
       }
       return line;
     }
     if (st === 'told') {
-      return '<p class="pe-claim-state" data-pc-state><span class="badge badge-ok">' + draw('ok', 14) + ' ' + esc(say('pcStateTold')) + '</span></p>';
+      return '<p class="pe-claim-state" data-pc-state tabindex="-1"><span class="badge badge-ok">' + draw('ok', 14) + ' ' + esc(say('pcStateTold')) + '</span>'
+        + stageBadge(ctx) + '</p>';
     }
     if (ctx.result && ctx.result.kind === 'went') {
       return '<p class="pe-claim-state" data-pc-state><span class="badge badge-warn">' + draw('warn', 14) + ' ' + esc(say('pcStateWent')) + '</span></p>';
@@ -640,6 +586,24 @@
       + draw(late ? 'alert' : 'clock', 14) + ' ' + esc(say('pcStateDraft') + (h ? ' · ' + hoursWords(h) : '')) + '</span></p>';
     if (ctx.keptAt) out += '<p class="pe-claim-src" data-pc-kept>' + esc(say('pcDraftKept', { time: hhmm(ctx.keptAt) })) + '</p>';
     return out;
+  }
+
+  /* A suggestion waiting (owner-answers 6), under the state line. The owner reads who and why, and decides there: "Mark
+   * not claiming" opens the same small sheet with the suggested reason in it, "Claim it" clears the suggestion and
+   * leaves the draft to be sent. A supervisor reads his own back and can withdraw it. Nothing to decide on a mail that
+   * went and was not recorded: it is neither a draft nor sent yet. */
+  function suggestHtml(ctx) {
+    var s = suggestOf(ctx.claim);
+    if (!s || (ctx.result && ctx.result.kind === 'went')) return '';
+    var mine = !ctx.canNotClaim && (!s.by || s.by === (me() || {}).id), off = ctx.sending ? ' aria-disabled="true"' : '';
+    var b = function (act, word, cls) {
+      return '<button type="button" class="btn' + cls + '" data-pc="' + act + '"' + off + '>' + esc(say(word)) + '</button>';
+    };
+    var acts = ctx.canNotClaim ? b('pcNotClaim', 'pcMarkNot', '') + b('pcClaimIt', 'pcClaimIt', '')
+      : (ctx.canSuggest ? b('pcSuggestDrop', 'pcSuggestDrop', ' btn-quiet') : '');
+    return '<div class="card pc-suggest" data-pc-suggest><p class="pe-claim-why">' + draw('clock', SMALL) + ' <span>'
+      + esc(mine ? say('pcSuggestMine', { why: text(s.why) }) : say('pcSuggestLine', { name: suggesterName(s, ctx.users), why: text(s.why) }))
+      + '</span></p>' + (acts ? '<div class="pc-close">' + acts + '</div>' : '') + '</div>';
   }
 
   function stopHtml(ctx) {
@@ -749,7 +713,7 @@
   }
 
   function attHtml(ctx) {
-    var f = fieldsOf(ctx), list = attachmentsFor(ctx.inc, f, paperOf(ctx), licenceOf(ctx.driver));
+    var f = fieldsOf(ctx), list = attachmentsFor(ctx.inc, f, paperOf(ctx), licenceOf(ctx.driver), Rules.docOf(ctx));
     var big = (ctx.result && ctx.result.tooBig) || null, bigKeys = {}, i;
     if (big) for (i = 0; i < (big.items || []).length; i++) bigKeys[big.items[i].key] = true;
     var pending = ctx.pendingKeys || {};
@@ -764,7 +728,7 @@
         continue;
       }
       // The licence is not loaded until its row is ticked (photos.js rule 3): a picture nobody asked for is a request.
-      var pic = lic && !a.ticked ? draw('doc', MARK)
+      var pic = (lic && !a.ticked) || a.pdf ? draw('doc', MARK)           // a PDF is no picture: its mark
         : '<img class="photo-img" src="' + esc(a.src) + '" alt="" referrerpolicy="no-referrer">';
       var subs = [];
       if (lic) subs.push(say('pcAttLicWhy'));
@@ -795,40 +759,34 @@
 
   // The first reason Send cannot be pressed, in the spec's order (UI 2.6), or null.
   function whyNot(ctx) {
-    if (!ctx.canSend) return { word: 'pcWhyPerm' };
-    if (ctx.offline) return { word: 'pcWhyOffline', mark: 'offline' };
-    if (ctx.preview && ctx.pstate === 'ok' && ctx.preview.mailSet === false) return { word: 'pcWhyNoMail' };
-    var st = stoppersOf(ctx)[0];
-    if (st) {
-      if (st.code === 'no_insurer') return { word: 'pcWhyNoInsurer' };
-      if (st.code === 'no_address') return { word: 'pcWhyNoAddress', vals: { insurer: st.insurer } };
-      return { text: stopWords(st) + say('pcWhySeeAbove') };
+    var p = Rules.whyNot(ctx);
+    if (!p) return null;
+    switch (p.code) {
+      case 'noPermission': return { word: 'pcWhyPerm' };
+      case 'offline': return { word: 'pcWhyOffline', mark: 'offline' };
+      case 'mailNotSet': return { word: 'pcWhyNoMail' };
+      case 'noInsurer': return { word: 'pcWhyNoInsurer' };
+      case 'noAddress': return { word: 'pcWhyNoAddress', vals: { insurer: p.insurer } };
+      case 'stopped': return { text: stopWords(p.stop) + say('pcWhySeeAbove') };
     }
-    /* Last: the server's preview, with its digest, for the draft as it is now. Send carries that digest and the
-     * server sends only the mail it names, so what goes is what this screen showed (UI 13.6; review finding 3). */
-    var p = ctx.preview;
-    var held = !!(p && ctx.pstate === 'ok' && text(p.digest) && !ctx.stale);
-    if (!held) return { word: ctx.pstate === 'failed' ? 'pcWhyNoPreview' : 'pcWhyChecking', again: ctx.pstate === 'failed' };
-    return null;
+    return { word: p.code === 'noPreview' ? 'pcWhyNoPreview' : 'pcWhyChecking', again: p.again };
   }
 
-  function expiredOf(ctx) {
-    var paper = paperOf(ctx), f = fieldsOf(ctx);
-    var exp = paperDay((paper || {}).expiry);
-    if (!exp || !num(f.accidentAt)) return null;
-    var acc = ymd(f.accidentAt);
-    return exp < acc ? { expiry: dayWords(exp), date: dayWords(acc) } : null;
+  // No policy written here covers the accident's day: it had run out, or it had not begun.
+  function expiredWords(ctx) {
+    var ex = Rules.expiredOf(ctx);
+    if (!ex) return '';
+    return ex.start ? say('pcBeginsWhy', { start: dayWords(ex.start), date: dayWords(ex.date) }) : say('pcExpiredWhy', { expiry: dayWords(ex.expiry), date: dayWords(ex.date) });
   }
 
   function sendWords(ctx) {
-    var ins = insurerOf(ctx);
-    if (ctx.sending) return say('pcSending', { insurer: ins ? text(ins.name) : '' });
-    if (!ins) return say('pcSendNoInsurer');
-    var mail = text(ins.email);
-    if (!isAddress(mail)) return say('pcSendNoAddress', { insurer: text(ins.name) });
-    var ex = expiredOf(ctx);
-    if (ex) return say('pcSendExpired', { expiry: ex.expiry, insurer: text(ins.name), address: mail });
-    return say('pcSend', { insurer: text(ins.name), address: mail });
+    var s = Rules.sendState(ctx);
+    if (s.code === 'sending') return say('pcSending', { insurer: s.insurer });
+    if (s.code === 'noInsurer') return say('pcSendNoInsurer');
+    if (s.code === 'noAddress') return say('pcSendNoAddress', { insurer: s.insurer });
+    if (s.code === 'expired') return say('pcSendExpired', { expiry: dayWords(s.expiry), insurer: s.insurer, address: s.address });
+    if (s.code === 'notBegun') return say('pcSendBegins', { start: dayWords(s.start), insurer: s.insurer, address: s.address });
+    return say('pcSend', { insurer: s.insurer, address: s.address });
   }
 
   function failHtml(r) {
@@ -852,8 +810,8 @@
         + esc(say('pcWent', { address: ctx.result.address || '' })) + '</span></p></div>';
     }
     var out = failHtml(ctx.result);
-    var ex = expiredOf(ctx);
-    if (ex) out += '<p class="pe-claim-why">' + draw('warn', SMALL) + ' <span>' + esc(say('pcExpiredWhy', ex)) + '</span></p>';
+    var ex = expiredWords(ctx);
+    if (ex) out += '<p class="pe-claim-why">' + draw('warn', SMALL) + ' <span>' + esc(ex) + '</span></p>';
     var why = ctx.sending ? null : whyNot(ctx);
     var off = ctx.sending || !!why;
     out += '<button type="button" class="btn btn-primary" data-pc="pcSend"' + (off ? ' aria-disabled="true"' : '') + '>'
@@ -864,6 +822,11 @@
       if (why.again) out += pcBtn('pcAskAgain', say('pcAskAgain'), 'btn-quiet');
     }
     out += '<button type="button" class="btn btn-quiet" data-pc="pcTold"' + (ctx.sending ? ' aria-disabled="true"' : '') + '>' + esc(say('pcToldBtn')) + '</button>';
+    /* UI 6.6: always pressable except while sending. A scratch nobody will claim otherwise sits on Attention for ever.
+     * The owner marks it; a supervisor suggests it (owner-answers 6). With a suggestion waiting, its own buttons are
+     * under the state line, and this one would be the same act twice. */
+    var not = suggestOf(ctx.claim) ? null : (ctx.canNotClaim ? 'pcNotClaim' : (ctx.canSuggest ? 'pcSuggest' : null));
+    if (not) out += '<button type="button" class="btn btn-quiet" data-pc="' + not + '"' + (ctx.sending ? ' aria-disabled="true"' : '') + '>' + esc(say(not)) + '</button>';
     return out;
   }
 
@@ -871,6 +834,7 @@
     // data-kept: every field here is kept on the device as it is typed, so the sheet's close asks nothing (overlay.js).
     return '<div class="v2form" data-sheet="claim" data-kept data-incident="' + esc(ctx.inc.id) + '">'
       + '<div data-pc-region="state">' + stateHtml(ctx) + '</div>'
+      + '<div data-pc-region="suggest">' + suggestHtml(ctx) + '</div>'
       + '<div class="v2form" data-pc-region="stop">' + stopHtml(ctx) + '</div>'
       + '<fieldset class="v2form pe-claim-parts" data-pc-parts' + (ctx.sending ? ' disabled' : '') + '>'
       + '<div class="v2form" data-pc-region="to">' + toHtml(ctx) + '</div>'
@@ -916,7 +880,8 @@
       + '</div>'
       + '<p class="pe-claim-src">' + esc(say('pcAcceptedNote')) + '</p>'
       + '<details class="pe-claim-more"><summary>' + esc(say('pcWhatSent')) + '</summary><pre class="pe-claim-mail">' + esc(c.sentBody || '') + '</pre></details>'
-      + '<div class="v2form" data-pc-region="claimno">' + claimNoHtml(ctx) + '</div></div>';
+      + '<div class="v2form" data-pc-region="claimno">' + claimNoHtml(ctx) + '</div>'
+      + '<div class="v2form" data-pc-region="since">' + sinceHtml(ctx) + '</div></div>';
   }
 
   var HOW_WORD = { phone: 'pcToldPhone', portal: 'pcToldPortal', agent: 'pcToldAgent' };
@@ -928,7 +893,211 @@
       + '<p class="pe-claim-fact">' + esc(say('pcToldBy', { name: userName(c.toldOtherWayBy, ctx.users), date: dateWords(c.toldOtherWayAt),
                                                             time: hhmm(c.toldOtherWayAt), how: how })) + '</p>'
       + (text(c.toldRef) ? '<p class="pe-claim-fact">' + esc(say('pcToldRefIs', { ref: text(c.toldRef) })) + '</p>' : '')
-      + '<div class="v2form" data-pc-region="claimno">' + claimNoHtml(ctx) + '</div></div>';
+      + '<div class="v2form" data-pc-region="claimno">' + claimNoHtml(ctx) + '</div>'
+      + '<div class="v2form" data-pc-region="since">' + sinceHtml(ctx) + '</div></div>';
+  }
+
+  /* NOT CLAIMED (UI 6.6): the badge, who and why, and the way back to a draft. No Send: the server refuses one
+   * (contract 2.1), and the sheet does not offer what the server would refuse. For the same reason the way back is
+   * drawn for the owner alone, who alone may clear it (owner-answers 6). */
+  function notClaimedHtml(ctx) {
+    var c = ctx.claim || {}, d = isClosed(c) || {};
+    return '<div class="v2form" data-sheet="claim" data-incident="' + esc((ctx.inc && ctx.inc.id) || c.incidentId || '') + '">'
+      + '<div data-pc-region="state">' + stateHtml(ctx) + '</div>'
+      + '<p class="pe-claim-fact">' + esc(say('pcNotClaimLine', { why: text(d.why), name: closerName(d, ctx), date: dateWords(closerAt(d, c)) })) + '</p>'
+      + (ctx.canNotClaim ? pcBtn('pcReopen', say('pcReopen'), 'btn-quiet') : '') + '</div>';
+  }
+
+  /* ---------- "What has happened since" (UI 6.2 to 6.4) ---------------- *
+   * One region after the claim number, in three parts that redraw on their own: the steps, the follow-ups and the
+   * close. Every write here is an ordinary record write on this device: it works offline and sends nothing to anyone.
+   * WHO AND WHEN ARE THE SERVER'S (contract 0.8): nothing here writes a step's by/at or the closeLog. They are drawn
+   * from the pulled record, and until it comes back, as this device's own: the person signed in, the record's time. */
+
+  var STEP_WORD = { survey: 'pcStepSurvey', estimate: 'pcStepEstimate', approved: 'pcStepApproved', paid: 'pcStepPaid' };
+  // Every field a step or close form draws (data-pc-sf), so the listener takes only its own.
+  var SF_KEYS = { name: 1, phone: 1, date: 1, amount: 1, note: 1, how: 1, ref: 1, garage: 1, cashAmount: 1, cashDate: 1, why: 1 };
+
+  function inr(n) {
+    var F = root.fmt;
+    if (!num(n)) return '';
+    return F && typeof F.groupIndian === 'function' ? F.groupIndian(n) : String(Math.round(n));
+  }
+  /* A line built from a template with a part left empty ("{name}, {phone} · ..." with no phone) loses the empty part's
+   * comma and any separator it leaves at either end, in either language. */
+  function tidy(s) {
+    return String(s).replace(/,(\s*)(?=,|·|$)/g, '$1').replace(/\s+/g, ' ')
+      .replace(/^\s*[,·]\s*/, '').replace(/\s*[,·]\s*$/, '').replace(/^\s+|\s+$/g, '');
+  }
+
+  // A filled step's facts in one line (the row's .sub, UI 6.2).
+  function stepLine(cl, key, now) {
+    var s = stepOf(cl, key) || {};
+    if (key === 'survey') {
+      if (!dayStr(s.date)) return [text(s.name), text(s.phone)].filter(function (x) { return !!x; }).join(', ');
+      return tidy(say(s.date > today(now) ? 'pcSurveyPlanned' : 'pcSurveyDone', { name: text(s.name), phone: text(s.phone), date: dayWords(s.date) }));
+    }
+    if (key === 'paid') {
+      if (s.how === 'cashless') return say('pcCashLine', { garage: text(s.garage), date: dayWords(s.date) });
+      var line = say('pcPaidLine', { amount: inr(s.amount), date: dayWords(s.date), ref: text(s.ref) }), cut = line.lastIndexOf(' · ');
+      // No reference: the line stops before its " · ref" part (the same separator in both languages).
+      return text(s.ref) || cut < 0 ? line : line.slice(0, cut);
+    }
+    var on = say('pcAmountOn', { amount: inr(s.amount), date: dayWords(s.date) });
+    return key === 'approved' && text(s.note) ? on + ' · ' + text(s.note) : on;
+  }
+
+  function stepRowHtml(ctx, key, closed) {
+    var cl = ctx.claim, has = stepFilled(cl, key);
+    var lead = has ? '<span class="lead ok">' + draw('ok', MARK) + '</span>' : '<span class="lead dim">' + draw('clock', MARK) + '</span>';
+    // A closed claim is read only until it is reopened (UI 12.13): its rows keep their facts and lose the button.
+    var act = closed ? '' : '<div class="act"><button type="button" class="btn' + (has ? ' btn-quiet' : '') + '" data-pc="pcStepWrite" data-step="'
+      + key + '">' + esc(say(has ? 'pcChange' : 'pcStepWrite')) + '</button></div>';
+    return '<div class="v2row pc-step" data-pc-step="' + key + '">' + lead + '<div class="txt"><div class="t">' + esc(say(STEP_WORD[key]))
+      + '</div><div class="sub">' + esc(has ? stepLine(cl, key, ctx.now) : say('pcNotYet')) + '</div></div>' + act + '</div>';
+  }
+
+  function sfield(word, key, type, value, extra) {
+    return '<label class="num"><span class="num-l">' + esc(say(word)) + '</span><input class="field" type="' + type + '" data-pc-sf="' + key + '" value="'
+      + esc(value == null ? '' : value) + '"' + (extra || '') + '></label>';
+  }
+  function sbox(word, key, value, max, ph) {
+    return '<label class="num"><span class="num-l">' + esc(say(word)) + '</span><textarea class="field" rows="2" data-pc-sf="' + key + '" maxlength="' + max + '"'
+      + (ph ? ' placeholder="' + esc(say(ph)) + '"' : '') + '>' + esc(value == null ? '' : value) + '</textarea></label>';
+  }
+  var MONEY = ' inputmode="numeric" autocomplete="off"';
+  // Save, then the one reason it cannot be pressed, then Cancel (the told sheet's order).
+  function formFoot(act, word, cls, problem) {
+    return '<button type="button" class="btn' + (cls ? ' ' + cls : '') + '" data-pc="' + act + '" data-pc-save' + (problem ? ' aria-disabled="true"' : '') + '>' + esc(say(word)) + '</button>'
+      + '<p class="pe-err" data-pc-step-why>' + esc(problem ? say(problem) : '') + '</p>'
+      + '<button type="button" class="btn btn-quiet" data-pc="pcStepCancel">' + esc(say('pcStepCancel')) + '</button>';
+  }
+
+  /* One step's fields, opened in place under its row (UI 6.2), drawn from what has been typed (ctx.fv), which starts
+   * from the stored step. The estimate's amount starts from the stored amount or empty: "Our repair cost so far" is
+   * shown under the row for comparison and is never put in this box (UX 6, "two currencies of truth"). */
+  function stepFormHtml(ctx, key) {
+    var v = ctx.fv || {}, out = '<div class="pc-step-form" data-pc-form="' + key + '">', p = stepProblem(key, v, ctx.now);
+    if (key === 'survey') {
+      out += sfield('pcSurveyName', 'name', 'text', v.name, ' maxlength="' + SURVEYOR_MAX + '" autocomplete="off"')
+        + sfield('pcSurveyPhone', 'phone', 'tel', v.phone, ' maxlength="' + PHONE_MAX + '" autocomplete="off"');
+      var ph = text((stepOf(ctx.claim, 'survey') || {}).phone);
+      if (ph && /^[0-9 +-]+$/.test(ph) && !ctx.desk) out += '<p class="pe-claim-src"><a href="tel:' + esc(ph.replace(/\s+/g, '')) + '">' + esc(ph) + '</a></p>';
+      out += sfield('pcSurveyDate', 'date', 'date', v.date, '');
+    } else if (key === 'estimate') {
+      out += sfield('pcEstAmount', 'amount', 'text', v.amount, MONEY) + sfield('pcStepDate', 'date', 'date', v.date, '');
+    } else if (key === 'approved') {
+      out += sfield('pcApprAmount', 'amount', 'text', v.amount, MONEY) + sfield('pcStepDate', 'date', 'date', v.date, '')
+        + sfield('pcApprNote', 'note', 'text', v.note, ' maxlength="' + DEDUCT_MAX + '" autocomplete="off" placeholder="' + esc(say('pcApprNotePh')) + '"');
+    } else if (key === 'paid') {
+      var cash = v.how === 'cashless';
+      // Native radios; switching draws the other way's fields from what was typed there, so nothing typed is lost.
+      out += '<fieldset class="pc-pay"><legend class="sr-only">' + esc(say('pcStepPaid')) + '</legend>'
+        + '<label><input type="radio" name="pcPayHow" value="us" data-pc-sf="how"' + (cash ? '' : ' checked') + '> <span>' + esc(say('pcPaidUs')) + '</span></label>'
+        + '<label><input type="radio" name="pcPayHow" value="cashless" data-pc-sf="how"' + (cash ? ' checked' : '') + '> <span>' + esc(say('pcPaidCashless')) + '</span></label>'
+        + '</fieldset>';
+      out += cash
+        ? sfield('pcPaidGarage', 'garage', 'text', v.garage, ' maxlength="' + GARAGE_MAX + '" autocomplete="off"')
+          + sfield('pcPaidCashAmt', 'cashAmount', 'text', v.cashAmount, MONEY) + sfield('pcStepDate', 'cashDate', 'date', v.cashDate, '')
+        : sfield('pcPaidAmount', 'amount', 'text', v.amount, MONEY) + sfield('pcStepDate', 'date', 'date', v.date, '')
+          + sfield('pcPaidRef', 'ref', 'text', v.ref, ' maxlength="' + PAY_REF_MAX + '" autocomplete="off"');
+    }
+    return out + formFoot('pcStepSave', 'pcStepSave', 'btn-primary', p) + '</div>';
+  }
+
+  function repairHtml(ctx) {
+    if (!ctx.rows) return '';                              // not read yet: no line, rather than a wrong one
+    var r = repairSoFar(ctx.claim, ctx.inc, ctx.rows ? { jobcards: ctx.rows.jobcards, ledger: ctx.rows.ledger, garage: ctx.garage } : null);
+    if (!r) return '';
+    var reg = ctx.bus ? text(ctx.bus.regNo) || String(ctx.bus.id || '') : '';
+    if (!r.cards && r.complete) return '<p class="pe-claim-src" data-pc-repair>' + esc(say('pcRepairNone', { reg: reg })) + '</p>';
+    var line = say('pcRepairSoFar', { amount: num(r.total) ? inr(r.total) : '-', reg: reg, date: dayWords(r.since), n: r.cards });
+    if (!r.complete) {
+      // Card 5's note and its reasons, from the cost module's own words.
+      var C = root.Cost, why = C && typeof C.leftWords === 'function' ? C.leftWords(r.left, root.w) : [];
+      line += ' ' + [say('costNotComplete')].concat(why).filter(function (x) { return !!x; }).join('. ');
+    }
+    return '<p class="pe-claim-src" data-pc-repair>' + esc(line) + '</p>';
+  }
+
+  function stepsHtml(ctx) {
+    var cl = ctx.claim || {}, closed = !!isClosed(cl), out = '<div class="card">', i;
+    for (i = 0; i < STEPS.length; i++) {
+      var key = STEPS[i];
+      out += stepRowHtml(ctx, key, closed);
+      if (key === 'estimate') out += repairHtml(ctx);      // under the estimate, always (UI 6.2)
+      if (!closed && ctx.form === key) out += stepFormHtml(ctx, key);
+    }
+    out += '</div>';
+    // Information only. Received above approved is not "less", so it is not said as such.
+    var a = amountsOf(cl);
+    if (a.approved !== null && a.received !== null && a.received < a.approved) {
+      out += '<p class="pe-claim-why">' + draw('warn', SMALL) + ' <span>' + esc(say('pcShort', { diff: inr(a.approved - a.received) })) + '</span></p>';
+    }
+    return out;
+  }
+
+  /* Follow-ups (UI 6.3): the box, and the notes newest first as written, never edited or deleted (UX 5). A closed
+   * claim shows the list and not the box. A note is drawn plain: no control of any kind on it. */
+  function notesHtml(ctx) {
+    var cl = ctx.claim || {}, incId = (ctx.inc && ctx.inc.id) || cl.incidentId, list = notesOf(incId, ctx.notes), i;
+    if (isClosed(cl) && !list.length) return '';
+    var out = '<h3 class="pe-claim-h">' + esc(say('pcFollow')) + '</h3>';
+    if (!isClosed(cl)) {
+      var typed = text(ctx.noteText);
+      out += '<label class="num"><span class="num-l">' + esc(say('pcFollowWhat')) + '</span><textarea class="field" rows="2" maxlength="' + FOLLOW_MAX
+        + '" data-pc-note="text" placeholder="' + esc(say('pcFollowPh')) + '">' + esc(ctx.noteText || '') + '</textarea></label>'
+        + '<label class="num"><span class="num-l">' + esc(say('pcLookAgain')) + '</span><input class="field" type="date" data-pc-note="look" min="'
+        + today(ctx.now) + '" value="' + esc(ctx.noteLook || '') + '"></label>'
+        + '<button type="button" class="btn" data-pc="pcFollowAdd"' + (typed ? '' : ' aria-disabled="true"') + '>' + esc(say('pcFollowAdd')) + '</button>';
+    }
+    if (!list.length) return out;                         // no "no notes" line: the box is the invitation
+    var shown = Math.min(list.length, ctx.notesShown || NOTES_PAGE), rows = '';
+    for (i = 0; i < shown; i++) {
+      var n = list[i], at = noteAt(n);
+      var who = n.by ? userName(n.by, ctx.users) : text((me() || {}).name);
+      var sub = tidy(who + ', ' + dateWords(at) + ' ' + (at ? hhmm(at) : '')) + (dayStr(n.lookAgain) ? say('pcLookOn', { date: dayWords(n.lookAgain) }) : '');
+      // .pc-note-t on a span inside .t: `.v2row .t` holds its text to one line and outranks `.pc-note-t`, so on the
+      // .t itself a note would lose its line breaks and be cut; on the span the note's own rule wins.
+      rows += '<div class="v2row" data-pc-note-row="' + i + '" tabindex="-1"><div class="txt"><div class="t"><span class="pc-note-t">' + esc(text(n.text))
+        + '</span></div><div class="sub">' + esc(sub) + '</div></div></div>';
+    }
+    out += '<div class="card" data-pc-notes>' + rows + '</div>';
+    if (list.length > shown) out += pcBtn('pcMore', say('pcMore', { n: Math.min(NOTES_PAGE, list.length - shown) }), 'btn-quiet');
+    return out;
+  }
+
+  /* Close the claim (UI 6.4). Settled is one press, which is its confirmation; it waits for Paid. Rejected and
+   * Withdrawn open their fields in place, as a step does, one open at a time with the steps'. Closed: who closed it,
+   * the reason, and Reopen. */
+  function closeHtml(ctx) {
+    var cl = ctx.claim || {}, d = isClosed(cl), out = '<h3 class="pe-claim-h">' + esc(say('pcCloseH')) + '</h3>';
+    if (d) {
+      // Closed: what closed it, not "Close the claim" over it.
+      return '<p class="pe-claim-fact">' + esc(say('pcClosedBy', { name: closerName(d, ctx), date: dateWords(closerAt(d, cl)) })) + '</p>'
+        + (text(d.why) ? '<p class="pe-claim-src">' + esc(text(d.why)) + '</p>' : '')
+        + pcBtn('pcReopen', say('pcReopen'), 'btn-quiet');
+    }
+    var paid = stepFilled(cl, 'paid'), v = ctx.fv || {};
+    out += '<div class="pc-close">'
+      + '<button type="button" class="btn" data-pc="pcSettle"' + (paid ? '' : ' aria-disabled="true"') + '>' + esc(say('pcSettle')) + '</button>'
+      + pcBtn('pcReject', say('pcReject'), '') + pcBtn('pcWithdraw', say('pcWithdraw'), '') + '</div>';
+    if (!paid) out += '<p class="pe-err" data-pc-settle-why tabindex="-1">' + esc(say('pcSettleNeedPaid')) + '</p>';
+    if (ctx.form === 'reject') {
+      out += '<div class="pc-step-form" data-pc-form="reject">' + sfield('pcStepDate', 'date', 'date', v.date, '')
+        + sbox('pcRejectWhy', 'why', v.why, WHY_MAX, '') + formFoot('pcRejectSave', 'pcRejectSave', 'btn-danger', stepProblem('reject', v, ctx.now)) + '</div>';
+    } else if (ctx.form === 'withdraw') {
+      out += '<div class="pc-step-form" data-pc-form="withdraw">' + sbox('pcWithdrawWhy', 'why', v.why, WHY_MAX, 'pcWithdrawPh')
+        + formFoot('pcWithdrawSave', 'pcWithdrawSave', '', stepProblem('withdraw', v, ctx.now)) + '</div>';
+    }
+    return out;
+  }
+
+  function sinceHtml(ctx) {
+    return '<h3 class="pe-claim-h">' + esc(say('pcSince')) + '</h3>'
+      + '<div data-pc-region="steps">' + stepsHtml(ctx) + '</div>'
+      + '<div class="v2form" data-pc-region="notes">' + notesHtml(ctx) + '</div>'
+      + '<div class="v2form" data-pc-region="close">' + closeHtml(ctx) + '</div>';
   }
 
   function goneHtml() {
@@ -941,6 +1110,7 @@
     var st = stateOf(ctx.claim);
     if (st === 'sent') return sentHtml(ctx);
     if (st === 'told') return toldHtml(ctx);
+    if (st === 'notclaimed') return notClaimedHtml(ctx);
     return draftHtml(ctx);
   }
 
@@ -1008,6 +1178,8 @@
       case 'incident_not_on_server': return say('pcFailNotYet');
       case 'not_an_accident': return say('pcFailNotAcc');
       case 'told_other_way': return say('pcFailTold');
+      // A stale sheet's Send on a claim closed as not claimed (contract 2.1), in the spec's pcFailOther.
+      case 'not_claimed': return say('pcFailOther', { words: say('pcClosedNot') });
       case 'incident_gone': return say('pcGone');
       case 'preview_changed': return say('pcChanged');
       case 'no_answer': return say('pcNoAnswer');
@@ -1015,7 +1187,7 @@
       case 'rate_limited': return say('pcFailBusy');
       case 'server_error': return say('pcFailServer');
     }
-    var sw = (STOP_CODES.indexOf(code) >= 0 || code === 'uploading') ? stopWords(res) : '';
+    var sw = (Rules.STOP_CODES.indexOf(code) >= 0 || code === 'uploading') ? stopWords(res) : '';
     if (sw) return say('pcFailOther', { words: sw });
     return say('pcFailUnknown', { code: String(code || '') });
   }
@@ -1031,14 +1203,17 @@
   var askSeq = 0;
 
   function ctxOf(c) {
-    return { inc: c.inc, claim: c.sentClaim || c.claim, bus: c.bus, driver: c.driver, garage: c.garage, users: c.users,
+    return { inc: c.inc, claim: c.sentClaim || c.claim, bus: c.bus, driver: c.driver, garage: c.garage, users: c.users, policies: c.policies,
              vals: { draft: c.draft, date: c.date, time: c.time }, preview: c.preview, pstate: c.pstate,
-             canSend: can('sendClaim'), offline: offline(), sending: !!inFlight[c.incId], result: results[c.incId] || null,
+             canSend: can('sendClaim'), canNotClaim: can('notClaim'), canSuggest: can('suggestNotClaim'), offline: offline(), sending: !!inFlight[c.incId], result: results[c.incId] || null,
              uploading: c.uploading || 0, pendingKeys: c.pendingKeys || {}, now: now(), insChange: c.insChange, fixBus: c.fixBus,
              keptAt: c.keptAt || (c.claim && c.claim.updatedAt) || null, linkState: c.linkState, gone: c.gone,
              stale: (c.pgen || 0) !== (c.gen || 0),
-             claimNoEdit: c.claimNoEdit };
+             claimNoEdit: c.claimNoEdit,
+             notes: c.notes || [], rows: c.rows || null, form: c.form || null, fv: c.fv || null,
+             noteText: c.noteText || '', noteLook: c.noteLook || '', notesShown: c.notesShown || NOTES_PAGE, desk: isDesk() };
   }
+  function isDesk() { var B = root.Boot; try { return !!(B && typeof B.density === 'function' && B.density() === 'desk'); } catch (e) { return false; } }
 
   function bodyEl() { return cur && cur.dlg && cur.dlg.querySelector ? cur.dlg.querySelector('.ov-body') : null; }
   function regionEl(name) { return cur && cur.dlg && cur.dlg.querySelector ? cur.dlg.querySelector('[data-pc-region="' + name + '"]') : null; }
@@ -1060,7 +1235,8 @@
   function repaint(names) {
     if (!cur) return;
     var C = ctxOf(cur), i;
-    var fns = { state: stateHtml, stop: stopHtml, to: toHtml, att: attHtml, mail: mailHtml, send: sendHtml, claimno: claimNoHtml };
+    var fns = { state: stateHtml, suggest: suggestHtml, stop: stopHtml, to: toHtml, att: attHtml, mail: mailHtml, send: sendHtml, claimno: claimNoHtml,
+                since: sinceHtml, steps: stepsHtml, notes: notesHtml, close: closeHtml };
     for (i = 0; i < names.length; i++) {
       var el = regionEl(names[i]);
       if (el && fns[names[i]]) el.innerHTML = fns[names[i]](C);
@@ -1078,41 +1254,9 @@
     });
   }
 
-  /* Which ticked photos are still in this phone's queue (UI 2.1 part 2's "still uploading" stopper). Only the phone
-   * knows its queue: Sync.ownPhoto says whether a picture on a record is this phone's and not on the server yet. */
-  function uploadingOf(c) {
-    var S = sync(), out = { n: 0, keys: {} };
-    if (!S || typeof S.ownPhoto !== 'function' || !c.inc) return out;
-    var f = resolve(c.inc, c.claim, c.draft), list = attachmentsFor(c.inc, f, null, null), i;
-    for (i = 0; i < list.length; i++) {
-      var a = list[i];
-      if (a.kind !== 'damage' || !a.src || String(a.src).slice(0, 5) !== 'data:') continue;
-      var own = false;
-      try {
-        own = a.key.slice(0, 4) === 'inc:'
-          ? (Array.isArray(c.inc.photos) && c.inc.photos.indexOf(a.src) >= 0 && S.ownPhoto('incidents', c.inc, 'photos', a.src))
-          : S.ownPhoto('claims', c.claim || { id: claimIdOf(c.incId) }, 'photos', a.src);
-      } catch (e) { own = false; }
-      if (own) { out.keys[a.key] = true; if (a.ticked) out.n++; }
-    }
-    return out;
-  }
-
-  function load(incId) {
-    var cid = claimIdOf(incId);
-    return Promise.all([get('incidents', incId), get('claims', cid), get('meta', 'garage'), all('buses'), all('users')]).then(function (r) {
-      var inc = r[0], cl = r[1];
-      var o = { inc: inc && !inc._deleted ? inc : null, claim: cl && !cl._deleted ? cl : null, garage: r[2], buses: r[3], users: r[4] };
-      // A sent or told claim outlives its incident (UX 6): drawn from the claim alone.
-      if (!o.inc && o.claim && stateOf(o.claim) !== 'draft') o.inc = { id: incId, driverId: o.claim.driverId, busId: o.claim.busId };
-      return o;
-    });
-  }
-
-  function busOf(c) {
-    var f = resolve(c.inc, c.claim, c.draft), i;
-    for (i = 0; i < (c.buses || []).length; i++) if (c.buses[i] && c.buses[i].id === f.busId && !c.buses[i]._deleted) return c.buses[i];
-    return null;
+  // What "What has happened since" reads beyond the claim, put on the open sheet. A draft draws none of it.
+  function sinceRows(c) {
+    return Rules.sinceRows(c).then(function (r) { if (r) { c.notes = r.notes; c.rows = r.rows; } });
   }
 
   function open(incId) {
@@ -1128,12 +1272,13 @@
     return load(incId).then(function (o) {
       if (cur !== c) return c;
       if (!o.inc) { c.gone = true; c.inc = { id: incId }; drawAll(); return c; }
-      c.inc = o.inc; c.claim = o.claim; c.garage = o.garage; c.buses = o.buses; c.users = o.users;
+      c.inc = o.inc; c.claim = o.claim; c.garage = o.garage; c.buses = o.buses; c.users = o.users; c.policies = o.policies;
       var rs = results[incId];
       if (rs && rs.kind === 'sent' && !(c.claim && c.claim.sentAt)) c.sentClaim = rs.claim;
       c.bus = busOf(c);
-      return get('drivers', c.inc.driverId).then(function (d) {
+      return Promise.all([get('drivers', c.inc.driverId), sinceRows(c)]).then(function (r) {
         if (cur !== c) return c;
+        var d = r[0];
         c.driver = d && !d._deleted ? d : null;
         var up = uploadingOf(c); c.uploading = up.n; c.pendingKeys = up.keys;
         retitle();
@@ -1163,16 +1308,6 @@
 
   /* ---------- the draft, kept as it is typed -------------------------- */
 
-  function draftNow(c) {
-    // The stored claim's draft fields, then what was touched here: what a write would carry (contract 4.1).
-    var out = {}, keys = ['busId', 'accidentAt', 'place', 'note', 'photos', 'attach'], i;
-    for (i = 0; i < keys.length; i++) {
-      var k = keys[i];
-      if (has(c.draft, k)) out[k] = c.draft[k];
-      else if (c.claim && has(c.claim, k)) out[k] = c.claim[k];
-    }
-    return out;
-  }
   /* The draft, or what the server builds it from, has moved: the preview held is of another draft until the next one
    * comes back, so Send is off meanwhile. Drawn again only on the move from pressable to not, not on every key. */
   function edited(c) {
@@ -1188,23 +1323,11 @@
     keepTimer = root.setTimeout(function () { keepTimer = null; keepNow(c); }, KEEP_MS);
   }
   function keepNow(c) {
-    var D = db();
-    if (!c || !D || typeof D.put !== 'function' || !Object.keys(c.draft).length) return Promise.resolve(null);
-    var u = me() || {};
-    return get('claims', claimIdOf(c.incId)).then(function (stored) {
-      var base = stored && !stored._deleted ? stored : null;
-      if (base && stateOf(base) !== 'draft') return null;          // sent or told meanwhile: nothing to keep
-      var rec = base ? copy(base) : { id: claimIdOf(c.incId), incidentId: c.incId, driverId: (c.inc && c.inc.driverId) || null };
-      var k;
-      for (k in c.draft) if (has(c.draft, k)) rec[k] = c.draft[k];
-      var t = now();
-      rec.updatedAt = t;
-      if (!base) { rec.createdAt = t; rec._createdBy = u.id || null; }
-      return Promise.resolve(D.put('claims', rec)).then(function () {
-        c.claim = rec; c.keptAt = t;
-        if (cur === c) { repaint(['state']); askSoon(); }
-        return rec;
-      });
+    return Rules.keepDraft(c).then(function (rec) {
+      if (!rec) return null;
+      c.claim = rec; c.keptAt = rec.updatedAt;
+      if (cur === c) { repaint(['state']); askSoon(); }
+      return rec;
     }).catch(function () { return null; });
   }
 
@@ -1221,7 +1344,7 @@
     root.clearTimeout(checkTimer);
     // Past nine seconds the preview is slow, and Send still waits for it: it sends only a mail this screen has shown.
     checkTimer = root.setTimeout(function () { if (cur === c && c.pstate === 'asking') { c.pstate = 'slow'; repaint(['send']); } }, CHECK_MS);
-    Promise.resolve(S.claimPreview(c.incId, draftNow(c))).then(function (res) {
+    Promise.resolve(S.claimPreview(c.incId, draftOf(c))).then(function (res) {
       if (cur !== c || seq !== askSeq) return;
       res = res || {};
       if (res.ok) {
@@ -1233,9 +1356,7 @@
           return;
         }
         // The server has not yet got a link or a paper this device holds: asked again shortly, a few times.
-        var local = stoppersOf(ctxOf(c)).map(function (s) { return s.code; });
-        var behind = (res.stoppers || []).some(function (s) { return s.code !== 'too_many_photos' && local.indexOf(s.code) < 0; });
-        if (behind && (c.retries = (c.retries || 0) + 1) <= 5) askTimer = root.setTimeout(askPreview, POLL_MS);
+        if (Rules.serverBehind(ctxOf(c), res) && (c.retries = (c.retries || 0) + 1) <= 5) askTimer = root.setTimeout(askPreview, POLL_MS);
       } else if (res.code === 'incident_gone') {
         c.gone = true; drawAll(); return;
       } else {
@@ -1249,10 +1370,10 @@
     return load(c.incId).then(function (o) {
       if (cur !== c) return;
       if (!o.inc) { c.gone = true; drawAll(); return; }
-      c.inc = o.inc; c.claim = o.claim; c.garage = o.garage; c.buses = o.buses; c.users = o.users;
+      c.inc = o.inc; c.claim = o.claim; c.garage = o.garage; c.buses = o.buses; c.users = o.users; c.policies = o.policies;
       c.bus = busOf(c);
       var up = uploadingOf(c); c.uploading = up.n; c.pendingKeys = up.keys;
-      retitle(); drawAll();
+      return sinceRows(c).then(function () { if (cur === c) { retitle(); drawAll(); } });
     });
   }
 
@@ -1290,9 +1411,9 @@
     inFlight[incId] = true;
     var parts = c.dlg.querySelector ? c.dlg.querySelector('[data-pc-parts]') : null;
     if (parts) parts.disabled = true;
-    repaint(['send']);
+    repaint(['suggest', 'send']);
     var go = function () {
-      return Promise.resolve(S.claimSend(incId, draftNow(c), c.preview && c.preview.digest)).then(function (res) { answered(c, incId, res || {}, ins, gen); },
+      return Promise.resolve(S.claimSend(incId, draftOf(c), c.preview && c.preview.digest)).then(function (res) { answered(c, incId, res || {}, ins, gen); },
         function () { answered(c, incId, { ok: false, code: 'no_answer' }, ins, gen); });
     };
     // A change still waiting to be kept is kept first, so the server holds what the person saw.
@@ -1302,16 +1423,20 @@
 
   function answered(c, incId, res, ins, gen) {
     delete inFlight[incId];
-    var S = sync(), here = cur === c;
+    var here = cur === c;
     if (res.ok && res.sent) {
       results[incId] = { kind: 'sent', claim: res.claim, already: !!res.already, byName: res.sentByName, at: res.sentAt };
       c.sentClaim = res.claim || null;
       // Not DB.put: that would mark it this device's write and push it back (contract 2.2). The pull brings it.
-      if (S && typeof S.kick === 'function') { try { S.kick(); } catch (e) { /* the next tick brings it */ } }
+      kick();
       var name = ins ? text(ins.name) : '';
       if (res.already) toast(say('pcAlreadySent', { name: res.sentByName || '', time: num(res.sentAt) ? hhmm(res.sentAt) : '' }), 'warn');
       else toast(say('pcSentToast', { insurer: name }), 'ok');
-      if (here) drawAll();
+      if (here) {
+        drawAll();
+        // Now a told claim: what "What has happened since" reads (its follow-ups, the bus's job cards) is read.
+        sinceRows(c).then(function () { if (cur === c) repaint(['since']); });
+      }
       return;
     }
     var code = res.code;
@@ -1334,7 +1459,7 @@
     if (!here) return;
     var parts = c.dlg && c.dlg.querySelector ? c.dlg.querySelector('[data-pc-parts]') : null;
     if (parts) parts.disabled = false;
-    repaint(['stop', 'att', 'mail', 'send']);
+    repaint(['suggest', 'stop', 'att', 'mail', 'send']);
   }
 
   /* ---------- the insurer chosen for this policy (UI 2.1 part 3) -------- */
@@ -1343,18 +1468,10 @@
     var D = db(), policy = text((paperInForce(c.bus) || {}).number);
     if (!D || !policy || !insurerId || offline()) return;
     c.linkState = 'saving'; repaint(['to']);
-    get('meta', 'garage').then(function (g0) {
-      var g = g0 ? copy(g0) : { key: 'garage' };
-      if (g._redacted) throw new Error('a copy without its money fields');
-      g.key = 'garage';
-      var links = copy(g.policyInsurer && typeof g.policyInsurer === 'object' ? g.policyInsurer : {});
-      links[policyKey(policy)] = insurerId;
-      g.policyInsurer = links;
-      return Promise.resolve(D.put('meta', g)).then(function () { return g; });
-    }).then(function (g) {
+    Rules.linkPolicy(policy, insurerId).then(function (g) {
       if (cur !== c) return;
       c.garage = g; c.linkState = 'kept'; c.insChange = false; c.retries = 0;
-      var S = sync(); if (S && typeof S.kick === 'function') { try { S.kick(); } catch (e) { /* the next tick sends it */ } }
+      kick();
       repaint(['to', 'stop', 'send', 'state']); askSoon();
     }, function () {
       if (cur !== c) return;
@@ -1376,13 +1493,11 @@
       if (incidentPhotos(c.inc).length + list.length >= MAX_DAMAGE) return;
       list.push(data);
       c.draft.photos = list;
-      var S = sync();
       // Kept now, not in half a second: the photo is on its record, marked as this phone's, before it is queued.
       root.clearTimeout(keepTimer); keepTimer = null;
       keepNow(c).then(function (rec) {
         if (!rec) return;
-        if (S && typeof S.markTaken === 'function') { try { S.markTaken(rec, 'photos', data); } catch (e) { /* still on the claim */ } }
-        if (S && typeof S.queuePhoto === 'function') { try { S.queuePhoto('claims', rec.id, 'photos', data); } catch (e) { /* still on the claim */ } }
+        Rules.queuePhoto(rec, data);
         var up = uploadingOf(c); c.uploading = up.n; c.pendingKeys = up.keys;
         repaint(['stop', 'att', 'send']);
         pollUploads();
@@ -1406,9 +1521,38 @@
     return { date: q('date'), time: q('time'), place: q('place'), note: q('note') };
   }
 
+  /* What is typed in an open step's fields, kept as it is typed: Save writes it, the paid radio redraws from it, and
+   * the button's state and its one reason follow it in place (the fields being typed in are never redrawn). */
+  function onStepField(c, t) {
+    var k = t.getAttribute('data-pc-sf');
+    if (!k || !c.form || !c.fv || !has(SF_KEYS, k)) return false;
+    if (t.type === 'radio' && !t.checked) return true;
+    c.fv[k] = String(t.value == null ? '' : t.value);
+    if (k === 'how') { repaint(['steps']); focusIn('[data-pc-form="paid"] input[value="' + (c.fv.how === 'cashless' ? 'cashless' : 'us') + '"]'); return true; }
+    var form = c.dlg && c.dlg.querySelector ? c.dlg.querySelector('[data-pc-form="' + c.form + '"]') : null;
+    if (!form || !form.querySelector) return true;
+    var p = stepProblem(c.form, c.fv, now());
+    var b = form.querySelector('[data-pc-save]'), why = form.querySelector('[data-pc-step-why]');
+    if (b && b.getAttribute('data-busy') !== 'true') { if (p) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled'); }
+    if (why) why.textContent = p ? say(p) : '';
+    return true;
+  }
+  // The follow-up box: its id is minted the first time it is typed into after it was last cleared (contract 4.2).
+  function onNoteField(c, t) {
+    var k = t.getAttribute('data-pc-note');
+    if (k !== 'text' && k !== 'look') return false;
+    if (k === 'look') { c.noteLook = String(t.value || ''); return true; }
+    c.noteText = String(t.value || '').slice(0, FOLLOW_MAX);
+    if (text(c.noteText)) noteIdFor(c.incId);
+    var b = c.dlg && c.dlg.querySelector ? c.dlg.querySelector('[data-pc="pcFollowAdd"]') : null;
+    if (b && b.getAttribute('data-busy') !== 'true') { if (text(c.noteText)) b.removeAttribute('aria-disabled'); else b.setAttribute('aria-disabled', 'true'); }
+    return true;
+  }
+
   function onInput(ev) {
     var t = ev && ev.target, c = cur;
     if (!c || !t || !t.getAttribute) return;
+    if (onStepField(c, t) || onNoteField(c, t)) return;
     var k = t.getAttribute('data-pc-field');
     if (k === 'claimNo') { claimNoButton(); return; }
     if (k === 'place') c.draft.place = String(t.value || '').slice(0, PLACE_MAX);
@@ -1441,6 +1585,8 @@
   function onChange(ev) {
     var t = ev && ev.target, c = cur;
     if (!c || !t || !t.getAttribute) return;
+    // A date box or a radio says it changed here and not always on input.
+    if (onStepField(c, t) || onNoteField(c, t)) return;
     var key = t.getAttribute('data-pc-tick');
     if (key) {
       var f = resolve(c.inc, c.claim, c.draft), ticks = copy(f.attach);
@@ -1495,26 +1641,225 @@
   }
 
   function saveClaimNo(el) {
-    var c = cur, D = db();
-    if (!c || !D || el.getAttribute('aria-disabled') === 'true' || el.getAttribute('data-busy') === 'true') return;
+    var c = cur;
+    if (!c || !db() || el.getAttribute('aria-disabled') === 'true' || el.getAttribute('data-busy') === 'true') return;
     var box = c.dlg.querySelector('[data-pc-field="claimNo"]');
-    var v = text(box && box.value).slice(0, CLAIM_NO_MAX);
+    var v = text(box && box.value);
     if (!v) return;
     el.setAttribute('data-busy', 'true'); el.setAttribute('aria-disabled', 'true'); el.textContent = say('pcSaving');
-    var u = me() || {};
-    get('claims', claimIdOf(c.incId)).then(function (stored) {
-      var base = stored || c.sentClaim || c.claim;
-      if (!base || stateOf(base) === 'draft') throw new Error('a claim number is written once the insurer has been told');
-      var rec = copy(base), t = now();
-      rec.claimNo = v; rec.claimNoBy = u.id || null; rec.claimNoAt = t; rec.updatedAt = t;
-      return Promise.resolve(D.put('claims', rec)).then(function () { return rec; });
-    }).then(function (rec) {
+    Rules.saveClaimNo(c.incId, v, c.sentClaim || c.claim).then(function (rec) {
       if (cur !== c) return;
       c.claim = rec; if (c.sentClaim) c.sentClaim = rec; c.claimNoEdit = false;
-      repaint(['claimno']);
+      // The claim number is a stage (UI 6.1): the state line's badge moves with it.
+      repaint(['claimno', 'state']);
       toast(say('pcClaimNoSaved'), 'ok');
     }, function () {
       el.removeAttribute('data-busy'); el.removeAttribute('aria-disabled'); el.textContent = say('pcClaimNoSave');
+      toast(say('pcSaveFailed'), 'bad');
+    });
+  }
+
+  /* ---------- "What has happened since": its writes (UI 6.2 to 6.4) ----- */
+
+  function focusIn(sel) {
+    var c = cur, e = c && c.dlg && c.dlg.querySelector ? c.dlg.querySelector(sel) : null;
+    if (e && typeof e.focus === 'function') { try { e.focus(); } catch (x) { /* focus is a courtesy */ } }
+  }
+
+  // What was stored, or written, becomes what the sheet draws; the server's held answer is no longer needed for it.
+  function landed(c, r) { if (r.rec) { c.claim = r.rec; if (isTold(r.rec)) c.sentClaim = null; } }
+
+  function busy(el) {
+    if (!el || el.getAttribute('aria-disabled') === 'true' || el.getAttribute('data-busy') === 'true') return false;
+    el.setAttribute('data-busy', 'true'); el.setAttribute('aria-disabled', 'true'); el.textContent = say('pcSaving');
+    return true;
+  }
+  function unbusy(el, word) { el.removeAttribute('data-busy'); el.removeAttribute('aria-disabled'); el.textContent = say(word); }
+
+  // Write or Change: that step's fields in place, the one open form (another closes, its typing dropped). UI 6.2.
+  function openForm(key) {
+    var c = cur;
+    if (!c || isClosed(c.sentClaim || c.claim)) return;
+    c.form = key;
+    c.fv = formStart(key, c.sentClaim || c.claim, now());
+    repaint(['steps', 'close']);
+    focusIn('[data-pc-form="' + key + '"] input, [data-pc-form="' + key + '"] textarea');
+  }
+  function closeForm() {
+    var c = cur;
+    if (!c) return;
+    var was = c.form;
+    c.form = null; c.fv = null;
+    repaint(['steps', 'close']);
+    if (STEPS.indexOf(was) >= 0) focusIn('[data-pc-step="' + was + '"] [data-pc="pcStepWrite"]');
+  }
+
+  function saveStep(el) {
+    var c = cur, key = c && c.form;
+    if (!c || STEPS.indexOf(key) < 0 || !c.fv || stepProblem(key, c.fv, now())) return;
+    if (!busy(el)) return;
+    Rules.saveStep(c.incId, key, c.fv).then(function (r) {
+      if (cur !== c) return;
+      landed(c, r);
+      c.form = null; c.fv = null;
+      repaint(['state', 'steps', 'close']);
+      focusIn('[data-pc-step="' + key + '"] [data-pc="pcStepWrite"]');
+      if (r.wrote) toast(say('pcStepSaved'), 'ok');
+    }, function () {
+      // The fields stay open as typed (UI 6.2).
+      unbusy(el, 'pcStepSave');
+      toast(say('pcSaveFailed'), 'bad');
+    });
+  }
+
+  // Settled, Rejected, Withdrawn (UI 6.4). The state line then carries the closing badge.
+  function closeAs(el, how, vals, word) {
+    var c = cur;
+    if (!c || !busy(el)) return;
+    Rules.closeClaim(c.incId, how, vals).then(function (r) {
+      if (cur !== c) return;
+      landed(c, r);
+      c.form = null; c.fv = null;
+      repaint(['state', 'since']);
+      focusIn('[data-pc-state]');
+      if (r.wrote) toast(say('pcClosedToast'), 'ok');
+    }, function () {
+      unbusy(el, word);
+      toast(say('pcSaveFailed'), 'bad');
+    });
+  }
+  function settle(el) {
+    var c = cur;
+    if (!c) return;
+    // Pressed while it waits for Paid: the reason is said, not a write (UI 6.4).
+    if (el.getAttribute('aria-disabled') === 'true') { focusIn('[data-pc-settle-why]'); return; }
+    closeAs(el, 'settled', {}, 'pcSettle');
+  }
+  function closeWith(el, key, how, word) {
+    var c = cur;
+    if (!c || c.form !== key || !c.fv || stepProblem(key, c.fv, now())) return;
+    closeAs(el, how, c.fv, word);
+  }
+
+  // Reopen, one press (claimrules.js reopenClaim: who may, and what goes with it).
+  function reopen(el) {
+    var c = cur;
+    if (!c || !mayReopen(c.sentClaim || c.claim) || !busy(el)) return;
+    Rules.reopenClaim(c.incId).then(function (r) {
+      if (cur !== c) return;
+      landed(c, r);
+      if (r.wrote) toast(say('pcReopened'), 'ok');
+      // Back to a draft (a not-claimed claim): drawn as a draft is opened, its preview asked for.
+      if (stateOf(c.claim) === 'draft') { reloadInto(c).then(function () { if (cur === c) { askPreview(); pollUploads(); } }); return; }
+      repaint(['state', 'since']);
+      focusIn('[data-pc-state]');
+    }, function () {
+      unbusy(el, 'pcReopen');
+      toast(say('pcSaveFailed'), 'bad');
+    });
+  }
+
+  // A follow-up (UI 6.3) is a record of its own, written once and never again: no edit, no delete (claimrules.js addNote).
+  function followAdd(el) {
+    var c = cur;
+    if (!c || !text(c.noteText) || isClosed(c.sentClaim || c.claim) || !busy(el)) return;
+    Rules.addNote(c.incId, c.noteText, c.noteLook).then(function (rec) {
+      if (cur !== c) return;
+      c.notes = [rec].concat(c.notes || []);
+      c.noteText = ''; c.noteLook = '';
+      repaint(['notes']);
+      focusIn('[data-pc-note="text"]');
+      toast(say('pcFollowAdded'), 'ok');
+    }, function () {
+      unbusy(el, 'pcFollowAdd');
+      toast(say('pcSaveFailed'), 'bad');
+    });
+  }
+  function moreNotes() {
+    var c = cur;
+    if (!c) return;
+    var from = c.notesShown || NOTES_PAGE;
+    c.notesShown = from + NOTES_PAGE;
+    repaint(['notes']);
+    focusIn('[data-pc-note-row="' + from + '"]');
+  }
+
+  /* ---------- "Not claiming this one" (UI 6.6; owner-answers 6) --------- *
+   * A small sheet in place of the claim's, as "Told" is: the owner's marks it, the supervisor's suggests it (claimrules.js
+   * saveNotClaim). The claim sheet re-opens on it. */
+  var notClaiming = null;    // its incident id, while it is open
+  var NOT_MODES = {
+    mark: { cap: 'notClaim', title: 'pcNotClaim', label: 'pcNotClaimWhy', save: 'pcNotClaimSave', done: 'pcNotClaimed' },
+    suggest: { cap: 'suggestNotClaim', title: 'pcSuggest', label: 'pcSuggestWhy', save: 'pcSuggestSave', done: 'pcSuggested' }
+  };
+
+  // `why` is what the box starts with: the suggested reason when the owner marks what a supervisor suggested.
+  function notClaimSheetHtml(mode, why) {
+    var m = NOT_MODES[mode] || NOT_MODES.mark, start = text(why);
+    return '<form class="v2form" data-sheet="notclaim">'
+      + '<p class="pe-label">' + esc(say(m.label)) + '</p>'
+      + '<label class="num"><span class="num-l">' + esc(say('pcWithdrawWhy')) + '</span><textarea class="field" rows="3" maxlength="' + WHY_MAX
+      + '" data-pc-nc="why" placeholder="' + esc(say('pcNotClaimPh')) + '">' + esc(start) + '</textarea></label>'
+      + '<button type="button" class="btn btn-primary pe-wide" data-pc="' + m.save + '"' + (start ? '' : ' aria-disabled="true"') + '>' + esc(say(m.save)) + '</button>'
+      + '<p class="pe-err" data-pc-nc-why>' + esc(start ? '' : say('pcNeedWhy')) + '</p>'
+      + '<button type="button" class="btn btn-quiet pe-wide" data-pc="pcBack">' + esc(say('pcBackToClaim')) + '</button></form>';
+  }
+
+  function notClaimOpen(mode) {
+    var c = cur, V = overlay(), m = NOT_MODES[mode];
+    if (!c || !V || inFlight[c.incId] || !can(m.cap)) return;
+    var incId = c.incId, start = mode === 'mark' ? text((suggestOf(c.claim) || {}).why) : '';
+    if (keepTimer) { root.clearTimeout(keepTimer); keepTimer = null; keepNow(c); }
+    stopTimers();
+    cur = null;
+    notClaiming = incId;
+    var dlg = V.openSheet(say(m.title), notClaimSheetHtml(mode, start), { onClose: function () { if (notClaiming === incId) { notClaiming = null; open(incId); } } });
+    if (!dlg || !dlg.addEventListener) return;
+    var why = function () { var e = dlg.querySelector ? dlg.querySelector('[data-pc-nc="why"]') : null; return e ? text(e.value) : ''; };
+    dlg.addEventListener('click', function (ev) {
+      var t = ev && ev.target, el = t && t.closest ? t.closest('[data-pc]') : null;
+      if (!el) return;
+      var a = el.getAttribute('data-pc');
+      if (a === 'pcBack') { if (ev.preventDefault) ev.preventDefault(); notClaiming = null; open(incId); }
+      if (a === m.save) { if (ev.preventDefault) ev.preventDefault(); saveNotClaim(el, incId, why(), mode); }
+    });
+    dlg.addEventListener('input', function () {
+      var b = dlg.querySelector ? dlg.querySelector('[data-pc="' + m.save + '"]') : null, w = dlg.querySelector ? dlg.querySelector('[data-pc-nc-why]') : null;
+      var has = !!why();
+      if (b && b.getAttribute('data-busy') !== 'true') { if (has) b.removeAttribute('aria-disabled'); else b.setAttribute('aria-disabled', 'true'); }
+      if (w) w.textContent = has ? '' : say('pcNeedWhy');
+    });
+    var box = dlg.querySelector ? dlg.querySelector('[data-pc-nc="why"]') : null;
+    if (box && typeof box.focus === 'function') { try { box.focus(); } catch (e) { /* focus is a courtesy */ } }
+  }
+
+  function saveNotClaim(el, incId, why, mode) {
+    var m = NOT_MODES[mode];
+    if (!db() || !can(m.cap) || !text(why) || !busy(el)) return;
+    Rules.saveNotClaim(incId, mode, why).then(function (r) {
+      if (r.wrote) toast(say(m.done), 'ok');
+      notClaiming = null;
+      open(incId);
+    }, function () {
+      unbusy(el, m.save);
+      toast(say('pcSaveFailed'), 'bad');
+    });
+  }
+
+  /* The suggestion cleared (notClaimSuggest: null): withdrawn by a supervisor, or not taken up by the owner, who then
+   * goes on to Send. A claim marked or told meanwhile is drawn as it stands, and nothing is written over it. */
+  function clearSuggest(el, cap, word, done, next) {
+    var c = cur;
+    if (!c || inFlight[c.incId] || !can(cap) || !busy(el)) return;
+    Rules.clearSuggest(c.incId).then(function (r) {
+      if (cur !== c) return;
+      landed(c, r);
+      if (r.wrote) toast(say(done), 'ok');
+      if (stateOf(c.claim) !== 'draft') { reloadInto(c); return; }
+      repaint(['suggest', 'send']);
+      focusIn('[data-pc="' + next + '"]');
+    }, function () {
+      unbusy(el, word);
       toast(say('pcSaveFailed'), 'bad');
     });
   }
@@ -1570,9 +1915,8 @@
     return { how: q('how'), ref: q('ref'), at: fromBoxes(q('date'), q('time')) };
   }
   function toldProblem(v) {
-    if (!HOW_WORD[v.how]) return 'pcToldNeedHow';
-    if (v.at === null || v.at > now() + FUTURE_MS) return 'pcToldFuture';
-    return null;
+    var p = Rules.toldProblem(v);
+    return p ? (p === 'needHow' ? 'pcToldNeedHow' : 'pcToldFuture') : null;
   }
   function toldCheck(dlg) {
     if (!dlg || !dlg.querySelector) return null;
@@ -1585,22 +1929,10 @@
   }
 
   function saveTold(dlg, el, incId) {
-    var D = db();
-    if (!D || toldCheck(dlg) || el.getAttribute('data-busy') === 'true') return;
-    var v = toldVals(dlg), u = me() || {};
+    if (!db() || toldCheck(dlg) || el.getAttribute('data-busy') === 'true') return;
+    var v = toldVals(dlg);
     el.setAttribute('data-busy', 'true'); el.setAttribute('aria-disabled', 'true'); el.textContent = say('pcSaving');
-    Promise.all([get('claims', claimIdOf(incId)), get('incidents', incId)]).then(function (r) {
-      var base = r[0] && !r[0]._deleted ? r[0] : null, inc = r[1];
-      if (base && stateOf(base) !== 'draft') return base;
-      var rec = base ? copy(base) : { id: claimIdOf(incId), incidentId: incId, driverId: (inc && inc.driverId) || null };
-      var t = now();
-      rec.toldOtherWayAt = v.at; rec.toldHow = v.how; rec.toldRef = text(v.ref).slice(0, REF_MAX); rec.toldOtherWayBy = u.id || null;
-      // The resolved bus goes with it, so the bus page's list can reach a told claim whose incident is gone (contract 6.5).
-      rec.busId = resolve(inc, base, null).busId;
-      rec.updatedAt = t;
-      if (!base) rec.createdAt = t;
-      return Promise.resolve(D.put('claims', rec)).then(function () { return rec; });
-    }).then(function () {
+    Rules.saveTold(incId, v).then(function () {
       told = null;
       toast(say('pcToldSaved'), 'ok');
       open(incId);
@@ -1646,7 +1978,23 @@
     },
     pcChange: function () { if (cur) { cur.insChange = true; cur.linkState = null; repaint(['to']); } },
     pcClaimNoSave: saveClaimNo,
-    pcClaimNoChange: function () { if (cur) { cur.claimNoEdit = true; repaint(['claimno']); claimNoButton(); } }
+    pcClaimNoChange: function () { if (cur) { cur.claimNoEdit = true; repaint(['claimno']); claimNoButton(); } },
+    // What has happened since (UI 6.2 to 6.4) and not claiming (UI 6.6).
+    pcStepWrite: function (el) { openForm(el.getAttribute('data-step')); },
+    pcStepSave: saveStep,
+    pcStepCancel: closeForm,
+    pcFollowAdd: followAdd,
+    pcMore: moreNotes,
+    pcSettle: settle,
+    pcReject: function () { openForm('reject'); },
+    pcRejectSave: function (el) { closeWith(el, 'reject', 'rejected', 'pcRejectSave'); },
+    pcWithdraw: function () { openForm('withdraw'); },
+    pcWithdrawSave: function (el) { closeWith(el, 'withdraw', 'withdrawn', 'pcWithdrawSave'); },
+    pcReopen: reopen,
+    pcNotClaim: function () { notClaimOpen('mark'); },
+    pcSuggest: function () { notClaimOpen('suggest'); },
+    pcSuggestDrop: function (el) { clearSuggest(el, 'suggestNotClaim', 'pcSuggestDrop', 'pcSuggestDropped', 'pcSuggest'); },
+    pcClaimIt: function (el) { clearSuggest(el, 'notClaim', 'pcClaimIt', 'pcClaimingIt', 'pcSend'); }
   };
 
   /* ====================================================================== *
@@ -1694,8 +2042,7 @@
   }
 
   function insurerFormHtml(ins, g, buses, isNew) {
-    var links = (g && g.policyInsurer) || {}, mine = [], k, i;
-    if (!isNew) for (k in links) if (has(links, k) && links[k] === ins.id) mine.push(k);
+    var mine = isNew ? [] : Rules.policiesOf(g, ins.id), i;
     var rows = '';
     for (i = 0; i < mine.length; i++) {
       var on = '';
@@ -1725,8 +2072,6 @@
       + '</form>';
   }
 
-  function mintId() { return 'ins-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
-
   /* opts: { id: an insurer to change, fromClaim: the incident whose claim re-opens after, link: a policy number to link
    * a new insurer to (the claim's "No insurers are set up yet" fix) } */
   function insurerSheet(opts) {
@@ -1744,8 +2089,7 @@
       var list = insurersOf(g), ins = null, i;
       for (i = 0; i < list.length; i++) if (list[i].id === opts.id) ins = list[i];
       var isNew = !ins;
-      // The id is minted as the sheet opens (contract 4.3), so two presses of Save are one insurer.
-      if (!ins) ins = { id: mintId(), name: '', email: '', cc: [], hours: null };
+      if (!ins) ins = { id: Rules.mintInsurerId(), name: '', email: '', cc: [], hours: null };
       var html = insurerFormHtml(ins, g, r[1], isNew)
         + (from ? '<button type="button" class="btn btn-quiet me-wide" data-pc="pcBack">' + esc(say('pcBackToClaim')) + '</button>' : '');
       var dlg = V.openSheet(isNew ? say('meInsAdd') : text(ins.name), html);
@@ -1784,42 +2128,12 @@
     return p;
   }
 
-  // The insurer as it is written: the sheet's values over what it was.
-  function insurerRecord(ins, v) {
-    var h = text(v.hours);
-    return { id: ins.id, name: text(v.name).slice(0, 120), email: text(v.email), cc: ccList(v.cc), hours: h ? Number(h) : null };
-  }
-
-  // meta/garage read again, only the insurers part (and a link) changed, written back whole (UI 5.3 "The write").
-  function writeGarage(change) {
-    var D = db();
-    if (!D || typeof D.put !== 'function') return Promise.reject(new Error('no database'));
-    return get('meta', 'garage').then(function (g0) {
-      if (g0 && g0._redacted) throw new Error('a copy without its money fields');
-      var g = g0 ? copy(g0) : { key: 'garage' };
-      g.key = 'garage';
-      change(g);
-      return Promise.resolve(D.put('meta', g)).then(function () { return g; });
-    });
-  }
-
   function saveInsurer(dlg, el, ins, isNew, list, opts) {
     if (insurerCheck(dlg, list, ins.id) || el.getAttribute('data-busy') === 'true') return;
-    var rec = insurerRecord(ins, insurerVals(dlg));
+    var rec = Rules.insurerRecord(ins, insurerVals(dlg));
     el.setAttribute('data-busy', 'true'); el.setAttribute('aria-disabled', 'true'); el.textContent = say('pcSaving');
-    writeGarage(function (g) {
-      var l = insurersOf(g).filter(function (x) { return x.id !== rec.id; });
-      var at = -1, i;
-      for (i = 0; i < insurersOf(g).length; i++) if (insurersOf(g)[i].id === rec.id) at = i;
-      if (at >= 0) l.splice(at, 0, rec); else l.push(rec);
-      g.insurers = l;
-      if (isNew && opts.link) {
-        var links = copy(g.policyInsurer && typeof g.policyInsurer === 'object' ? g.policyInsurer : {});
-        if (!links[policyKey(opts.link)]) links[policyKey(opts.link)] = rec.id;
-        g.policyInsurer = links;
-      }
-    }).then(function () {
-      var S = sync(); if (S && typeof S.kick === 'function') { try { S.kick(); } catch (e) { /* the next tick sends it */ } }
+    Rules.saveInsurer(rec, isNew && opts.link).then(function () {
+      kick();
       toast(say('meInsSaved'), 'ok');
       if (opts.fromClaim) open(opts.fromClaim); else insurers();
     }, function () {
@@ -1829,15 +2143,13 @@
   }
 
   function removeInsurer(ins, g, opts) {
-    var V = overlay(), links = (g && g.policyInsurer) || {}, n = 0, k;
-    for (k in links) if (has(links, k) && links[k] === ins.id) n++;
+    var V = overlay(), n = Rules.policiesOf(g, ins.id).length;
     var ask = n ? say('meInsRemoveAsk', { name: text(ins.name), n: n }) : say('meInsRemoveAskNone', { name: text(ins.name) });
     if (!V || typeof V.confirmDialog !== 'function') return;
     Promise.resolve(V.confirmDialog(ask, { yes: say('meInsRemoveYes'), danger: true })).then(function (yes) {
       if (!yes) return;
-      // The links are left as they are: a link to a removed insurer reads as no link (contract 4.3).
-      writeGarage(function (g2) { g2.insurers = insurersOf(g2).filter(function (x) { return x.id !== ins.id; }); }).then(function () {
-        var S = sync(); if (S && typeof S.kick === 'function') { try { S.kick(); } catch (e) { /* the next tick sends it */ } }
+      Rules.removeInsurer(ins.id).then(function () {
+        kick();
         toast(say('meInsRemoved'), 'ok');
         if (opts.fromClaim) open(opts.fromClaim); else insurers();
       }, function () { toast(say('meInsNotSaved'), 'bad'); });
@@ -1850,16 +2162,23 @@
     open: open, insurers: insurers, insurerSheet: insurerSheet,
     // The rules, for People, Attention, Buses and the suite.
     claimIdOf: claimIdOf, policyKey: policyKey, isAddress: isAddress, paperInForce: paperInForce, incidentPhotos: incidentPhotos,
-    insurersOf: insurersOf, insurerFor: insurerFor, windowHours: windowHours, stateOf: stateOf, resolve: resolve,
-    hours: hours, hoursWords: hoursWords, attachmentsFor: attachmentsFor, stoppersFor: stoppersFor, stopWords: stopWords,
-    attentionItems: attentionItems, rowState: rowState, insurerProblem: insurerProblem, insurerRecord: insurerRecord,
+    insurersOf: insurersOf, insurerFor: Rules.insurerFor, windowHours: windowHours, stateOf: stateOf, resolve: resolve,
+    hours: hours, hoursWords: hoursWords, attachmentsFor: attachmentsFor, stoppersFor: Rules.stoppersFor, stopWords: stopWords,
+    attentionItems: Rules.attentionItems, rowState: Rules.rowState, insurerProblem: insurerProblem, insurerRecord: Rules.insurerRecord,
+    // After the insurer was told (insurance-tracker-frontend-slices.md 2.1): Claims and Attention read these.
+    QUIET_DAYS: Rules.QUIET_DAYS, NOTE_STORE: Rules.NOTE_STORE, isOpen: Rules.isOpen, isClosed: isClosed, addNote: Rules.addNote,
+    stageOf: stageOf, stageWords: stageWords, notesOf: notesOf, lastWritten: Rules.lastWritten, amountsOf: amountsOf,
+    repairSoFar: repairSoFar, quietItems: quietItems, writeGarage: Rules.writeGarage,
+    // Suggested, not decided (insurance-tracker-owner-answers.md 6).
+    suggestOf: suggestOf, suggestItems: Rules.suggestItems,
     // The sheet's markup, pure, for the suite.
     bodyHtml: bodyHtml, whyNot: whyNot, sendWords: sendWords, failWords: failWords, listHtml: listHtml,
     insurerFormHtml: insurerFormHtml, toldSheetHtml: toldSheetHtml, titleOf: titleOf,
+    sinceHtml: sinceHtml, stepProblem: stepProblem, notClaimSheetHtml: notClaimSheetHtml,
     say: say, dateWords: dateWords,
     _cur: function () { return cur; },
     _ctx: function () { return cur ? ctxOf(cur) : null; },
-    _reset: function () { stopTimers(); cur = null; results = {}; inFlight = {}; told = null; askSeq = 0; }
+    _reset: function () { stopTimers(); cur = null; results = {}; inFlight = {}; told = null; askSeq = 0; Rules._reset(); notClaiming = null; }
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

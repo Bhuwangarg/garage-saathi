@@ -231,7 +231,89 @@ def licence_of(driver):
 
 def insurers_of(garage):
     lst = (garage or {}).get("insurers")
-    return [i for i in lst if isinstance(i, dict) and i.get("id")] if isinstance(lst, list) else []
+    return [i for i in lst if isinstance(i, dict) and isinstance(i.get("id"), str) and i["id"]] if isinstance(lst, list) else []
+
+
+def _record_of(paper, policies):
+    """The policy record behind a paper: the same number, the one that runs out on the paper's own day first, else the one
+    that runs out last. The off-road and in-hand marks are no policy."""
+    key, day = norm_policy((paper or {}).get("number")), _paper_day((paper or {}).get("expiry"))
+    best = None
+    for r in policies or []:
+        if not isinstance(r, dict) or r.get("kind") != "policy" or not key:
+            continue
+        if (_text(r.get("numberKey")) or norm_policy(r.get("number"))) != key:
+            continue
+        if day and r.get("expiry") == day:
+            return r
+        if best is None or _text(r.get("expiry")) > _text(best.get("expiry")):
+            best = r
+    return best
+
+
+def _document_of(record, photo):
+    held = (record or {}).get("pdf")
+    src = held[0] if isinstance(held, list) and held else None
+    return src if isinstance(src, str) and src.strip() else photo
+
+
+def policy_document(paper, policies):
+    """The document of the policy in force: a picture or a PDF, at this server's own upload address, or None.
+
+    Since the owner's answer 3 of 15 Dec 2026 it is kept on the policy record (`pdf`, a list of one) and no longer on the
+    bus's Insurance paper, which every login is sent. Found as Insure.stateOf finds it (v2/insure.js). `policies` is this
+    bus's records. With none held there, an old photo still on the paper."""
+    return _document_of(_record_of(paper, policies), (paper or {}).get("photo"))
+
+
+def _day(v):
+    return v if isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) else None
+
+
+def policy_on(bus, policies, day):
+    """The policy an accident falls under: the one in force on its own day (`day`, "YYYY-MM-DD", or None for today's).
+
+    The paper on the bus is the one that runs out last, and a bus renewed before the old policy ended carries the next one
+    already: the app asks for the renewal 45 days ahead. An accident in those weeks would be told to the new policy's
+    insurer, under a number that had not begun. ClaimRules.policyOn (v2/claimrules.js) is the same rule, with the reasons
+    for each step; test_claim_terms.json holds the two together.
+
+    None without an Insurance paper, else a paper: number, expiry, photo, and `doc`, its document. `begins` is its first day
+    when that is after the accident: as far as is written here the bus had no policy on that day."""
+    paper = paper_in_force(bus)
+    if paper is None:
+        return None
+    terms = [r for r in policies or [] if isinstance(r, dict) and r.get("kind") == "policy" and not r.get("_deleted")
+             and r.get("busId") == (bus or {}).get("id")]
+    own, end = _record_of(paper, terms), _paper_day(paper.get("expiry"))
+    out = {"number": _text(paper.get("number")), "expiry": paper.get("expiry"), "photo": paper.get("photo"), "begins": None,
+           "doc": _document_of(own, paper.get("photo"))}
+    # The paper wins on number and dates: a record that disagrees with it on the last day is not asked for the first.
+    starts = _day(own.get("start")) if own is not None and own.get("expiry") == end else None
+    if not day or (end and end < day) or (starts and starts <= day):
+        return out
+    papers = [{"number": _text(d.get("number")), "expiry": _paper_day(d.get("expiry")), "photo": d.get("photo")}
+              for d in bus.get("docs") or [] if isinstance(d, dict) and d is not paper and not d.get("removedAt")
+              and _text(d.get("type")).lower() == "insurance" and _paper_day(d.get("expiry"))]
+    said, unsaid = None, None
+    for r in terms + papers:
+        ends, s = _day(r.get("expiry")), _day(r.get("start"))
+        if r is own or not ends or ends < day or (s and s > day):
+            continue
+        if s:
+            if said is None or ends > said["expiry"]:
+                said = r
+        elif unsaid is None or ends < unsaid["expiry"]:
+            unsaid = r
+    pick = said or (unsaid if unsaid is not None and (starts or not end or unsaid["expiry"] < end) else None)
+    if pick is not None:
+        photo = pick.get("photo") or next((p["photo"] for p in papers if p["photo"] and p["expiry"] == pick["expiry"]
+                                           and norm_policy(p["number"]) == norm_policy(pick.get("number"))), None)
+        return {"number": _text(pick.get("number")), "expiry": pick["expiry"], "photo": photo, "begins": None,
+                "doc": _document_of(pick, photo)}
+    if starts:
+        out["begins"] = starts
+    return out
 
 
 def insurer_for(garage, policy_number):
@@ -363,10 +445,10 @@ def resolve(incident, claim, draft):
     }
 
 
-def attachment_list(incident, fields, paper, licence):
+def attachment_list(incident, fields, document, licence):
     """Every item the claim could carry, held or not, in the mail's order, with its tick.
 
-    Damage photos and the paper are ticked unless the person unticked them; the licence is ticked only
+    Damage photos and the policy's `document` are ticked unless the person unticked them; the licence is ticked only
     if the person ticked it (the owner's answer 7). An item the app does not hold is listed, unticked,
     so the sheet can say "Not kept in the app" rather than hide it."""
     ticks = fields.get("attach") or {}
@@ -385,7 +467,7 @@ def attachment_list(incident, fields, paper, licence):
     for i, src in enumerate(fields.get("photos") or []):
         n += 1
         add("cl:%d" % i, "Damage photo %d" % n, "damage", src, True)
-    add("paper", "Insurance paper", "paper", (paper or {}).get("photo"), True)
+    add("paper", "Insurance paper", "paper", document, True)
     add("licFront", "Driving licence, front", "licFront", (licence or {}).get("photo"), False)
     add("licBack", "Driving licence, back", "licBack", (licence or {}).get("photoBack"), False)
     return out
@@ -444,18 +526,19 @@ def digest(subject, body, to, cc, names):
     return hashlib.sha256(raw.encode("ascii")).hexdigest()[:16]
 
 
-def build(incident, claim, draft, bus, driver, garage, sender, now_ms, company_cc=None):
+def build(incident, claim, draft, bus, driver, garage, sender, now_ms, company_cc=None, policies=None):
     """Everything the preview shows and the send sends, from the records alone. No I/O.
 
     Returns (preview, internal): `preview` is the §2.1 body minus the request's own fields; `internal`
     carries what the send needs and the client must not see (the attachment sources)."""
     fields = resolve(incident, claim, draft)
     bus = bus or {}
-    paper = paper_in_force(bus) if bus else None
+    acc_day = iso_day(fields["accidentAt"]) if _num(fields["accidentAt"]) else None
+    paper = policy_on(bus, policies, acc_day) if bus else None
     policy_no = _text((paper or {}).get("number"))
     insurer = insurer_for(garage, policy_no)
     licence = licence_of(driver)
-    items = attachment_list(incident, fields, paper, licence)
+    items = attachment_list(incident, fields, (paper or {}).get("doc"), licence)
     names = [i["name"] for i in items if i["ticked"]]
     lic_exp = licence.get("expiry")
     values = {
@@ -492,8 +575,10 @@ def build(incident, claim, draft, bus, driver, garage, sender, now_ms, company_c
 
     warnings = []
     exp_day = _paper_day((paper or {}).get("expiry"))
-    if exp_day and _num(fields["accidentAt"]) and exp_day < iso_day(fields["accidentAt"]):
-        warnings.append({"code": "policy_expired", "expiry": exp_day, "accidentDate": iso_day(fields["accidentAt"])})
+    if (paper or {}).get("begins"):
+        warnings.append({"code": "policy_not_begun", "start": paper["begins"], "accidentDate": acc_day})
+    elif exp_day and acc_day and exp_day < acc_day:
+        warnings.append({"code": "policy_expired", "expiry": exp_day, "accidentDate": acc_day})
 
     to = _text((insurer or {}).get("email")) or None
     cc = [a for a in ((insurer or {}).get("cc") or []) if is_address(a)]

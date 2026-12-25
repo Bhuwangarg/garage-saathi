@@ -115,7 +115,8 @@ synced, and a preview with no `draft` at all renders what the server holds.
   mailSet:   bool,                     the same value /health reports
   maySend:   bool,                     the caller holds CLAIM_SENDERS
   stoppers:  [ { code, ...detail } ],  in the UI's order, §2.3; [] when nothing stops Send
-  warnings:  [ { code: "policy_expired", expiry: "YYYY-MM-DD", accidentDate: "YYYY-MM-DD" } ],
+  warnings:  [ { code: "policy_expired", expiry: "YYYY-MM-DD", accidentDate: "YYYY-MM-DD" }
+             | { code: "policy_not_begun", start: "YYYY-MM-DD", accidentDate: "YYYY-MM-DD" } ],   insurance-tracker-contract.md 12.2
   insurer:   { id, name, email, cc: [string], hours: number } | null,
   windowHours: number,                 the insurer's hours, else 48
   policy:    { number: string, expiry: "YYYY-MM-DD" | null } | null,
@@ -416,7 +417,8 @@ not a string or null.
 
 When a push deletes an incident (sets `_deleted` on a live one), the server, in the same transaction, writes a
 tombstone `{id, incidentId, _deleted: true}` for `cl-<incidentId>` if that claim exists, is live, and has neither
-`sentAt` nor `toldOtherWayAt`. A sent or told claim stays (UX §6): its door is the bus page's claim list
+`sentAt` nor `toldOtherWayAt`, nor the owner's "not claimed" (2026-12-23: a supervisor may delete an accident, and only
+the owner takes that mark off). A sent or told claim stays (UX §6): its door is the bus page's claim list
 (UI §13.7), which reads `claims` by `busId`, not through the incident. So `busId` is always on a sent or told
 claim: `claimSend` writes the resolved draft (bus, time, place, note) with the `sent*` fields, and the client
 writes the resolved `busId` (the claim's, else the incident's) in the same write that records "told another

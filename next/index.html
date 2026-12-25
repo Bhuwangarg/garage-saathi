@@ -41,6 +41,7 @@
 <link rel="stylesheet" href="sheets/importxl.css">
 <link rel="stylesheet" href="sheets/adoption.css">
 <link rel="stylesheet" href="sheets/parity.css">
+<link rel="stylesheet" href="sheets/insurance.css">
 <link rel="stylesheet" href="desk.css">
 </head>
 <body>
@@ -57,6 +58,7 @@
      file served here and not precached there works until the yard goes offline and nothing else notices. -->
 <script src="kit.js"></script>
 <script src="words.js"></script>
+<script src="insurewords.js"></script>
 <script src="icons.js"></script>
 
 <!-- v2's data layer, unchanged: the same IndexedDB, the same sync, the same capability table.
@@ -67,7 +69,7 @@
      `Cost`: the whole module silently missing. So W.register is wrapped for the duration of the v2 modules: a
      string entry passes through untouched; a plural pair is registered as two plain words, `<id>` for the
      many form and `<id>One` for the single form, which is what a screen that draws those messages asks W for.
-     Taken off again after cache.js, so nothing of next/ is registered through it. -->
+     Taken off again after insure.js, so nothing of next/ is registered through it. -->
 <script>
 (function () {
   var real = W.register;
@@ -99,6 +101,8 @@
 <script src="/v2/caps.js"></script>
 <script src="/v2/history.js"></script>
 <script src="/v2/cache.js"></script>
+<script src="/v2/claimrules.js"></script>
+<script src="/v2/insure.js"></script>
 <script>W.register = W.__v2Register; delete W.__v2Register;</script>
 
 <script src="session.js"></script>
@@ -116,6 +120,7 @@
 <script src="screens/me.js"></script>
 <script src="screens/profile.js"></script>
 <script src="screens/ontime.js"></script>
+<script src="screens/insurance.js"></script>
 <!-- The gaps slices' sheets: after the screens whose slots they fill, before the desk. Empty until their slice lands. -->
 <script src="sheets/busadmin.js"></script>
 <script src="sheets/crew.js"></script>
@@ -140,6 +145,9 @@
 <script src="sheets/suppliers.js"></script>
 <script src="sheets/tripcash.js"></script>
 <script src="sheets/changelog.js"></script>
+<script src="sheets/insurance.js"></script>
+<script src="sheets/claims.js"></script>
+<script src="sheets/insurers.js"></script>
 <script src="desk.js"></script>
 
 <script>

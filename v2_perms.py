@@ -35,6 +35,13 @@ WORKSHOP = frozenset({"owner", "supervisor", "store", "mechanic"})
 STOREROOM = frozenset({"owner", "supervisor", "store"})
 # The people who read what a passenger said and act on it.
 REVIEWERS = frozenset({"owner", "supervisor", "crewmanager", "office"})
+# Who keeps the insurance policies, and so who sees a policy's document and its
+# premium (the owner's answers 3 and 4, insurance-tracker-owner-answers.md §2, §3):
+# the office uploads them. Named here, above the table, because the table's
+# `policies` row IS this set, and without_policy_photo below strips the document for
+# everybody outside it; assert_insurance_roles holds the server's write set to it or
+# refuses to start.
+INSURANCE_ROLES = MANAGERS | {"office"}
 
 
 # What the v2 screens entitle a role to, derived from `v2-ux.md` §4.1/§4.2 and
@@ -79,6 +86,16 @@ STORE_READ_ROLES = {
     # receive claims (insurance-claim-mail-ux.md §6). CLAIM_DRAFTERS below is the
     # same set, asserted.
     "claims":        MANAGERS,
+    # What has happened on a claim since the insurer was told (insurance-tracker-
+    # contract.md §3, §4.2): read by exactly the claim's readers, which
+    # assert_claim_roles holds to CLAIM_DRAFTERS.
+    "claimnotes":    MANAGERS,
+    # A policy term per bus, and the two per-bus marks "not on the road" and
+    # "renewal in hand" (insurance-tracker-contract.md §3, §4.1). The bus's
+    # Insurance paper is NOT this: it stays on `buses` and keeps reaching every
+    # login, a driver's phone included, without its photo below INSURANCE_ROLES
+    # (without_policy_photo). assert_insurance_roles holds this row.
+    "policies":      INSURANCE_ROLES,
     # "gatepasses" is assigned from "components" below the table (PAPER_FOLLOWS_UNIT).
     "gatechecks":    frozenset({"owner", "supervisor", "crewmanager"}),
     "dutylog":       frozenset({"owner", "supervisor", "crewmanager"}),
@@ -141,22 +158,130 @@ def may_send_claim(role):
     return role in CLAIM_SENDERS
 
 
+# Not claiming (the owner's answer 7, insurance-tracker-owner-answers.md §6): only
+# the owner marks a claim not claimed or takes that back; the supervisor suggests it.
+NOT_CLAIM_MARKERS = frozenset({"owner"})
+NOT_CLAIM_SUGGESTERS = frozenset({"owner", "supervisor"})
+
+
+def may_mark_not_claimed(role):
+    """THE single place that decides who may close a claim as not claimed, or reopen one."""
+    return role in NOT_CLAIM_MARKERS
+
+
+def may_suggest_not_claim(role):
+    """THE single place that decides who may suggest not claiming, or withdraw that."""
+    return role in NOT_CLAIM_SUGGESTERS
+
+
 def assert_claim_roles(write_roles):
     """Raise unless the claim's readers, its writers, the incident's writers and
-    the drafters are one set, and every sender is a drafter. Called at import."""
+    the drafters are one set, and everyone who may send a claim, mark it not claimed
+    or suggest that is a drafter. Called at import."""
     sets = {
         "STORE_READ_ROLES[claims]": set(STORE_READ_ROLES.get("claims", ())),
         "V1_COMPAT_READ[claims]+read": set(read_roles("claims")),
         "WRITE_ROLES[claims]": set(write_roles.get("claims", ())),
         "WRITE_ROLES[incidents]": set(write_roles.get("incidents", ())),
+        # A claim's follow-up notes go with the claim (insurance-tracker-contract.md §3).
+        "STORE_READ_ROLES[claimnotes]": set(STORE_READ_ROLES.get("claimnotes", ())),
+        "V1_COMPAT_READ[claimnotes]+read": set(read_roles("claimnotes")),
+        "WRITE_ROLES[claimnotes]": set(write_roles.get("claimnotes", ())),
         "CLAIM_DRAFTERS": set(CLAIM_DRAFTERS),
     }
     first = sets["CLAIM_DRAFTERS"]
     odd = {k: sorted(v) for k, v in sets.items() if v != first}
     if odd:
         raise RuntimeError("claim roles have drifted from CLAIM_DRAFTERS=%s: %s" % (sorted(first), odd))
-    if not set(CLAIM_SENDERS) <= first:
-        raise RuntimeError("a claim sender must be a drafter: %s" % sorted(set(CLAIM_SENDERS) - first))
+    for what, roles in (("sender", CLAIM_SENDERS), ("not-claimed marker", NOT_CLAIM_MARKERS),
+                        ("not-claiming suggester", NOT_CLAIM_SUGGESTERS)):
+        if not set(roles) <= first:
+            raise RuntimeError("a claim %s must be a drafter: %s" % (what, sorted(set(roles) - first)))
+
+
+# The office saves a policy as the other two do, and a save is three records: the
+# policy, the bus's Insurance paper and the garage row's link to the insurer. It was
+# given policies, not the bus list or the garage's settings, so it is in neither
+# WRITE_ROLES row. What it pushes to these two stores is cut down to that paper and
+# that link (insurance_rules.part_write), and everything else in it is dropped.
+INSURANCE_PART_WRITERS = frozenset({"office"})
+INSURANCE_PART_STORES = ("buses", "meta")
+
+
+def may_write_insurance_part(role, store):
+    """THE single place that decides who may write only the insurance part of a
+    record whose store they may not write."""
+    return role in INSURANCE_PART_WRITERS and store in INSURANCE_PART_STORES
+
+
+def may_insure(role):
+    """THE single place that decides who may keep insurance policies: the
+    Policies screen, the walk, the policy sheets and /push to `policies`. The
+    client's `insurance` capability (v2/caps.js) is its mirror."""
+    return role in INSURANCE_ROLES
+
+
+def assert_insurance_roles(write_roles):
+    """Raise unless the policies' readers, as the table says and as read_roles
+    answers, their writers and INSURANCE_ROLES are one set -- and unless no
+    other table grants, narrows or trims `policies`. Called at import.
+
+    The second half is what keeps the first honest: a v1-compat row would widen
+    the readers past the table, and an own-rows or field-redaction row would
+    mean some reader gets a partial policy that looks like a whole one. None of
+    those is a decision this store has been given, so any of them is drift.
+
+    And unless every login that may write a bus receives its Insurance paper whole:
+    without_policy_photo takes the document out of everybody else's copy, and a bus
+    written from such a copy would take it off the stored one.
+
+    And unless the part-writers are exactly the keepers of policies who may not write
+    the bus and the garage row: one too few and their saves land by halves, one who is
+    not a keeper and the exception has spread, one who may write the whole record and
+    it is not an exception."""
+    sets = {
+        "STORE_READ_ROLES[policies]": set(STORE_READ_ROLES.get("policies", ())),
+        "read_roles(policies)": set(read_roles("policies")),
+        "WRITE_ROLES[policies]": set(write_roles.get("policies", ())),
+        "INSURANCE_ROLES": set(INSURANCE_ROLES),
+    }
+    first = sets["INSURANCE_ROLES"]
+    odd = {k: sorted(v) for k, v in sets.items() if v != first}
+    if odd:
+        raise RuntimeError("insurance roles have drifted from INSURANCE_ROLES=%s: %s" % (sorted(first), odd))
+    named = [name for name, table in (("V1_COMPAT_READ", V1_COMPAT_READ), ("OWN_ROWS_ONLY", OWN_ROWS_ONLY),
+                                      ("OWN_ROWS_MEMBER", OWN_ROWS_MEMBER), ("FIELD_REDACT", FIELD_REDACT))
+             if "policies" in table]
+    if named:
+        raise RuntimeError("policies is read by INSURANCE_ROLES whole and nothing else, but is named in %s"
+                           % ", ".join(named))
+    blind = set(write_roles.get("buses", ())) - first
+    if blind:
+        raise RuntimeError("these may write a bus but are not sent its Insurance paper's photo: %s" % sorted(blind))
+    for store in INSURANCE_PART_STORES:
+        want = first - set(write_roles.get(store, ()))
+        if set(INSURANCE_PART_WRITERS) != want:
+            raise RuntimeError("INSURANCE_PART_WRITERS is %s, but those who keep policies and may not write %s are %s"
+                               % (sorted(INSURANCE_PART_WRITERS), store, sorted(want)))
+
+
+def is_insurance_paper(doc):
+    """One of a bus's `docs` of type Insurance, however the type was typed."""
+    kind = doc.get("type") if isinstance(doc, dict) else None
+    return isinstance(kind, str) and kind.strip().lower() == "insurance"
+
+
+def without_policy_photo(role, bus):
+    """`bus` as `role` may see it: outside INSURANCE_ROLES, with the photo taken off
+    every Insurance paper, a removed one included (the owner's answer 4). The number
+    and the expiry stay: every login may see those. The same object when there is
+    nothing to take off; the stored record is never changed."""
+    docs = bus.get("docs")
+    if may_insure(role) or not isinstance(docs, list) or \
+            not any(is_insurance_paper(d) and "photo" in d for d in docs):
+        return bus
+    return dict(bus, docs=[{k: v for k, v in d.items() if k != "photo"} if is_insurance_paper(d) else d
+                           for d in docs])
 
 
 # The card fields only a manager may change on a job card (contract 6.1).
@@ -584,6 +709,10 @@ def read_scope_digest(role):
     sha256 over a canonical string, NEVER `hash()`: that is salted per process by
     PYTHONHASHSEED, so every cold start would change it and every device would
     rewind on every login.
+
+    without_policy_photo is not named in it: who it narrows is INSURANCE_ROLES, which
+    the `policies` store already puts here, so a role that gains the document gains
+    a store with it and rewinds for that.
     """
     import hashlib
     parts = []

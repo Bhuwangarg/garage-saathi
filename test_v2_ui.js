@@ -181,12 +181,13 @@ test('the three new tokens are in no theme block: a theme changes colour, never 
 });
 
 /* The arithmetic is in the file because the next person will want to round the numbers: --nav-h yard is
- * icon 20 + --s1 4 + a 25.5px Hindi label inside 56; the desk rail is twelve items x --tap 32px = 384px
- * of a 768px column, which is why More disappears entirely at a desk. */
+ * icon 20 + --s1 4 + a 25.5px Hindi label inside 56; the desk rail is fifteen items x --tap 32px = 480px
+ * of a 768px column, which is why More disappears entirely at a desk (the owner's; the supervisor keeps five
+ * behind More on purpose). CHANGED ON PURPOSE, insurance-tracker (14 Dec 2026), insurance-tracker-ui.md section 1: Policies and Claims make 15 screens. */
 test('each new token carries its arithmetic in a comment, so the numbers are not taste', () => {
   const comments = (TOKENS_V2.match(/\/\*[\s\S]*?\*\//g) || []).join('\n');
   for (const [token, needle] of [['--nav-h yard', '20 + --s1 4'], ['--nav-h desk', '2 x --s2 = 41.5'],
-    ['--thumb', '4 x 72 + 3 x --s2'], ['--rail-w', 'twelve items at --tap 32px']])
+    ['--thumb', '4 x 72 + 3 x --s2'], ['--rail-w', 'fifteen items at --tap 32px']])
     assert(comments.includes(needle), token + ': the arithmetic "' + needle + '" is not in a comment');
 });
 
@@ -570,10 +571,11 @@ test('a driver and a conductor get no nav, no More and no back arrow: Me is the 
   }
 });
 
-test('at a desk the owner gets all twelve slots and no More at all', () => {
+// CHANGED ON PURPOSE, insurance-tracker (14 Dec 2026), insurance-tracker-ui.md section 1: Policies and Claims make 15 screens.
+test('at a desk the owner gets all fourteen slots and no More at all', () => {
   const { win } = load();
   const got = Caps.navFor('owner', 'desk');
-  assert.strictEqual(got.items.length, 12, 'the owner should hold twelve desk slots');
+  assert.strictEqual(got.items.length, 14, 'the owner should hold fourteen desk slots');
   const html = win.nav(got.items, 'today');
   assert(!html.includes('data-nav="more"'), 'More is still in the owner\'s rail at a desk');
   assert.strictEqual(win.navMore(got.more), '', "the owner's desk More sheet should be empty");
@@ -585,17 +587,17 @@ test('at a desk the owner gets all twelve slots and no More at all', () => {
  * them away" — so they must be DRAWN in the More sheet, not absent from it. A
  * rail that simply dropped them would pass a length check and strand three
  * screens he still holds. */
-test("at a desk the supervisor's rail is nine screens and More draws the other three", () => {
+test("at a desk the supervisor's rail is nine screens and More draws the other five", () => {
   const { win } = load();
   const got = Caps.navFor('supervisor', 'desk');
   assert.strictEqual(got.items.length, 10, 'nine screens plus More');
   const html = win.nav(got.items, 'today');
-  assert(html.includes('data-nav="more"'), 'the supervisor has no way to reach the three');
-  for (const id of ['money', 'people', 'reviews']) {
+  assert(html.includes('data-nav="more"'), 'the supervisor has no way to reach the five');
+  for (const id of ['policies', 'claims', 'money', 'people', 'reviews']) {
     assert(!html.includes('data-nav="' + id + '"'), id + ' is still on the rail');
   }
   const sheet = win.navMore(got.more);
-  for (const id of ['money', 'people', 'reviews']) {
+  for (const id of ['policies', 'claims', 'money', 'people', 'reviews']) {
     assert(sheet.includes('data-nav="' + id + '"'),
            id + ' is not drawn in the More sheet: ' + sheet);
   }

@@ -149,7 +149,19 @@ var NextSetup = (function (root) {
       K.field({ id: 'gs-free', label: W.t('gsFree'), inputmode: 'numeric', value: g.lateGraceDays || 0 }),
       K.field({ id: 'gs-cap', label: W.t('gsCap'), inputmode: 'numeric', unit: '₹', value: g.latePenaltyCap || 0 })
     ] }) +
+    insurersRow(g) +
     '<p class="sh-err" id="gs-saveerr" role="alert" hidden></p>';
+  }
+
+  /* spec 4.16: one row "Insurers", sub the number of them, above the Save button. The number is the rule module's count of the row as it
+     stands (ClaimRules.insurersOf); without the module there is no number, never a 0. */
+  function insurersRow(g) {
+    var K = root.Kit, C = root.ClaimRules;
+    /* the word is insurers.js's (this file's words keep their own prefixes, test_next_s10.js 7); a page without that file draws no row */
+    if (!W.all().meIns) return '';
+    var o = { act: 'gsInsurers', title: W.t('meIns'), chevron: true };
+    if (C && typeof C.insurersOf === 'function') o.sub = String(C.insurersOf(g).length);
+    return K.group({ rows: [K.row(o)] });
   }
 
   /* the copy the server sent without its money fields: information rows only */
@@ -262,6 +274,8 @@ var NextSetup = (function (root) {
       var t = ev && ev.target;
       if (t && t.id === 'gs-late') { t.value = normTime(t.value); paint(); }
     });
+
+    K.on(el, 'gsInsurers', function (b) { App.swap(h, 'insurers', {}, { el: b }); });
 
     K.on(el, 'gsHere', function (b) {
       if (finding) return;

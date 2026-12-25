@@ -60,7 +60,7 @@ STORES = [
     "nightlist", "gpsevents", "rbservices", "rbreviews", "rbcomplaints",
     "rbassign", "rbreviewai", "rbalias", "rbaliasai", "itslookup", "gateai",
     "coreai", "reportai", "coachai", "crewnotes", "digest", "aimeta", "gpslive",
-    "odometerlogs", "waconv",
+    "odometerlogs", "waconv", "policies", "claimnotes",
 ]
 ROLES = list(S.ALL_ROLES)
 now = S.now_ms()

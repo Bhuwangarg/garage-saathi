@@ -152,6 +152,9 @@ PORT_VARS = {
     # A device the build before left with changes still to send, opened on this build, and the other way round when this
     # build is taken back: both builds' own pages and servers, on one database.
     "test_seam_data_upgrade.js": "SEAMUP_PORT",
+    # The insurance of one bus changed by two and three people at once, one of them without signal, on the same devices: the
+    # policy, the paper on the bus, the garage's settings and a claim, and a phone that had yesterday's version open.
+    "test_insurance_seam.js": "INSSEAM_PORT",
     # The sync engine alone, on a clock the checks move (sync_days_kit.js): what a phone sends again after an answer that
     # never came counts once, a value put back counts, and what somebody else has changed since stays.
     "test_sync_sendings.js": "SYNCSEND_PORT",

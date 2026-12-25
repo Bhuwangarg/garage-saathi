@@ -424,6 +424,8 @@ const login = async (p, id, fails) => {
   await p.evaluate((no) => window.__hold(Sync, 'registerRoster', no ? { then: (yes, not) => not(new Error('told to')) } : { pins: {} }), !!fails);
   await press(p, 'mouse', '[data-control="person-makepin"]');
   await until(() => p.evaluate(() => window.__asked > 0), 5000);
+  /* the login's own record was written first, and the sheet is drawn for that: a moment later on a busy machine */
+  await until(() => p.evaluate(() => !document.querySelector('[data-control="person-makepin"]')), 5000);
   return '[data-control="person-docs"] [data-act="slot"]';
 };
 const SAVED = { ok: true, body: { reg: 'XX00PR0001', regText: 'XX00 PR 0001', source: 'office' } };
@@ -463,7 +465,7 @@ const PLACES = (pics) => ({
       (p) => p.evaluate(() => { window.__refused.unshift({ key: 'jobcards|crew-desk', store: 'jobcards', id: 'crew-desk', reason: 'no', at: 2 }); Profile.refusedNow(1, []); return true; })]
   ],
   desk: [
-    ['a paper of a bus, its photo', async (p) => { await sheet(p, 'busPaper', { busId: 'yard', kind: 'insurance' }); await snap(p, box('data-ba-photo', 'paper'), pics[0]); return box('data-ba-photo', 'paper'); }, land],
+    ['a paper of a bus, its photo', async (p) => { await sheet(p, 'busPaper', { busId: 'yard', kind: 'fitness' }); await snap(p, box('data-ba-photo', 'paper'), pics[0]); return box('data-ba-photo', 'paper'); }, land],
     ['a service, the photo before', async (p) => { await sheet(p, 'busService', { busId: 'yard' }); await snap(p, box('data-ba-photo', 'before'), pics[0]); return box('data-ba-photo', 'after'); }, land],
     ['a fill put right, a place that is none, left by the press', async (p) => { await sheet(p, 'fuelEdit', { id: 'f-1', kind: 'fuel' }); await p.type('#ba-place', 'the pump'); return 'label:has(> #n4-full)'; }, null, { edge: true }],
     ['the names on the passenger lists, the signal back', async (p) => {

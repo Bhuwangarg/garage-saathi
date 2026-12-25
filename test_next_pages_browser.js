@@ -6,7 +6,7 @@
  * a company, "Not recorded". And a form at the desk came back empty when another sheet had stood over it: ten lines of a
  * new driver, the question "Already in the crew bank?", back to correct the number, and nothing was there.
  *
- *   G1  a company, a paper, a job card saved from a bus's page, a name, a note, an incident and a paper from a person's:
+ *   G1  a company, a paper, a policy, a job card saved from a bus's page, a name, a note, an incident and a paper from a person's:
  *       the page under the sheet says each of them when it is back. Phone and desk.
  *   G2  a change made elsewhere is on the page that is open, which stays scrolled to where it was; and with a form over
  *       the page, what is being typed in the form stays.
@@ -190,8 +190,23 @@ async function walk(check, { person, s }, where, size, w) {
   await open(p, 'bus', { id: bus });
   await saved(p, check, where, 'a company saved from a bus is on the bus', 'bus', '[data-control="bus-company"]', 'busCompany',
     () => p.type('#co-company', 'Page Motors ' + w), '[data-act="coSave"]', 'Page Motors ' + w);
-  await saved(p, check, where, 'an insurance paper saved from a bus is on the bus', 'bus', to('busPaper', '"insurance"'), 'busPaper',
-    () => date(p, '#ba-pp-exp', inDays(200)), '[data-act="baSave"]', 'Insurance in 200 d');
+  await saved(p, check, where, 'a fitness paper saved from a bus is on the bus', 'bus', to('busPaper', '"fitness"'), 'busPaper',
+    () => date(p, '#ba-pp-exp', inDays(200)), '[data-act="baSave"]', 'Fitness in 200 d');
+  /* the Insurance row opens the bus's policy, two sheets deep: the form's save closes the form, and the bus says it when the policy is closed */
+  await p.click(at('bus') + ' ' + to('policy'));
+  await p.waitForSelector(at('policy') + ' [data-control="ins-renew"]:not([aria-disabled="true"])', { timeout: 8000 });
+  const none = /No policy recorded/.test(await flat(p, at('policy')));
+  await p.click(at('policy') + ' [data-control="ins-renew"]');
+  await p.waitForSelector(at('insForm') + ' #in-num', { timeout: 8000 });
+  await p.type('#in-num', 'POL-' + w); await date(p, '#in-exp', inDays(200));
+  await p.click(at('insForm') + ' [data-control="ins-save"]');
+  const formShut = await gone(p, 'insForm');
+  const said = await until(async () => { const t = await flat(p, at('policy')); return t.indexOf('POL-' + w) >= 0 && t; }, 3000);
+  await shut(p, desk, 'policy');
+  await p.waitForSelector(at('bus'), { timeout: 8000 });
+  const onBus = await until(async () => /Insurance Insured to \d/.test(await flat(p, at('bus'))), 1500);
+  check('G1 ' + where + ': a policy added from a bus is on the policy and on the bus', none && !!formShut && !!said && !!onBus,
+    { 'none before': none, 'form closed': !!formShut, 'on the policy': !!said, bus: await flat(p, at('bus')) });
   await saved(p, check, where, 'a job card made from a bus is among its cards', 'bus', '[data-control="bus-newjob"] .k-btn', 'newJob',
     () => p.type('#fl-nj-problem', 'New rattle ' + w), '.k-btn-primary', 'New rattle ' + w);
 

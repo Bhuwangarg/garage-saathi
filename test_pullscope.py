@@ -46,6 +46,7 @@ STORES = [
     "rbcomplaints", "rbassign", "itslookup", "rbreviewai", "rbaliasai", "gateai",
     "coreai", "reportai", "coachai", "crewnotes", "digest", "rbalias",
     "gatechecks", "dutylog", "meta", "aimeta", "waconv", "odometerlogs",
+    "policies", "claimnotes",
 ]
 ROLES = list(S.ALL_ROLES)
 
