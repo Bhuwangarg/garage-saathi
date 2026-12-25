@@ -23,7 +23,10 @@
  *        record's of a batch the server turned down whole, a page's; and so are the names of the sign-in screen, the
  *        sign-in, and every call that makes or changes a login;
  *   L11  a page that keeps coming is let finish, however long it takes, and arrives letter for letter; and the minutes it
- *        was on its way are not taken for the phone's clock being fast, which would stamp the next saves that much early.
+ *        was on its way are not taken for the phone's clock being fast, which would stamp the next saves that much early;
+ *   L12  the signal is back: what was saved goes in seconds, also when a request from before is still out;
+ *   L13  a push that fails does not keep out what is new: the page is asked for in the same round, and the wait after a
+ *        failure stays; not with no network, a session that has ended or a server that asked for a pause.
  *
  * L10 and L11, measured the same day: with the first bytes of a push's answer come and no more, one push in 70 s and
  * nothing in or out, because the limit came off with the headers; and a page had 25 seconds for the whole of it.
@@ -143,6 +146,7 @@ function load(net) {
       const recs = JSON.parse(body).records;
       server.pushes.push({ at: clock.now(), keys: recs.map((r) => r.store + '|' + r.id), recs });
       if (server.no && server.no(recs)) return [400, { error: 'the request could not be read' }];
+      if (server.fails) return [server.fails, { error: 'it failed' }];
       recs.forEach((r) => { const k = r.store + '|' + r.id; if (!server.has.has(k)) server.first.push(k); server.has.set(k, r); });
       return [200, { ok: true, applied: recs.length, rejected: 0, refused: [], maxRev: 11 }];
     }
@@ -437,7 +441,7 @@ test('L11 a page that keeps coming is let finish, however long it takes, and arr
 });
 
 test('L12 the signal is back after an hour without it: what was saved goes in seconds, also when a request of before is still out, and when the first one fails', async () => {
-  for (const [what, most] of [['nothing is out', 2], ['a request of before is still out', 62], ['the first one fails', 9]]) {
+  for (const [what, most] of [['nothing is out', 2], ['a request of before is still out', 6], ['the first one fails', 9]]) {
     const h = load({ how: () => 'hang' });
     await h.backlog(saves(1, 500));
     await h.clock.advance(3600000);
@@ -451,6 +455,39 @@ test('L12 the signal is back after an hour without it: what was saved goes in se
     h.clock.stop();
     if (s === null || s > most) throw new Error(what + ': ' + (s === null ? 'still waiting after twenty minutes' : 'it went after ' + s.toFixed(0) + ' s'));
     say('the signal is back, and ' + what + ': ' + s.toFixed(1) + ' s');
+  }
+});
+
+test('L13 what the server fails on, or the line does not carry, keeps nothing new out', async () => {
+  const NEWS = { store: 'vendors', id: 'v-new', rev: 12, updatedAt: 5, data: { id: 'v-new', name: 'New', updatedAt: 5 } };
+  for (const [what, how, fails, heard] of [['the server fails on it', '', 500, true], ['its answer never comes', 'hang', 0, true], ['its answer stops half way', 'half', 0, true],
+    ['the session has ended', '', 401, false], ['the server asks for a pause', '', 429, false], ['there is no network', 'off', 0, false]]) {
+    const h = load();
+    await h.backlog(saves(1, 500));
+    const all = () => h.server.asked.every((a) => a.held !== null);
+    if (!(await h.clock.advance(60000, () => !h.owed() && all() && h.server.asked[h.server.asked.length - 1].where === 'pull'))) throw new Error(what + ': the case did not start');
+    await h.clock.advance(50);                                         // that round is over, and the next is seconds away
+    h.line.how = (where) => (where === 'push' && how !== 'off' ? how : '');
+    h.server.fails = fails;
+    h.server.page = () => ({ records: [NEWS], maxRev: 12, more: false, tableMax: 12 });
+    h.line.off = how === 'off';
+    h.server.asked.length = 0;
+    await h.save({ id: 'r900', note: 'x' });                           // goes after a moment, in a round of its own
+    await h.clock.advance(30000, () => h.server.asked.length > 0 && all());
+    await h.clock.advance(100, () => h.server.asked.length > 1);
+    await h.clock.advance(5000, all);
+    const order = h.server.asked.map((a) => a.where).join(' ');
+    if (heard && !(order === 'push pull' && await h.DB._rawGet('vendors', 'v-new') && h.cursor() === 12)) throw new Error(what + ': the phone heard nothing new (' + order + ')');
+    if (heard && !h.owed()) throw new Error(what + ': and what did not go is off the list');
+    if (!heard && order !== 'push') throw new Error(what + ': a page was asked for all the same (' + order + ')');
+    if (heard) {                                                       // the failure is told, and its wait grows as before
+      const n = pushesOf(h).length;
+      await h.clock.advance(600000);
+      const more = pushesOf(h).length - n;
+      if (more > 12) throw new Error(what + ': ' + more + ' more tries in ten minutes: the wait after a failure is gone');
+      if (h.said.indexOf(fails ? 'error' : 'offline') < 0) throw new Error(what + ': the failure was not told: ' + [...new Set(h.said)].join(', '));
+    }
+    h.clock.stop();
   }
 });
 
@@ -490,6 +527,14 @@ const MUTANTS = [
    "letters.decode(p.value, { stream: true })", "letters.decode(p.value)", /^L11/],
   ['a request of before counts as a failure of the line that is back',
    "if (failKind === 'offline' && begun !== lineUps) pullAfter = true;", "if (false) pullAfter = true;", /^L12/],
+  ['a request of before is waited for to its end',
+   "    if (wire && wire.again) wire.again(LINE_BACK_MS);\n", "", /^L12/],
+  ['a push that did not go ends the round',
+   "catch (e) { if (!mayPull(e)) throw e; unsent = e; }", "catch (e) { throw e; }", /^L13/],
+  ['a page is asked for whatever became of the push',
+   "if (!mayPull(e)) throw e;", "", /^L13/],
+  ['a push that did not go is not told',
+   "        if (unsent) throw unsent;\n", "", /^L13/],
   ['the wait begins again where it had grown to',
    "    if (failKind === 'offline') failStreak = 0;\n", "", /^L12/],
 ];

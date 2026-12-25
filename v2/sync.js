@@ -326,6 +326,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * Since 22 Dec 2026 both are the wait for an answer to begin: one that keeps coming is not cut (readAnswer). */
   const PULL_TIMEOUT_MS = 25000;
   const PUSH_TIMEOUT_MS = 15000;
+  const LINE_BACK_MS = 4000;              // what is still out when the signal comes back (onOnline)
   function boundRequest(ms) {
     if (typeof AbortController === 'undefined') return { signal: undefined, clear: function () {}, again: function () {} };
     const c = new AbortController();
@@ -1501,7 +1502,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   /* A 2xx this device could not read, or one that did not say the server took the write (push, below). Not marked as
    * the server's failure: a body cut off on its way here is the network's, and an unreadable /pull answer already
    * counts that way. */
-  function unreadAnswer(where) { return new Error(where + ': the answer could not be read'); }
+  function unreadAnswer(where) {
+    const e = new Error(where + ': the answer could not be read');
+    e.unread = true;
+    return e;
+  }
 
   /* CHANGING YOUR OWN PIN (saathi-next-small-rules-ui.md, R2). The server's new salt ends every session the login had,
    * this one too, and it answers with the one this phone goes on with. While that is out no tick starts and a 401 on
@@ -2171,7 +2176,12 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // bundled data for a quarter of an hour and looked permanently stuck.
       // With no cursor yet, learn the server's state first.
       if (!lastRev) { await pull(); await push(); }
-      else { await push(); await pull(); }
+      else {
+        let unsent = null;
+        try { await push(); } catch (e) { if (!mayPull(e)) throw e; unsent = e; }
+        await pull();
+        if (unsent) throw unsent;
+      }
       if (reread) await rereadStep();
       if (refetch.length) await refetchStep();
       lastSyncAt = Date.now(); ls.setItem('lastSyncAt', String(lastSyncAt));
@@ -2226,6 +2236,12 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     }
   }
 
+  /* A PUSH THAT DID NOT GO KEEPS NOTHING NEW OUT (25 Dec 2026). It ended the tick, so for as long as the server failed on
+   * what this phone sends, or the line was too thin to carry it, the phone did not hear what everybody else did either.
+   * The page is asked for all the same, and then the failure is told, with its wait. Not when it would only fail the same
+   * way: no network at all, a session that has ended, a server that asked for a pause. */
+  const mayPull = (e) => !!e && (e.httpStatus > 0 || e.name === 'AbortError' || e.unread === true);
+
   /* Pull now. A sign-in wants its data on the next round trip, not on the next
    * four-second tick; if a tick is already on the wire, this one follows it the
    * moment it ends. */
@@ -2240,6 +2256,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * asked for (429) is kept: that one is about the server, not the network. */
   function onOnline() {
     lineIsUp();
+    /* A request that is still out went over the line that was lost, and its limit is up to a minute away, with everything
+     * else waiting behind it. It has a moment to be heard of; a page that is coming has its own time again with the next
+     * piece (readAnswer). The server takes a push that comes twice as one. */
+    if (wire && wire.again) wire.again(LINE_BACK_MS);
     photoNotes.forEach((n) => { n.after = 0; });
     tick();
   }
