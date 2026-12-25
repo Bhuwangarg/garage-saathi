@@ -454,10 +454,20 @@ check('F1, desk 1366x768: a job card from the Yard > "Change who is on it": Done
 /* ================================================================= F4: a card made from a report, or from its bus */
 
 /* a bus on the desk, as the office opens it: the Buses place, its row */
+/* The bus asked for, and no other. The list is put in another order once it is known where the buses stand (fleet.js busRows),
+   a moment after it is first drawn, so a row whose place was read before that and pressed after it is its neighbour (GitHub,
+   25 Dec 2026: the card's form came from XX00 RR 0104). A person reads the wrong number at the top of the page and presses the
+   right row; this does the same, three times at most. */
 async function deskBus(p, busId) {
+  const reg = REG[Object.keys(BUS).find((k) => BUS[k] === busId)];
+  const title = () => p.evaluate(() => { const t = document.querySelector('.dk-detail .dk-d[data-sheet="bus"] .k-sheet-title'); return t ? t.textContent : ''; });
   await p.click('.dk-side [data-act="dkGo"][data-args="buses"]');
-  await p.click('.dk-list [data-act="n4Bus"][data-args="' + busId + '"]');
-  await waitPane(p, 'bus');
+  for (let i = 0; i < 3; i++) {
+    await p.click('.dk-list [data-act="n4Bus"][data-args="' + busId + '"]');
+    await waitPane(p, 'bus');
+    if ((await title()).indexOf(reg) >= 0) return;
+  }
+  must(false, 'the row of ' + reg + ' was pressed three times, and the page is of ' + await title());
 }
 /* the broken-odometer tick and the odometer field of the New job card */
 const odoRow = (p, scope) => p.evaluate((s) => { const b = document.querySelector(s + ' #fl-nj-broken');
