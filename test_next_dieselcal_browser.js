@@ -194,10 +194,17 @@ check('Add a fill on this day, from the tap to the stored record: its day, the r
   const hint = () => text(p, F + ' .n4-fuelsave .k-hint');
   await sleep(300);
   must(/1,00,600/.test(await hint()) && /tap Save again/.test(await hint()), 'the hint does not name the fill after: ' + await hint());
-  await typeOdo('100800');
+  /* typed over in one go, so the box never passes through a reading that is in order; and then the day changed */
+  await p.evaluate((f) => { const e = document.querySelector(f + ' #n4-odo'); e.focus(); e.select(); return true; }, F);
+  await p.keys('100800');
   await p.click(F + ' [data-act="n4Save"]');
   await sleep(900);
   must(!stored().length && !!(await p.$(F)), 'a reading changed after the first tap was saved on one tap');
+  await p.evaluate((a) => { const e = document.querySelector(a.f + ' #n4-day'); e.value = a.d; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); return true; }, { f: F, d: day(5) });
+  await p.click(F + ' [data-act="n4Save"]');
+  await sleep(900);
+  must(!stored().length && !!(await p.$(F)), 'a day changed after the first tap was saved on one tap');
+  await p.evaluate((a) => { const e = document.querySelector(a.f + ' #n4-day'); e.value = a.d; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); return true; }, { f: F, d: day(4) });
   await typeOdo('100300');
   await shot(p, 'phone-add');
   await p.click(F + ' [data-act="n4Save"]');

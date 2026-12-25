@@ -121,7 +121,7 @@ test('the first month of the log is the earliest live fill of any bus, this mont
 });
 
 test('the figures of a month: its fills and rupees, and km/l over the trips that close in it', () => {
-  const fills = [Object.assign(fill(1, 1000, 100), { at: at(2026, 11, 28) }), fill(2, 1300, 100), fill(8, 1800, 100), fill(9, 1800, 50)];
+  const fills = [Object.assign(fill(1, 700, 100), { at: at(2026, 11, 26) }), Object.assign(fill(1, 1000, 100), { at: at(2026, 11, 28) }), fill(2, 1300, 100), fill(8, 1800, 100), fill(9, 1800, 50)];
   const g = D.figures(fills, F.trips(fills).byBus.b1, D.monthNo(NOW));
   assert.strictEqual(g.n, 3);
   assert.strictEqual(g.litres, 250);
