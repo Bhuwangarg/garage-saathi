@@ -2613,7 +2613,9 @@ test('CLAIM 1 MUTANT must fail: the row never carries the claim', () => {
 });
 
 /* insurance-tracker-ui.md 6.6 (frontend slice IN1): an accident closed as not claimed has no hours left on it. Its
- * row says "Not claimed" in a plain badge, and never the hours. */
+ * row says "Not claimed" where the other states are said, at the end of the second line, in that line's own ink, and
+ * never the hours. (CHANGED ON PURPOSE, 23 Dec: it was a badge beside the cost, which left "Accident" no room at a desk;
+ * the other states had moved already.) */
 const peClaimNot = (src) => {
   const c = claimPeopleCache();
   c.claims = [{ id: 'cl-i-acc', incidentId: 'i-acc', closed: { how: 'notclaimed', date: null, why: 'a scratch' } }];
@@ -2623,7 +2625,8 @@ const peClaimNot = (src) => {
   assert(row, 'the not-claimed Accident\'s row still opens its claim');
   assert(/Not claimed/.test(row), 'the row says "Not claimed": ' + row);
   assert(!/hours? left|left to tell|Late/.test(row), 'and not the hours left to tell the insurer: ' + row);
-  assert(/<span class="badge">Not claimed<\/span>/.test(row), 'in a plain badge, no colour and no mark: ' + row);
+  assert(/<span class="pe-claim-dim">Not claimed<\/span><\/div>/.test(row), 'at the end of the second line, no colour and no mark: ' + row);
+  assert(!/undefined/.test(row), 'and every part of the row is there: ' + row);
 };
 test('CLAIM 1b a not-claimed Accident\'s row says "Not claimed", not hours (insurance tracker IN1)', () => peClaimNot());
 test('CLAIM 1b MUTANT must fail: the not-claimed branch gone, the row falls through to the hours', () => {

@@ -123,9 +123,13 @@ var InsureWords = (function (root) {
 
   function locale() { return W.lang() === 'hi' ? 'hi-IN' : 'en-IN'; }
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  /* One formatter per language, made when it is first asked for and kept: toLocaleDateString makes one on every call, and a list
+     of every bus's policy names a day on each of its rows (as next/screens/inbox.js dateText; the words are the same). */
+  var formats = {};
   function date(ms) {
     if (!num(ms)) return '';
-    try { return new Date(ms).toLocaleDateString(locale(), { day: 'numeric', month: 'short', year: 'numeric' }); }
+    var l = locale();
+    try { return (formats[l] || (formats[l] = new Intl.DateTimeFormat(l, { day: 'numeric', month: 'short', year: 'numeric' }))).format(new Date(ms)); }
     catch (e) { return ''; }
   }
   /* A day is 'YYYY-MM-DD', read as the local day it is (Insure.msOf), never through toISOString. */
