@@ -221,7 +221,8 @@ var NextAlerts = (function (root) {
     if (!ctx.can('gateDecide')) return '';
     var K = root.Kit, v = view(ctx);
     var pill = v[1] ? '<button type="button" class="pf-pill" data-act="' + v[1] + '">' + K.esc(W.t(v[1] === 'alOn' ? 'alTurnOn' : 'alTurnOff')) + '</button>' : '';
-    return '<div data-control="profile-alerts">' +
+    /* room around it: its sentence belongs to the row above it, not to the card below */
+    return '<div data-control="profile-alerts" style="margin:12px 0">' +
       K.group({ rows: [K.row({ title: W.t('alRow'), right: pill ? { html: pill } : undefined })], foot: v[0] }) + '</div>';
   }
 
