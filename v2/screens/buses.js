@@ -136,6 +136,7 @@
     bsClaimSent:    { en: 'Sent {date}', hi: 'भेजा {date}' },  // NEW (draft)
     bsClaimTold:    { en: 'Insurer told {date}', hi: 'बीमा कंपनी को बताया {date}' },  // NEW (draft)
     bsClaimOpen:    { en: 'Insurer not told · {hours}', hi: 'बीमा कंपनी को नहीं बताया · {hours}' },  // NEW (draft)
+    bsClaimNot:     { en: 'Closed {date}', hi: '' },  // NEW (draft)
     bsClaimBack:    { en: 'Back to the claim', hi: 'क्लेम पर वापस' },  // NEW (draft), the claim's pcBackToClaim
 
     bsNotRecorded:  { en: 'Not recorded', hi: '' },
@@ -488,6 +489,28 @@
     return best;
   }
 
+  /* The window a paper counts as "expiring" in. Insurance alone has the policy register's own, 45 days, so this page
+   * and the Policies screen never disagree (insurance-tracker-ui.md 7.2); read at call time, since policy.js may load
+   * after this file. The other four keep 30. */
+  function soonDaysFor(word) {
+    if (word !== PAPERS[0]) return PAPER_SOON_DAYS;
+    var n = root.Policy && root.Policy.SOON_DAYS;
+    return typeof n === 'number' && n > 0 ? n : 45;
+  }
+  /* The Insurance row's state is the policy register's, not a second reading of the paper: for a holder of `insurance`
+   * the row takes `Policy.stateOf` (which also counts a policy record the paper never saw). An off-road bus keeps the
+   * paper's own reading; there is no row state for it. */
+  function insuranceFromPolicy(p, st) {
+    if (!st || st.state === 'offroad') return;
+    var map = { none: 'none', expired: 'expired', soon: 'soon', insured: 'valid' };
+    if (!map[st.state]) return;
+    if (p.state === 'noexpiry') return;      // the page already says "no expiry"; the register counts it with the lapsed
+    p.state = map[st.state];
+    if (st.state === 'soon') p.days = st.days;       // an expired policy's days are counted the other way up
+    var e = st.paper ? whenMs(st.paper.expiry) : null;
+    if (e !== null) p.expiry = e;
+  }
+
   function papersOf(bus, now) {
     var docs = (bus && bus.docs && typeof bus.docs.length === 'number') ? bus.docs : [];
     var out = [], i;
@@ -498,7 +521,7 @@
       var state = 'none', days = null;
       if (found && exp !== null) {
         days = daysUntil(exp, now);
-        state = days < 0 ? 'expired' : (days <= PAPER_SOON_DAYS ? 'soon' : 'valid');
+        state = days < 0 ? 'expired' : (days <= soonDaysFor(word) ? 'soon' : 'valid');
       } else if (found && number !== null) {
         state = 'noexpiry';
       }
@@ -852,6 +875,12 @@
     if (loading) return { loading: true, role: role, density: (m && m.density) || 'yard' };
 
     var papers = papersOf(bus, now);
+    var P = root.Policy;
+    if (can(role, 'insurance') && P && typeof P.stateOf === 'function') {
+      var gar = null, meta = rowsOf(m, 'meta'), mi;
+      for (mi = 0; mi < meta.length; mi++) if (meta[mi] && meta[mi].key === 'garage') gar = meta[mi];
+      insuranceFromPolicy(papers[0], P.stateOf(bus, rowsOf(m, P.STORE || 'policies'), now, gar));
+    }
     var service = serviceOf(bus, now);
     var snap = challanOf(bus, ctx.snaps);
     var seen = lastSeen(bus, rowsOf(m, 'gpsevents'));
@@ -882,6 +911,7 @@
       mayChallans: ctx.mayChallans,
       mayJob: can(role, 'addJob'),
       mayLink: can(role, 'addBus'),
+      mayPolicy: can(role, 'insurance') && !!P,
       mayDuty: can(role, 'assignDriver'),
       /* `liveMap` is what survives of v1's full-screen fleet map: the bus's own
        * position, declared per action rather than inherited from `fleet`,
@@ -1374,13 +1404,16 @@
     for (var i = 0; i < v.papers.length; i++) {
       var p = v.papers[i];
       /* For the owner and the supervisor each row is a press: "Change {paper}", or "Add {paper}" when nothing is
-       * recorded (round 9, item 1). For every other login the row is drawn as before: no control, not a greyed one. */
-      out += (v.mayLink ? '<button type="button" class="v2row bs-paper" data-act="busPaper" data-bs-type="' + esc(p.word) + '">'
-                        : '<div class="v2row bs-paper">')
+       * recorded (round 9, item 1). Insurance opens the policy sheet, so it is a press for whoever keeps policies. For
+       * every other login the row is drawn as before: no control, not a greyed one, and for Insurance the number and the
+       * day it runs out and nothing else (insurance-tracker-owner-answers.md 3). */
+      var act = ' data-act="busPaper" data-bs-type="' + esc(p.word) + '">', policy = p.word === PAPERS[0] && v.mayPolicy;
+      out += (v.mayLink ? '<button type="button" class="v2row bs-paper"' + act
+            : policy ? '<button type="button" class="v2row bs-paper"' + act : '<div class="v2row bs-paper">')
         + '<span class="lead bs-' + PAPER_TONE[p.state] + '">' + draw('doc', 20) + '</span>'
         + '<div class="txt"><div class="t">' + esc(say(p.word)) + '</div>'
         + '<div class="sub">' + esc((p.number || say('bsPaperNoNum')) + ' · ' + paperWords(p)) + '</div></div>'
-        + '<div class="act"></div>' + (v.mayLink ? '</button>' : '</div>');
+        + '<div class="act"></div>' + (v.mayLink || policy ? '</button>' : '</div>');
     }
     // The papers marked removed, on request: kept on the bus, not counted anywhere (round 9, item 1).
     if (v.removedPapers && v.removedPapers.length) {
@@ -1641,6 +1674,9 @@
       if (st.state === 'sent') {
         sub = say('bsClaimSent', { date: dateName(st.at) });
         tag = '<span class="badge badge-ok">' + draw('ok', 14) + ' ' + esc(CL.say('pcStateSent')) + '</span>';
+      } else if (st.state === 'notclaimed') {
+        sub = say('bsClaimNot', { date: dateName(st.at) });
+        tag = '<span class="badge">' + esc(CL.say('pcClosedNot')) + '</span>';
       } else if (st.state === 'told') {
         sub = say('bsClaimTold', { date: dateName(st.at) });
         tag = '<span class="badge badge-ok">' + draw('ok', 14) + ' ' + esc(CL.say('pcStateToldShort')) + '</span>';
@@ -1898,6 +1934,13 @@
   var STORES = COST_STORES.concat(['buses', 'drivers', 'driverreports', 'challans',
                                    'dutylog', 'reportai', 'meta', 'claims']);
 
+  /* The policy records, for a holder of `insurance` only: the Insurance row's state is Policy.stateOf's, which reads
+   * them. Resolved per call because policy.js may load after this file. */
+  function storesNow() {
+    var P = root.Policy, u = root.S && root.S.user;
+    return P && P.STORE && u && can(u.role, 'insurance') ? STORES.concat([P.STORE]) : STORES;
+  }
+
   /* The read, and the only place this screen asks IndexedDB for anything. From
    * `mount()` and nowhere else; the `.then` is what puts the rows on screen
    * without waiting for `boot.js`'s next four-second tick, and `loading` keeps
@@ -1913,7 +1956,7 @@
     var c = root.Cache;
     if (loading || !c || typeof c.load !== 'function') return null;
     loading = true;
-    return c.load(STORES).then(function () { loading = false; reread(); },
+    return c.load(storesNow()).then(function () { loading = false; reread(); },
                                function () { loading = false; });
   }
 
@@ -2111,7 +2154,12 @@
   /* (e) A BUS'S PAPERS (round 9, item 1; round9-change-and-refuse-ui.md section 1): add, change and remove, as the old
    * app's sheetAddDoc, saveDoc and deleteDoc, for the owner and the supervisor. The expiry is asked, as there; the
    * number and the photo may be empty, as there. The photo is sent before the paper is saved and the paper keeps its
-   * link: never the picture itself, which would travel to every login (every login is sent buses). */
+   * link: never the picture itself, which would travel to every login (every login is sent buses).
+   *
+   * INSURANCE HAS NO PHOTO HERE (insurance-tracker-owner-answers.md 3). Its document is on the policy record, which only
+   * the owner, the supervisor and the office are sent, and they see it on the policy sheet (openPaper). This sheet draws
+   * none for Insurance and puts none on it: a picture the old app left there stays as it was and is not shown. */
+  function paperHasPhoto(word) { return word !== PAPERS[0]; }
   var paperPhoto = null;       // {bus, word, url, state: '' | 'sending' | 'failed'}
 
   function dayValue(ms) {
@@ -2125,8 +2173,22 @@
     if (paperPhoto && paperPhoto.state === 'sending') return 'bsPaperPhotoSending';
     return null;
   }
+  function isPdfUrl(u) {
+    var P = root.Policy;
+    if (P && typeof P.isPdf === 'function') return P.isPdf(u);
+    var s = String(u == null ? '' : u).toLowerCase();
+    return s.indexOf('data:application/pdf') === 0 || /\.pdf$/.test(s.split(/[?#]/)[0]);
+  }
   function paperPhotoBox(word) {
     var url = paperPhoto && paperPhoto.url;
+    /* A PDF is a document, not a picture: a tile that says so, never an <img> and never a link. The server refuses a PDF
+     * on a paper (contract 6.4), so this is the guard for one that is stored anyway. */
+    if (url && isPdfUrl(url)) {
+      var P = root.Policy;
+      return '<div class="bs-pdf">' + (P && typeof P.docTile === 'function'
+        ? P.docTile({ url: url, type: 'pdf' })
+        : '<span class="photo-img photo-blank">' + draw('doc', 24) + '</span>') + '</div>';
+    }
     var grid = typeof root.photoGrid === 'function'
       ? root.photoGrid(url ? [{ url: url }] : [], { capture: true, max: 1, label: say('bsPaperPhoto'), name: 'paperPhoto' }) : '';
     var failed = paperPhoto && paperPhoto.state === 'failed' ? '<p class="bs-why">' + esc(say('bsPaperPhotoFailed')) + '</p>' : '';
@@ -2135,7 +2197,7 @@
   function paperSheet(bus, word) {
     var cur = paperInForce(bus && bus.docs, word);
     var exp = cur ? whenMs(cur.expiry) : null;
-    paperPhoto = { bus: bus.id, word: word, url: (cur && text(cur.photo)) || '', state: '' };
+    paperPhoto = paperHasPhoto(word) ? { bus: bus.id, word: word, url: (cur && text(cur.photo)) || '', state: '' } : null;
     var need = exp === null ? 'bsPaperNeedsExpiry' : null;
     return '<form class="bs-sheet" data-sheet="paper" data-bs-bus="' + esc(bus.id) + '" data-bs-type="' + esc(word) + '"'
       + ' data-bs-number="' + esc(cur ? text(cur.number) || '' : '') + '" data-bs-had="' + (cur ? 'true' : '') + '">'
@@ -2143,7 +2205,7 @@
       + '<input class="field" type="text" autocomplete="off" data-field="number" value="' + esc(cur ? text(cur.number) || '' : '') + '"></label>'
       + '<label class="num"><span class="num-l">' + esc(say('bsPaperExpiry')) + '</span>'
       + '<input class="field" type="date" data-field="expiry" value="' + esc(dayValue(exp)) + '"></label>'
-      + '<div data-bs-paperphoto>' + paperPhotoBox(word) + '</div>'
+      + (paperHasPhoto(word) ? '<div data-bs-paperphoto>' + paperPhotoBox(word) + '</div>' : '')
       + '<p class="bs-why" data-bs-need>' + (need ? esc(say(need)) : '') + '</p>'
       + '<button type="button" class="btn btn-primary bs-wideb"' + (need ? ' aria-disabled="true"' : '')
       + ' data-act="busPaperSave">' + esc(say('bsSave')) + '</button>'
@@ -2197,6 +2259,13 @@
   function openPaper(word) {
     var b = currentBus();
     if (!b || PAPERS.indexOf(word) < 0) return;
+    /* Insurance, for a holder of `insurance`, is the policy sheet (renew, insurer, premium, document), not the paper
+     * sheet. Anyone else, and the other four papers, keep round 9's paper sheet. */
+    var me = root.S && root.S.user;
+    if (word === PAPERS[0] && root.Policy && typeof root.Policy.open === 'function' && me && can(me.role, 'insurance')) {
+      root.Policy.open(b.id);
+      return;
+    }
     var had = paperInForce(b.docs, word);
     sheet(say(had ? 'bsPaperChange' : 'bsPaperAdd', { paper: say(word) }), paperSheet(b, word));
   }
@@ -2298,7 +2367,7 @@
      * cross and "Could not read this bus" until the person left and came back. The copy is read again first, then the
      * bus's page is opened, then it is said once. */
     var c = root.Cache;
-    if (c && typeof c.load === 'function') { try { await c.load(STORES); } catch (e) { /* drawn from what is in hand */ } }
+    if (c && typeof c.load === 'function') { try { await c.load(storesNow()); } catch (e) { /* drawn from what is in hand */ } }
     go(rec.id);
     remount();                        // drawn now, not on the frame's next turn: the note must not come before the page
     if (root.V2 && root.V2.toast) root.V2.toast(say('bsAdded', { reg: rec.regNo }), { kind: 'ok' });
@@ -2403,7 +2472,7 @@
   function refresh() {
     var c = root.Cache;
     if (!c || typeof c.load !== 'function') { remount(); return; }
-    var pr = c.load(STORES);
+    var pr = c.load(storesNow());
     if (pr && typeof pr.then === 'function') pr.then(reread, reread); else reread();
   }
 
@@ -2500,9 +2569,13 @@
     try {
       var row = await db.get('buses', form.getAttribute('data-bs-bus'));
       if (!row) throw new Error('no bus');
-      var now = Date.now();
+      var now = Date.now(), photo = (paperPhoto && paperPhoto.url) || '';
+      if (!paperHasPhoto(word)) {
+        var was = paperIndex(row.docs || [], word, had ? oldNumber : number, !had);
+        photo = was >= 0 ? text(row.docs[was].photo) || '' : '';       // as it was on the bus, never one from here
+      }
       var docs = paperDocsSaved(row.docs, { word: word, oldNumber: oldNumber, had: had, number: number, expiry: expiry,
-                                             photo: (paperPhoto && paperPhoto.url) || '', who: String(me.id), now: now });
+                                             photo: photo, who: String(me.id), now: now });
       row.docs = docs;
       row.updatedAt = now;
       await db.put('buses', row);

@@ -13,6 +13,7 @@ DEMONSTRATE the production architecture locally; swap for Supabase / hosted Node
 Run:  python3 sync_server.py        (listens on 0.0.0.0:8766)
 """
 import base64
+import collections
 import hashlib
 import hmac
 import secrets as _secrets
@@ -37,6 +38,7 @@ import coach_ai
 import core_ai
 import gate_ai
 import name_ai
+import photo_store
 import report_ai
 import review_ai
 import v2_perms
@@ -45,6 +47,8 @@ import wa_client
 import claim_mail
 import bustime_store   # bus timing: docs/superpowers/specs/2026-12-21-bus-timing-design.md
 import bustime_jobs
+import insurance_jobs
+import insurance_rules
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, urlencode
@@ -116,8 +120,10 @@ _SCHEMA_OK = False
 
 # Free, persistent photo storage: Cloudflare R2 (S3-compatible, 10 GB free).
 # Activated only when all of these are set; otherwise photos go to local disk
-# (fine for dev, ephemeral on a free host). The bucket must have public read
-# (an r2.dev URL or a custom domain) so the PWA can display the images.
+# (fine for dev, ephemeral on a free host). R2_PUBLIC_URL is what every stored
+# address starts with. Since 22 Dec 2026 the app asks this server for a picture
+# (GET /photos/<name>, photo_store.py), so the bucket need not be open to all; the
+# phones on an older version are the only ones that still read that address.
 R2_ACCOUNT_ID = os.environ.get("R2_ACCOUNT_ID", "")
 R2_ACCESS_KEY = os.environ.get("R2_ACCESS_KEY_ID", "")
 R2_SECRET_KEY = os.environ.get("R2_SECRET_ACCESS_KEY", "")
@@ -486,6 +492,7 @@ OWN_ANSWER_ROUTES = frozenset((
     "/crew/reviews",      # round 6b: the server's trace of every review, for the logins that read crew performance
     "/bus/now", "/bus/day", "/bus/fix",   # bus timing: owner and supervisor (docs/v2/plan/bus-timing-ui.md 0.3)
     "/changelog",         # 16 Dec: who changed what, the owner's alone (saathi-next-changelog-ui.md)
+    "/insurance/active",  # which buses are in service, for the logins that keep the insurance policies
 ))
 
 
@@ -815,20 +822,25 @@ class _PgConn:
         execute() a failure ends the transaction, which is right for a record and wrong for a line about one (the
         change log). The error goes up all the same; what was written before the savepoint stands. A connection that
         broke is no such failure: then the commit that follows fails, and says so."""
-        self.execute("SAVEPOINT aside")
+        # Not through execute(): that ends the transaction when the savepoint cannot be set, and the commit after it
+        # would have nothing in it and still say that all is well.
+        self._run("SAVEPOINT aside", ())
         try:
             for sql, params in stmts:
                 self._run(sql.replace("?", "%s"), params)
+            self._run("RELEASE SAVEPOINT aside", ())
         except Exception:
             if not self._c.closed:
                 self._run("ROLLBACK TO SAVEPOINT aside", ())
             raise
-        self._run("RELEASE SAVEPOINT aside", ())
 
     def commit(self):
         if getattr(self._mine, "c", None) is None:
             return                      # nothing was asked of the database since the last close()
         try:
+            if self._c.info.transaction_status == self._psycopg.pq.TransactionStatus.INERROR:
+                # Postgres takes COMMIT for a failed transaction as ROLLBACK, and says nothing.
+                raise RuntimeError("a statement of this transaction failed: nothing of it can be committed")
             self._c.commit()
         except Exception:
             self._abort()
@@ -962,7 +974,28 @@ def _connect():
                     "mounted disk at %s, or set ALLOW_SQLITE_FALLBACK=1 to override." % (e, DB))
             print("WARNING: Turso unavailable — falling back to local SQLite "
                   "(ALLOW_SQLITE_FALLBACK=1 was set):", e)
-    return sqlite3.connect(DB)
+    c = sqlite3.connect(DB)
+    c.create_function("regexp_replace", 4, lambda text, what, by, _all: text and re.sub(what, by, text))   # for _no_photos
+    return c
+
+
+# A photo kept as text inside a record. Photos went there until they had a store of their own, and still do when that
+# store cannot be reached. They are nearly all the weight of the job cards and the crew bank, and most of what reads those
+# lists never looks at one.
+_PHOTO = '"data:image/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]*"'
+
+
+def _no_photos(c):
+    """The column `data` with "data:" in place of every photo inside it, so that the photos stay in the database. What is
+    read this way is to be looked at and never written back. Turso has no such function: from there it comes whole."""
+    if not isinstance(c, (_PgConn, sqlite3.Connection)):
+        return "data"
+    return "regexp_replace(data, '%s', '\"data:\"', 'g')" % _PHOTO
+
+
+def _find(c):
+    """The function that says where one text stands in another, 0 when it does not: each database has its own name for it."""
+    return "strpos" if isinstance(c, _PgConn) else "instr"
 
 
 def _heard_col(c):
@@ -1108,6 +1141,7 @@ def db():
             bustime_store.ensure_schema(c)
         except Exception as e:                       # a missing feature table must not stop a boot
             print("bus-timing schema skipped: %s" % type(e).__name__)
+        _close_tables(c)
         _SCHEMA_OK = True
     return c
 
@@ -1133,7 +1167,7 @@ def _session_secret():
     return _SECRET
 
 
-_R2_PROBE = {"at": 0.0, "ok": None, "err": None, "detail": None}
+_R2_PROBE = {"at": 0.0, "ok": None, "err": None, "detail": None, "read": None}
 
 
 def r2_config_hint():
@@ -1175,7 +1209,7 @@ def r2_probe(ttl=300):
     now = time.time()
     if _R2_PROBE["at"] and now - _R2_PROBE["at"] < ttl:
         return {"configured": True, "ok": _R2_PROBE["ok"], "error": _R2_PROBE["err"],
-                "detail": _R2_PROBE.get("detail")}
+                "detail": _R2_PROBE.get("detail"), "read": _R2_PROBE.get("read")}
     ok, err, detail = False, None, None
     try:
         _r2_client().head_bucket(Bucket=R2_BUCKET)
@@ -1192,8 +1226,18 @@ def r2_probe(ttl=300):
         # actual cause (a missing CA bundle reads very differently from a wrong
         # endpoint); _redact strips anything credential-shaped.
         detail = _redact(e)[:200]
-    _R2_PROBE.update(at=now, ok=ok, err=err, detail=detail)
-    return {"configured": True, "ok": ok, "error": err, "detail": detail}
+    # `ok` is the uploads' own client. Pictures are read by another (photo_store.read), and as long as the bucket's public
+    # address is open, a picture that one cannot have still comes: nothing on any screen would say that it does not work,
+    # until the day the bucket is closed. So it asks for a picture there is not: "not there" is a right answer.
+    try:
+        photo_store.read(R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY, R2_SECRET_KEY, "0" * 32 + ".jpg")
+        read = "ok"
+    except photo_store.NotThere:
+        read = "ok"
+    except photo_store.NoAnswer as e:
+        read = str(e)
+    _R2_PROBE.update(at=now, ok=ok, err=err, detail=detail, read=read)
+    return {"configured": True, "ok": ok, "error": err, "detail": detail, "read": read}
 
 
 def hash_pin(salt, pin):
@@ -1513,8 +1557,9 @@ CREW_ROLES = ("driver", "conductor")
 _SEED_PIN = {uid: pin for uid, _n, _r, pin in SEED_USERS}
 
 
-# `office` is a read-only login: how the drivers and conductors are performing
-# and what passengers said about them, and nothing else. It is deliberately
+# `office` reads how the drivers and conductors are performing and what passengers
+# said about them, and keeps the insurance policies (the owner's answer 3, 15 Dec
+# 2026); it writes nothing else of the business. It is deliberately
 # absent from PII_ROLES below, so the crew records it receives arrive with the
 # phone number, address, licence, documents and salary stripped out — an office
 # clerk comparing ratings has no business holding a driver's Aadhaar.
@@ -1744,6 +1789,20 @@ def user_for_token(token):
     return {"id": row[0], "name": row[1], "role": row[2]}
 
 
+def session_end(token):
+    """Why a session that user_for_token() refused signs nobody in: "time", it has only run its hours; "login", that login
+    was deleted, turned off or given another PIN; None for what never was a session. What a phone kept of pictures goes
+    with the login, and stays for a person who will sign in again (Handler._pictures_out)."""
+    parts = (token or "").split(".")
+    if len(parts) != 3 or not (parts[1].isascii() and parts[1].isdigit()) or not _text_ok(parts[0]):
+        return None
+    c = db()
+    row = c.execute("SELECT salt FROM users WHERE id=? AND id NOT IN "
+                    "(SELECT id FROM disabledlogins)", (parts[0],)).fetchone()
+    c.close()
+    return "time" if row and _secret_eq(parts[2], _token_sig(parts[0], parts[1], row[0])) else "login"
+
+
 def login_id_for(actor_id, key, name, role):
     """The id of the login a request with a key is for: the same request always names the same login.
 
@@ -1839,6 +1898,39 @@ def set_pin(user_id, pin, actor=None):
     return True
 
 
+def pin_is(user_id, pin):
+    """Whether this is the PIN the login has now."""
+    c = db()
+    row = c.execute("SELECT salt,pin_hash FROM users WHERE id=?", (user_id,)).fetchone()
+    c.close()
+    return bool(row) and _secret_eq(hash_pin(row[0], pin), row[1])
+
+
+def change_own_pin(user_id, old, new, actor=None):
+    """A person's own PIN, from the one they use now to a new one. The new salt, or None: `old` is not their PIN.
+
+    It writes only where the salt is still the one `old` was checked against. _lock is per process, so of two changes
+    at once in two containers both could find the old PIN right, and the later one would have replaced a PIN its
+    person had just been told was set. On Postgres the second update waits for the first and then finds no row; what
+    is stored afterwards says whose it was."""
+    with _lock:
+        c = db()
+        row = c.execute("SELECT name,salt,pin_hash FROM users WHERE id=?", (user_id,)).fetchone()
+        if not row or not _secret_eq(hash_pin(row[1], old), row[2]):
+            c.close()
+            return None
+        salt = uuid.uuid4().hex
+        c.execute("UPDATE users SET salt=?, pin_hash=? WHERE id=? AND salt=?", (salt, hash_pin(salt, new), user_id, row[1]))
+        now = c.execute("SELECT salt FROM users WHERE id=?", (user_id,)).fetchone()
+        if not now or now[0] != salt:
+            c.close()
+            return None
+        _log_login(c, actor, user_id, "edit", row[0], pin=True)
+        c.commit()
+        c.close()
+    return salt
+
+
 # ----------------------------- sync helpers --------------------------------
 # Server-side write enforcement (mirrors the client PERMS matrix in app.js so no
 # legitimate flow is denied). Allow-list: a role may push to a store only if listed.
@@ -1852,6 +1944,9 @@ def set_pin(user_id, pin, actor=None):
 # /health reports it (permsOk) for anyone who cannot read a traceback.
 _PIECE_WRITERS = {"owner", "supervisor", "store", "crewmanager"}
 _INCIDENT_WRITERS = {"owner", "supervisor"}
+# Who keeps the insurance policies. v2_perms.assert_insurance_roles holds this to
+# v2_perms.INSURANCE_ROLES and to the store's readers, at import and on /health.
+_INSURANCE_WRITERS = {"owner", "supervisor", "office"}
 WRITE_ROLES = {
     "ledger":        {"owner", "supervisor", "store"},
     "purchases":     {"owner", "supervisor", "store"},
@@ -1881,6 +1976,13 @@ WRITE_ROLES = {
     # it again at import. Its `sent*` fields are the server's alone (claimSend);
     # see _guard_claim (insurance-claim-mail-contract.md §6.2).
     "claims":        _INCIDENT_WRITERS,
+    # What has happened on a claim since the insurer was told: written by whoever
+    # may write the claim, the same set object again (insurance-tracker-contract.md
+    # §3), and append-only -- see insurance_rules.guard_claimnote.
+    "claimnotes":    _INCIDENT_WRITERS,
+    # A policy term per bus and the two per-bus marks (insurance-tracker-contract.md
+    # §3, §6.1). What a record may say is insurance_rules.guard_policy's.
+    "policies":      _INSURANCE_WRITERS,
     # A breakdown is written at the roadside by whoever is dealing with it, which
     # in practice is the supervisor or the owner. The driver reports the symptom
     # through driverreports; this is the record of the failure itself.
@@ -1908,9 +2010,10 @@ WRITE_ROLES = {
     "trips":         {"owner", "supervisor", "driver"},
     "triplog":       {"owner", "supervisor", "driver"},
     # Operational stores every role legitimately writes:
-    # The office login writes two things and only two: its own attendance,
-    # and the usage counters every login writes. No crew record, no rating,
-    # no bus — it is a window, not a desk.
+    # The office login writes its own attendance, the usage counters every login
+    # writes, what was said to a crew member (crewnotes) and the insurance
+    # policies, with the part of the bus and of the garage row a policy needs
+    # (v2_perms.may_write_insurance_part). No crew record, no rating, no bus.
     "attendance":    {"owner", "supervisor", "crewmanager", "office", "store", "mechanic", "driver", "conductor"},
     # Every role records its own daily usage counters; the report is read-only
     # aggregation over them, and nothing here carries business data.
@@ -1934,14 +2037,18 @@ WRITE_ROLES = {
 # Loud at import, in CI and in a test. /health re-asks it per request (perms_ok).
 v2_perms.assert_write_roles_follow(WRITE_ROLES)
 v2_perms.assert_claim_roles(WRITE_ROLES)
+v2_perms.assert_insurance_roles(WRITE_ROLES)
 
 
 def perms_ok():
-    """The two derived equalities, as a boolean for /health (contract 2.5): the
-    write roles of the slip and the piece agree, and so do their read roles."""
+    """The derived equalities, as a boolean for /health (contract 2.5): the write
+    roles of the slip and the piece agree, and so do their read roles; the claim's
+    and its follow-ups' sets are one; so are the policies' (insurance-tracker-
+    contract.md §3)."""
     try:
         v2_perms.assert_write_roles_follow(WRITE_ROLES)
         v2_perms.assert_claim_roles(WRITE_ROLES)
+        v2_perms.assert_insurance_roles(WRITE_ROLES)
     except Exception:
         return False
     # The TABLE, not read_roles(): `components` also carries the mechanic's v1
@@ -2073,9 +2180,12 @@ APPEND_ONLY_FOR_STAFF = ("audits", "fuel", "def")
 FILL_EDITORS = {"fuel": ("crewmanager",), "def": ("crewmanager",)}
 # What somebody is told who corrected a fill that was removed meanwhile (next/screens/profile.js WHY has its words).
 FILL_GONE = "this fill was removed, so the change to it was not saved"
-# What a non-manager may change on a supplier bill after it is entered: marking it
-# paid (togglePaid in app.js). The amount and lines are fixed.
+# What marking a supplier's bill as paid changes, and nothing else does.
 PURCHASE_STAFF_FIELDS = ("paymentStatus", "paidAt", "paidBy")
+# Who marks a supplier's bill as paid, and who puts a bus's own reading right that was typed too high (owner, 22 Dec).
+# v2/caps.js `markPaid` and `correctOdometer` say the same to the app; test_v2_router.js compares them.
+MARK_PAID_ROLES = ("owner", "supervisor")
+ODOMETER_ROLES = ("owner",)
 # Server stamps and bookkeeping that differ on every write and are not content.
 _META = ("updatedAt", "_by", "_byRole", "_org", "_createdBy", "_createdRole")
 # What the server keeps on a record for itself and no device reads: a job card's former crew, which only a
@@ -2086,8 +2196,9 @@ _META = ("updatedAt", "_by", "_byRole", "_org", "_createdBy", "_createdRole")
 # remark and priority with it (review of 18 Dec, F1); bc79b27 refused that write as stale. push() leaves
 # these out when it asks whether the guards changed a payload, and a retry is judged without them, as the
 # device that sent it never had them.
-# And a part's last whole write, where the record is stamped above it (_whole_at).
-_SERVER_ONLY = {"jobcards": ("prevAssignees",), "parts": ("wholeAt",)}
+# And a part's last whole write, where the record is stamped above it (_whole_at); when it was last counted, and the
+# stamp it was made with (_count_by_lines).
+_SERVER_ONLY = {"jobcards": ("prevAssignees",), "parts": ("wholeAt", "countedAt", "madeAt")}
 
 
 # Fields the server stamps from the token or its own clock on the FIRST write, so
@@ -2103,7 +2214,13 @@ _REPLAY_STAMPED = {
     # The claim's server stamps and the whole sent record: a device pushing back a
     # claim it pulled, with any of these missing or different, changed nothing a
     # person typed -- and the sent record is never the device's to change anyway.
-    "claims":     ("toldOtherWayBy", "claimNoBy", "claimNoAt") + claim_mail.SENT_FIELDS,
+    # The close and suggestion histories are the server's alone (insurance-tracker-contract.md §6.3).
+    "claims":     ("toldOtherWayBy", "claimNoBy", "claimNoAt") + claim_mail.SENT_FIELDS
+                  + insurance_rules.CLAIM_REPLAY_EXTRA,
+    # A follow-up's retry after a lost response is ONE note, never "cannot be
+    # changed" (§5.1); a policy's and a mark's who-and-when likewise.
+    "policies":   insurance_rules.REPLAY_STAMPED["policies"],
+    "claimnotes": insurance_rules.REPLAY_STAMPED["claimnotes"],
     "jobcards":   _SERVER_ONLY["jobcards"],
     "parts":      _SERVER_ONLY["parts"],
 }
@@ -2311,7 +2428,10 @@ def _crew_record_for(c, user_id):
     if c is None:
         return None
     departed = None
-    for raw, in c.execute("SELECT data FROM records WHERE store='drivers'").fetchall():
+    # The comparison below is the rule. The SQL only leaves out the records this login's id does not stand in: all of them
+    # with their photos, 6 MB, came for every report, trip or arrival a driver's phone sent.
+    for raw, in c.execute("SELECT data FROM records WHERE store='drivers' AND %s(data, ?)>0" % _find(c),
+                          (json.dumps(user_id),)).fetchall():
         try:
             d = json.loads(raw)
         except Exception:
@@ -2719,11 +2839,18 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
         if data.get("loggedAt") is None and isinstance(old.get("at"), (int, float)) and data.get("at") != old["at"]:
             data["loggedAt"] = old["at"]
 
-    if store == "purchases" and not manager and old:
+    if store == "purchases" and actor["role"] not in MARK_PAID_ROLES:
+        # Paid means money has left the business, so whoever enters the bill does not say it (owner, 22 Dec).
+        if not old:
+            if data.get("paymentStatus") != "pending" or data.get("paidAt") or data.get("paidBy"):
+                data.update(paymentStatus="pending", paidAt=None, paidBy=None)     # a correction: their phone hears it
+            return None
         if data.get("_deleted"):
             return "bills cannot be deleted"
         if not _same_except(old, data, PURCHASE_STAFF_FIELDS):
-            return "a bill cannot be changed after it is entered, only marked paid"
+            return "a bill cannot be changed after it is entered"
+        if not _same_except(old, data, ()):
+            return "only the owner or a supervisor marks a bill as paid"
         return None
 
     if store == "driverreports" and not manager:
@@ -2847,6 +2974,21 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
 
     if store == "claims":
         return _guard_claim(rid, data, actor, old)
+
+    # The insurance tracker's rules are insurance_rules' (contract §6); these lines
+    # only hand them the stored copy, a way to read another record, and the clock.
+    # The reader is _store_row's, so a deleted record reads as nothing.
+    read = (lambda s, i: _store_row(c, s, i)) if c is not None else (lambda s, i: None)
+    if store == "policies":
+        return _guard_policy(rid, data, actor, old, read, c)
+    if store == "claimnotes":
+        return insurance_rules.guard_claimnote(rid, data, actor, old, read, now_ms())
+    if store == "buses":
+        # A PDF on the Insurance paper's photo (§6.4). Before any other bus rule,
+        # and it returns only on a problem: the paper is judged where it changed.
+        why = insurance_rules.paper_pdf_problem(data.get("docs"), old.get("docs"))
+        if why:
+            return why
 
     if store == "incidents":
         # v2 adds damage photos and writes the bus (contract §6.3). Only what v2
@@ -3124,6 +3266,10 @@ def _guard_claim(rid, data, actor, old):
     if data.get("_deleted"):
         if (sent or told) and not old.get("_deleted"):
             return "a sent or told claim is never deleted"
+        # A delete takes the mark off as a reopen does, so it is the owner's too.
+        if (insurance_rules.is_not_claimed(old.get("closed")) and not old.get("_deleted")
+                and not v2_perms.may_mark_not_claimed(actor["role"])):
+            return insurance_rules.ONLY_OWNER_REOPENS
         return None
 
     def keep(fields):
@@ -3171,12 +3317,68 @@ def _guard_claim(rid, data, actor, old):
         data["claimNoAt"] = now_ms()
     else:
         keep(("claimNoBy", "claimNoAt"))
+    # What has happened since the insurer was told: the steps, the close and its
+    # server-written log (insurance-tracker-contract.md §6.3). Last, so it judges
+    # the claim after the sent and told fields above have been put back.
+    return insurance_rules.guard_claim_tracking(data, actor, old, sent or told or told_now, now_ms())
+
+
+# A policy's who-and-when, which a tombstone keeps from the term it retires (see _guard_policy).
+_POLICY_STAMPS = ("enteredBy", "enteredAt", "changedBy", "changedAt")
+
+
+def _guard_policy(rid, data, actor, old, read, c):
+    """`policies` (insurance-tracker-contract.md §6.1): insurance_rules.guard_policy
+    decides, and this adds the one thing that needs the table.
+
+    A correction that moves the expiry is two records -- the new term, naming the
+    old in `correctedFrom`, and a tombstone of the old, naming the new in
+    `correctedTo` -- and each is judged on its own (§5.2). The rule takes the new
+    term's enteredBy from the old one, which it can only read while the old one is
+    live. A device sends the new term first, but nothing on the wire promises that,
+    and the other order quietly named the corrector as the person who entered the
+    policy. So the tombstone keeps the stamps of the term it retires, from the
+    stored copy and never from the body, and a new term finding its predecessor
+    already a tombstone that names it takes them from there: the same record
+    whichever lands first."""
+    now = now_ms()
+    why = insurance_rules.guard_policy(rid, data, actor, old, read, now)
+    if why or data.get("kind") != "policy":
+        return why
+    if data.get("_deleted"):
+        # The rule accepts the tombstone without touching its stamps; a tombstone
+        # whose enteredBy came from a body would lend that name to the next term.
+        for f in _POLICY_STAMPS:
+            if f in old:
+                data[f] = old[f]
+            else:
+                data.pop(f, None)
+        return None
+    # `correctedTo` belongs to a tombstone (§4.1.3). A live term that brings one is a way back written over the
+    # device's own copy of the tombstone, A -> B -> A, and kept, it would read as history on every device.
+    data.pop("correctedTo", None)
+    src = data.get("correctedFrom")
+    if c is None or not src or (old and not old.get("_deleted")):
+        return None
+    row = c.execute("SELECT data FROM records WHERE store='policies' AND id=?", (src,)).fetchone()
+    try:
+        was = json.loads(row[0]) if row else None
+    except Exception:
+        was = None
+    if (isinstance(was, dict) and was.get("_deleted") and was.get("correctedTo") == rid
+            and was.get("enteredBy")):
+        data["enteredBy"], data["enteredAt"] = was["enteredBy"], was.get("enteredAt")
+        # A correction that moved the expiry is a change, by whoever corrected it:
+        # what the rule stamps when it reads the old term live.
+        data["changedBy"], data["changedAt"] = actor["id"], now
     return None
 
 
 def _drop_unsent_claim(c, incident_id, rev):
     """The incident went, so its unsent claim goes with it (UI §13.5). A sent or told
-    claim stays: it is the record of what the company told a third party. Returns rev."""
+    claim stays: it is the record of what the company told a third party. So does one
+    marked not claimed: only the owner takes that mark off, and a supervisor may delete
+    an accident. Returns rev."""
     cid = "cl-" + str(incident_id)
     row = c.execute("SELECT updatedAt,data FROM records WHERE store='claims' AND id=?", (cid,)).fetchone()
     if row is None:
@@ -3185,7 +3387,8 @@ def _drop_unsent_claim(c, incident_id, rev):
         old = json.loads(row[1])
     except Exception:
         return rev
-    if not isinstance(old, dict) or old.get("_deleted") or old.get("sentAt") or old.get("toldOtherWayAt"):
+    if (not isinstance(old, dict) or old.get("_deleted") or old.get("sentAt") or old.get("toldOtherWayAt")
+            or insurance_rules.is_not_claimed(old.get("closed"))):
         return rev
     upd = max(now_ms(), (row[0] or 0) + 1)
     return _upsert_record(c, "claims", cid, {"id": cid, "incidentId": str(incident_id), "_deleted": True,
@@ -3227,8 +3430,8 @@ def _claim_request(body):
 
 
 def _claim_inputs(c, iid, draft):
-    """Every record the claim is built from. No fleet-wide read: one incident, one claim, one bus,
-    one crew record, the settings row (UX §6, "the slowest machine")."""
+    """Every record the claim is built from. No fleet-wide read: one incident, one claim, one bus and its
+    policies, one crew record, the settings row (UX §6, "the slowest machine")."""
     row = c.execute("SELECT data FROM records WHERE store='incidents' AND id=?", (iid,)).fetchone()
     incident, state = None, "missing"
     if row is not None:
@@ -3243,17 +3446,39 @@ def _claim_inputs(c, iid, draft):
     driver = _store_row(c, "drivers", (incident or {}).get("driverId")) if (incident or {}).get("driverId") else None
     garage = _store_row(c, "meta", "garage") or {}
     return {"incident": incident if state == "live" else None, "state": state, "claim": claim,
-            "bus": bus, "driver": driver, "garage": garage}
+            "bus": bus, "driver": driver, "garage": garage, "policies": _bus_policies(c, fields["busId"]) if bus else []}
+
+
+def _bus_policies(c, bus_id):
+    """The live policy records of one bus. LIKE is only a pre-filter (an underscore in a bus id matches any letter),
+    so the record's own busId decides."""
+    out = []
+    for raw, in c.execute("SELECT data FROM records WHERE store='policies' AND id LIKE ?",
+                          ("po-%s-%%" % bus_id,)).fetchall():
+        try:
+            d = json.loads(raw)
+        except Exception:
+            continue
+        if isinstance(d, dict) and not d.get("_deleted") and d.get("busId") == bus_id:
+            out.append(d)
+    return out
 
 
 def _claim_build(inp, draft, me, cfg):
     return claim_mail.build(inp["incident"], inp["claim"], draft, inp["bus"], inp["driver"], inp["garage"],
-                            (me or {}).get("name") or "", now_ms(), company_cc=cfg["cc"])
+                            (me or {}).get("name") or "", now_ms(), company_cc=cfg["cc"], policies=inp["policies"])
 
 
 def _claim_sent_answer(claim):
     return 200, {"ok": True, "sent": True, "already": True, "claim": claim,
                  "sentByName": claim.get("sentByName") or claim.get("sentBy"), "sentAt": claim.get("sentAt")}
+
+
+def _not_claimed(claim):
+    """The stored close when the claim is closed as "not claiming this one" (insurance-tracker-contract.md §4.3),
+    else None. The sheet offers no Send on one, so only a stale sheet asks the routes about it."""
+    closed = (claim or {}).get("closed")
+    return closed if insurance_rules.is_not_claimed(closed) else None
 
 
 def _claim_incident_refusal(inp):
@@ -3308,6 +3533,11 @@ def claim_preview(me, body):
     if refused:
         return refused
     preview, _ = _claim_build(inp, draft, me, cfg)
+    nc = _not_claimed(claim)
+    if nc:
+        # The first stopper: nothing else on the sheet matters until it is reopened (insurance-tracker-contract.md
+        # §2.1). It does not move the digest, so the mail shown is still the mail a reopened claim would send.
+        preview["stoppers"] = [{"code": "not_claimed", "by": nc.get("by"), "at": nc.get("at")}] + preview["stoppers"]
     return 200, dict(head, state="told" if claim.get("toldOtherWayAt") else "draft", **preview)
 
 
@@ -3358,7 +3588,7 @@ def _claim_files(internal):
         try:
             data, mime = claim_mail.load_attachment(
                 it["src"], R2_PUBLIC_URL if _USE_R2 else "", UPLOADS, _UPLOAD_NAME,
-                http_get=CLAIM_HTTP_GET)
+                http_get=CLAIM_HTTP_GET or _claim_photo_get)
         except claim_mail.NotOurs:
             not_ours.append({"key": it["key"], "name": it["name"]})
             continue
@@ -3517,6 +3747,11 @@ def claim_send(me, body):
     refused = _claim_incident_refusal(inp)
     if refused:
         return refused
+    nc = _not_claimed(inp["claim"])
+    if nc:
+        # After "already sent?" and the incident checks, before told_other_way (insurance-tracker-contract.md §2.1).
+        return _claim_refusal("not_claimed", 409, "This claim is closed as not claimed. Reopen it first. Nothing is sent.",
+                              by=nc.get("by"), at=nc.get("at"))
     if inp["claim"].get("toldOtherWayAt"):
         return _claim_refusal("told_other_way", 409, "This claim is recorded as told another way. Nothing is sent.",
                               toldOtherWayAt=inp["claim"]["toldOtherWayAt"])
@@ -3791,8 +4026,9 @@ def _read_secret(env_name, filename):
 REDPRO_INGEST_TOKEN = _read_secret("REDPRO_INGEST_TOKEN", ".redpro_ingest_token")
 _REDPRO_TOKEN_OK = len(REDPRO_INGEST_TOKEN) >= 24
 # The scheduler's token (GitHub Actions, .github/workflows/ai-jobs.yml): it can only START the AI
-# jobs (/ai/reviews, /ai/names, /ai/gate, /ai/core, /ai/reports, /ai/coaching, /ai/digest), never
-# write data, so a leak of it costs at most some Claude calls, which each job caps per day.
+# jobs (/ai/reviews, /ai/names, /ai/gate, /ai/core, /ai/reports, /ai/coaching, /ai/digest,
+# /ai/insurance), never write data, so a leak of it costs at most some Claude calls, which each job
+# caps per day, and an insurance reminder sent to our own numbers when it was due anyway.
 # It also starts bus timing's /bus/tick, which writes only bus timing's own computed tables (bt_*) and
 # sends the daily late report at most once a day to the BUS_REPORT_TO addresses the owner set.
 AI_CRON_TOKEN = os.environ.get("AI_CRON_TOKEN", "").strip()
@@ -4093,7 +4329,7 @@ def _crew_by_phone(c, phone):
 
 def _crew_hits(c, phone):
     hits = []
-    for raw, in c.execute("SELECT data FROM records WHERE store='drivers'").fetchall():
+    for raw, in c.execute("SELECT %s FROM records WHERE store='drivers'" % _no_photos(c)).fetchall():
         try:
             d = json.loads(raw)
         except Exception:
@@ -4208,9 +4444,12 @@ def _ai_day_count(c, bump=0):
     return n
 
 
-def _store_rows(c, store):
+def _store_rows(c, store, where="", args=(), photos=True):
+    """The live records of `store`, {id: record}. `where`, with its `args`, is SQL for which of them to read; without
+    `photos` they come as _no_photos has them."""
     out = {}
-    for rid, raw in c.execute("SELECT id, data FROM records WHERE store=?", (store,)).fetchall():
+    for rid, raw in c.execute("SELECT id, %s FROM records WHERE store=?%s" % (
+            "data" if photos else _no_photos(c), " AND (%s)" % where if where else ""), (store,) + tuple(args)).fetchall():
         try:
             d = json.loads(raw)
         except Exception:
@@ -4229,6 +4468,52 @@ def _store_row(c, store, rid):
     except Exception:                       # as _store_rows: a row that will not load is not a record
         return None
     return d if isinstance(d, dict) and not d.get("_deleted") else None
+
+
+# ---- A job with nothing to do reads next to nothing -------------------------------------------------------------
+# The redPro extension asks the jobs below every ten minutes, and each read its lists whole to find that nothing in them
+# had changed: 100 MB a round, 14 GB a day, of the 250 GB a month the database's plan allows all its apps together. (Read
+# off pg_stat_statements on 23 December 2026: 32 lists and 196,746 rows, round after round.) So a run that finds nothing
+# to do leaves a note of its answer and of what the answer hung on, and while that stands, the next run gives the same
+# answer without reading a list. The notes are in `sys`, which no device is sent, since a container seldom lives as long
+# as ten minutes. They hold counts and never a record.
+_IDLE_MS = 24 * 3600000                 # and after a day a job looks for itself, whatever its note says
+_DEPLOYMENT = os.environ.get("VERCEL_DEPLOYMENT_ID") or _secrets.token_hex(8)     # other code may answer differently
+
+
+def _idle_key(c, stores, *more):
+    """What a job's answer hangs on, as text: how many records each of `stores` holds and the highest rev among them (a
+    record that changes takes a new one, higher than all), `more`, and this deployment. Ask before reading the lists: a
+    change that lands while they are read then makes the next run look, and is not missed."""
+    now = c.execute("SELECT store, COUNT(*), MAX(rev) FROM records WHERE store IN (%s) GROUP BY store"
+                    % ",".join("?" * len(stores)), stores).fetchall()
+    return json.dumps([_DEPLOYMENT, more, sorted(list(r) for r in now)])
+
+
+def _idle_answer(c, job, key):
+    """What `job` answered when it last found nothing to do, if `key` is still what it was then; else None."""
+    row = c.execute("SELECT v FROM sys WHERE k=?", ("idle:" + job,)).fetchone()
+    try:
+        note = json.loads(row[0])
+        return note["answer"] if note["key"] == key and 0 <= now_ms() - note["at"] < _IDLE_MS else None
+    except Exception:                   # no note, or one that cannot be read: the job looks for itself
+        return None
+
+
+def _idle_keep(job, key, answer):
+    """Leave the note. Only for a run that had nothing to do: one that was paused, out of calls for the day or not
+    answered has to look again. A database that takes no writes costs the note, not the answer."""
+    try:
+        with _lock:
+            c = db()
+            try:
+                c.execute("INSERT INTO sys(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                          ("idle:" + job, json.dumps({"key": key, "at": now_ms(), "answer": answer})))
+                c.commit()
+            finally:
+                c.close()
+    except Exception as e:
+        print("the %s job could not note that it had nothing to do: %s" % (job, type(e).__name__))
 
 
 def _save_readings(c, reviews_by_id, readings, model):
@@ -4307,6 +4592,10 @@ def review_ai_tick(call=None):
     with _lock:
         c = db()
         try:
+            seen = _idle_key(c, ("rbreviews", "rbreviewai", "aimeta"))
+            idle = _idle_answer(c, "reviews", seen)
+            if idle:
+                return 200, idle
             reviews = _store_rows(c, "rbreviews")
             readings = _store_rows(c, "rbreviewai")
             meta = _store_rows(c, "aimeta").get("rv-batch")
@@ -4392,6 +4681,7 @@ def review_ai_tick(call=None):
         return 200, out
 
     # 3. A few new reviews: read one chunk now.
+    nothing = not todo and not out["batch"]          # nothing to read, and no batch to come back for
     if todo:
         with _lock:
             c = db()
@@ -4417,6 +4707,8 @@ def review_ai_tick(call=None):
             todo = todo[len(chunk):] if got else todo
     out["pending"] = len(todo)
     out["done"] = sum(1 for r in reviews.values() if review_ai.has_text(r)) - len(todo) - len(in_batch)
+    if nothing:
+        _idle_keep("reviews", seen, out)
     return 200, out
 
 
@@ -4434,10 +4726,14 @@ def names_ai_tick(call=None):
     with _lock:
         c = db()
         try:
+            seen = _idle_key(c, ("rbassign", "rbalias", "rbaliasai", "drivers", "buses", "dutylog"))
+            idle = _idle_answer(c, "names", seen)
+            if idle:
+                return 200, idle
             assign = list(_store_rows(c, "rbassign").values())
             aliases = _store_rows(c, "rbalias")
             answers = _store_rows(c, "rbaliasai")
-            crew = [d for d in _store_rows(c, "drivers").values() if (d.get("status") or "active") == "active"]
+            crew = [d for d in _store_rows(c, "drivers", photos=False).values() if (d.get("status") or "active") == "active"]
             ctx = crew_trace.Context([], [], [], list(_store_rows(c, "buses").values()),
                                      list(_store_rows(c, "dutylog").values()), [], [])
         finally:
@@ -4455,6 +4751,7 @@ def names_ai_tick(call=None):
         todo.append({"pair": pair, "cands": cands, "nights": nights, "eh": eh})
     todo.sort(key=lambda it: -it["nights"])
     out = {"ok": True, "asked": 0, "confirmed": 0, "generic": 0, "suggested": 0}
+    nothing = not todo
     if todo:
         key = "names:%s" % datetime.utcnow().strftime("%Y-%m-%d")
         with _lock:
@@ -4502,6 +4799,8 @@ def names_ai_tick(call=None):
                 c.close()
         todo = todo[len(items):]
     out["pending"] = len(todo)
+    if nothing:
+        _idle_keep("names", seen, out)
     return 200, out
 
 
@@ -4522,6 +4821,10 @@ def gate_ai_tick(call=None):
     with _lock:
         c = db()
         try:
+            seen = _idle_key(c, ("gatechecks", "gateai"))
+            idle = _idle_answer(c, "gate", seen)
+            if idle:
+                return 200, idle
             checks = list(_store_rows(c, "gatechecks").values())
             readings = _store_rows(c, "gateai")
         finally:
@@ -4559,7 +4862,10 @@ def gate_ai_tick(call=None):
                 c.commit()
             finally:
                 c.close()
-        params, keys = gate_ai.params_for(ch, AI_MODEL)
+        try:
+            params, keys = gate_ai.params_for(ch, AI_MODEL)
+        except photo_store.NoAnswer:
+            continue                      # the photo store did not answer: asked again next time
         err = None
         try:
             items = gate_ai.parse_message(call("POST", "/messages", params), keys) if params else {}
@@ -4585,6 +4891,8 @@ def gate_ai_tick(call=None):
         if dup or any(v["verdict"] != "ok" for v in items.values()):
             out["flagged"] += 1
     out["pending"] = max(0, len(todo) - out["checked"])
+    if not todo:
+        _idle_keep("gate", seen, out)
     return 200, out
 
 
@@ -4600,7 +4908,10 @@ def read_bill(actor, photo, call=None):
         return 501, {"error": "AI not configured on server (ANTHROPIC_API_KEY)"}
     if actor.get("role") not in ("owner", "supervisor", "store"):
         return 403, {"error": "forbidden"}
-    image = gate_ai.image_block(photo)
+    try:
+        image = gate_ai.image_block(photo)
+    except photo_store.NoAnswer:
+        return 502, {"error": "the photo store did not answer"}
     if not image or len(photo) > 7_000_000:
         return 400, {"error": "send the bill photo as a link or a JPEG/PNG data URL under 5 MB"}
     key = "bill:%s:%s" % (actor["id"], datetime.utcnow().strftime("%Y-%m-%d"))
@@ -4641,7 +4952,13 @@ def core_ai_tick(call=None):
     with _lock:
         c = db()
         try:
-            jobs = list(_store_rows(c, "jobcards").values())
+            seen = _idle_key(c, ("jobcards", "coreai"))
+            idle = _idle_answer(c, "core", seen)
+            if idle:
+                return 200, idle
+            # core_ai.returns_of is the rule. The SQL leaves out the cards no part was returned on, which is most of them.
+            jobs = list(_store_rows(c, "jobcards", _find(c) + "(replace(data, ?, ''), ?)>0",
+                                    ('"coreReturns": []', '"coreReturns"')).values())
             parts = _store_rows(c, "parts")
             readings = _store_rows(c, "coreai")
         finally:
@@ -4672,7 +4989,10 @@ def core_ai_tick(call=None):
             finally:
                 c.close()
         part = parts.get(cr.get("partId") or "")
-        image = gate_ai.image_block(cr["photo"])
+        try:
+            image = gate_ai.image_block(cr["photo"])
+        except photo_store.NoAnswer:
+            continue                      # the photo store did not answer: asked again next time
         reading, err = None, None
         if image:
             try:
@@ -4702,6 +5022,8 @@ def core_ai_tick(call=None):
         out["checked"] += 1
         out["flagged"] += 1 if rec["flags"] else 0
     out["pending"] = max(0, len(todo) - out["checked"])
+    if not todo:
+        _idle_keep("core", seen, out)
     return 200, out
 
 
@@ -4720,9 +5042,11 @@ def report_ai_tick(call=None):
     with _lock:
         c = db()
         try:
+            seen = _idle_key(c, ("driverreports", "reportai"))
+            idle = _idle_answer(c, "reports", seen)
+            if idle:
+                return 200, idle
             reports = list(_store_rows(c, "driverreports").values())
-            buses = _store_rows(c, "buses")
-            jobs = list(_store_rows(c, "jobcards").values())
             readings = _store_rows(c, "reportai")
         finally:
             c.close()
@@ -4737,6 +5061,17 @@ def report_ai_tick(call=None):
         todo.append(r)
     todo.sort(key=lambda r: -(r.get("at") or 0))
     out = {"ok": True, "drafted": 0, "unsafe": 0}
+    if not todo:
+        out["pending"] = 0
+        _idle_keep("reports", seen, out)
+        return 200, out
+    with _lock:
+        c = db()
+        try:
+            buses = _store_rows(c, "buses")
+            jobs = list(_store_rows(c, "jobcards", photos=False).values())
+        finally:
+            c.close()
     for r in todo[:AI_REPORT_PER_CALL]:
         with _lock:
             c = db()
@@ -4752,7 +5087,10 @@ def report_ai_tick(call=None):
             finally:
                 c.close()
         bus = buses.get(r.get("busId") or "")
-        image = gate_ai.image_block(r.get("photo")) if r.get("photo") else None
+        try:
+            image = gate_ai.image_block(r.get("photo")) if r.get("photo") else None
+        except photo_store.NoAnswer:
+            image = None                  # the photo store did not answer: read by its words alone, as without a photo
         params = report_ai.params_for(r, bus, report_ai.history(bus, jobs, now_ms()), image, AI_MODEL)
         try:
             draft = report_ai.parse_message(call("POST", "/messages", params))
@@ -4792,6 +5130,17 @@ AI_COACH_DAILY_CALLS = int(os.environ.get("AI_COACH_DAILY_CALLS", "400"))
 COACH_DECIDERS = ("owner", "supervisor", "crewmanager")
 
 
+def _gps_between(c, frm, to):
+    """SQL, and its arguments, for the GPS events of [frm, to), out of the hundreds of thousands there are.
+
+    Whoever reads them compares `at` again: that is the rule, and the SQL only leaves out what cannot meet it. It looks at
+    the first `at` in the text of a record, and ingest_gps, the only one who writes these, puts one there: a whole number,
+    of 13 digits from 2001 to 2286, and those compare as text as they do as numbers. A record without one in the server's
+    own spelling is read. `updatedAt` is no help: it is the server's clock, and `at` is the tracker's."""
+    at = '{0}(data, \'"at": \')'.format(_find(c))
+    return "({0}=0 OR substr(data, {0}+6, 13) BETWEEN ? AND ?)".format(at), (str(frm), str(to - 1))
+
+
 def coach_ai_tick(call=None):
     """Draft this week's note for crew who have something in last week's facts, a few per call."""
     if not ANTHROPIC_API_KEY and call is None:
@@ -4801,13 +5150,19 @@ def coach_ai_tick(call=None):
     with _lock:
         c = db()
         try:
+            during, args = _gps_between(c, frm, to)
+            seen = _idle_key(c, _CREW_RV_STORES + ("drivers", "coachai", "incidents", "driverreports"), week, list(c.execute(
+                "SELECT COUNT(*), MAX(rev) FROM records WHERE store='gpsevents' AND " + during, args).fetchone()))
+            idle = _idle_answer(c, "coaching", seen)
+            if idle:
+                return 200, idle
             ix, ctx = _crew_review_index(c)
-            crew = [d for d in _store_rows(c, "drivers").values() if (d.get("status") or "active") == "active"]
-            notes = _store_rows(c, "coachai")
+            crew = [d for d in _store_rows(c, "drivers", photos=False).values() if (d.get("status") or "active") == "active"]
+            notes = _store_rows(c, "coachai", "id LIKE ?", ("co-%s-%%" % week,))
             incidents = list(_store_rows(c, "incidents").values())
-            gps = [e for e in _store_rows(c, "gpsevents").values() if frm <= (e.get("at") or 0) < to]
-            gates = list(_store_rows(c, "gatechecks").values())
-            reports = list(_store_rows(c, "driverreports").values())
+            gps = [e for e in _store_rows(c, "gpsevents", during, args).values() if frm <= (e.get("at") or 0) < to]
+            gates = list(_store_rows(c, "gatechecks", photos=False).values())
+            reports = list(_store_rows(c, "driverreports", photos=False).values())
         finally:
             c.close()
     todo, quiet = [], 0
@@ -4855,6 +5210,8 @@ def coach_ai_tick(call=None):
         out["drafted"] += 1
     out["pending"] = max(0, len(todo) - out["drafted"])
     out["nothingToSay"] = quiet
+    if not todo:
+        _idle_keep("coaching", seen, out)
     return 200, out
 
 
@@ -4936,7 +5293,7 @@ def agent_crew():
     with _lock:
         c = db()
         try:
-            crew = _store_rows(c, "drivers")
+            crew = _store_rows(c, "drivers", photos=False)
             buses = _store_rows(c, "buses")
         finally:
             c.close()
@@ -4969,7 +5326,7 @@ def agent_coaching(approved_since):
     with _lock:
         c = db()
         try:
-            notes = _store_rows(c, "coachai")
+            notes = _store_rows(c, "coachai", _find(c) + "(data, ?)>0", ('"approved"',))     # the rule is below
         finally:
             c.close()
     out = []
@@ -5093,7 +5450,7 @@ def _advisor_records(extra=()):
     with _lock:
         c = db()
         try:
-            stores = {st: _store_rows(c, st) for st in tuple(_ADV_STORES) + tuple(extra)}
+            stores = {st: _store_rows(c, st, photos=False) for st in tuple(_ADV_STORES) + tuple(extra)}
             _ix, ctx = _crew_review_index(c)
             if _ADV_RV_MEMO["key"] != _CREW_RV_MEMO["key"]:
                 ai = _store_rows(c, "rbreviewai")
@@ -5160,9 +5517,15 @@ def digest_tick(force=False, biz="Mahalaxmi Travels", call=None, now=None):
     week, frm, to = coach_ai.week_of(now)
     if not force and now < to + DIGEST_HOUR_IST * 3600000:
         return 200, {"ok": True, "week": week, "written": False, "why": "not Monday 07:00 yet"}
-    R = _advisor_records(extra=("digest", "reportai", "coreai"))
-    if ("dg-" + week) in R.raw["digest"] and not force:
+    with _lock:
+        c = db()
+        try:
+            written = _store_row(c, "digest", "dg-" + week) is not None
+        finally:
+            c.close()
+    if written and not force:
         return 200, {"ok": True, "week": week, "written": False, "why": "already written"}
+    R = _advisor_records(extra=("reportai", "coreai"))
     # The 7 days before it is written: on Monday 07:00 that is last week; a mid-week "Write now" is
     # the past 7 days. (Every tool counts back from now, so the two never disagree.)
     since, to = now - 7 * 86400000, now
@@ -5233,8 +5596,146 @@ def may_write(role, store):
 def _qty(v):
     try:
         return float(v) if v is not None else 0.0
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0.0
+
+
+# --- A PART'S COUNT, BY ITS STOCK LINES (contract 4.4 `parts`; docs/v2/plan/saathi-next-small-rules-ui.md 6.1) ---
+# A phone that says `"lines": 1` beside a part or a stock line has its counts go by its lines. A line moves its part once,
+# as it is stored, and the number on the part is not read: of two storekeepers who each took two off a shelf of ten, both
+# sent 8, and one of the issues was lost.
+
+def _goes_by_lines(r):
+    return isinstance(r, dict) and r.get("store") in ("parts", "ledger") and r.get("lines") == 1
+
+
+def _number(v):
+    """`v` as a number that can be counted with, or None: text that is none, true and false, and what is out of all measure."""
+    if isinstance(v, str):
+        try:
+            v = float(v)
+        except ValueError:
+            return None
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and -1e15 < v < 1e15 else None
+
+
+def _line_says(line, stamp):
+    """What a stock line says of its part: (part, when, what it adds, the shelf count it stands for or None), or None.
+
+    When is its own `at`. A line is written once, so its record's stamp is the same moment by the clock the last pull put
+    right; where the two are further apart than a phone's clock is let be, that one is taken. A PC with a flat battery
+    says 2010, and nothing handed out on it would ever be later than a shelf count."""
+    pid, at, n, counted = line.get("partId"), _number(line.get("at")), _number(line.get("qty")), _number(line.get("counted"))
+    if not isinstance(pid, str) or at is None or at <= 0 or line.get("_deleted"):
+        return None
+    if abs(at - stamp) > MAX_FUTURE_SKEW_MS:
+        at = stamp
+    if counted is not None and counted >= 0:
+        return pid, at, 0, counted
+    if n is None or n <= 0 or line.get("type") not in ("in", "out"):
+        return None
+    return pid, at, n if line["type"] == "in" else -n, None
+
+
+def _in_first_count(part, line, stamp, actor):
+    """Whether a line moves nothing because the part, made on this phone, came with it in its count.
+
+    The part is sent whole the first time, its lines in it. One of them can still come after it: from a second tab, or
+    because /v2/ saves the lines of a delivery one by one after the part (store.js saveReceive), and a push can go in
+    between. It was then saved before the part was, or is what the part came in with."""
+    made = part.get("madeAt")
+    if not _whole(made) or part.get("_createdBy") != actor["id"]:
+        return False
+    return stamp <= made or (line.get("type") == "in" and line["at"] <= made and stamp <= made + 60000)
+
+
+def _count_by_lines(c, fresh, actor):
+    """The counts the stock lines this push has just stored come to. `fresh`: [(line, stamp)].
+
+    Returns two: {part: {"before", "now", "stamp"}} for every part here that they move, `now` being the part as it is to
+    stand; and {part: when} for a part that is not here and is counted, to go on it when it is stored.
+
+    A shelf count (`counted`) is a number and a time. It sets the count to that number and whatever the book has of the
+    part after that time, whichever came first; the time stays on the part, and what is from before it moves nothing."""
+    says = {}
+    for line, stamp in fresh:
+        said = _line_says(line, stamp)
+        if said:
+            says.setdefault(said[0], []).append((said, line, stamp))
+    parts, ids = {}, sorted(says)
+    for i in range(0, len(ids), 90):
+        some = ids[i:i + 90]
+        for pid, text, at in c.execute("SELECT id,data,updatedAt FROM records WHERE store='parts' AND id IN (%s)"
+                                       % ",".join("?" * len(some)), tuple(some)).fetchall():
+            try:
+                part = json.loads(text)
+            except Exception:
+                part = None
+            if isinstance(part, dict) and not part.get("_deleted"):
+                parts[pid] = (part, at or 0)
+    since = lambda pid: (_number(parts[pid][0].get("countedAt")) or 0) if pid in parts else 0
+    newest = {pid: max([m[1] for m, _, _ in said if m[3] is not None and m[1] > since(pid)] or [0]) for pid, said in says.items()}
+    first = {pid: at for pid, at in newest.items() if at and pid not in parts}
+    counts = {pid: at for pid, at in newest.items() if at and pid in parts}
+    book = {}
+    if counts:
+        # A line is stamped within MAX_FUTURE_SKEW_MS of its time (_line_says), so none that is later is left out.
+        for text, stamp in c.execute("SELECT data,updatedAt FROM records WHERE store='ledger' AND updatedAt>?",
+                                     (int(min(counts.values())) - MAX_FUTURE_SKEW_MS - 1,)).fetchall():
+            try:
+                said = _line_says(json.loads(text), stamp or 0)
+            except Exception:
+                said = None
+            if said and said[0] in counts:
+                book.setdefault(said[0], []).append(said)
+    moved = {}
+    for pid in ids:
+        if pid not in parts:
+            continue
+        part, stamp = parts[pid]
+        now = dict(part)
+        if pid in counts:
+            here = book.get(pid, [])
+            at, n = max((m[1], m[3]) for m in here + [x[0] for x in says[pid]] if m[3] is not None)
+            n += sum(m[2] for m in here if m[1] > at)
+            now["countedAt"] = at
+        else:
+            n = (_number(part.get("qty")) or 0) + sum(m[2] for m, line, upd in says[pid]
+                                                      if m[1] > since(pid) and not _in_first_count(part, line, upd, actor))
+        n = round(n, 6)
+        n = int(n) if n == int(n) else n
+        if n != (_number(part.get("qty")) or 0):
+            now["qty"] = n
+        if now != part:
+            now.pop("wholeAt", None)        # a whole count of an older phone from before these lines is `stale`
+            moved[pid] = {"before": part, "now": now, "stamp": stamp, "moved": True}
+    return moved, first
+
+
+_COUNTS = object()                          # where in a push the counts are worked out: after its lines, before its parts
+
+
+def _put_count(c, pid, m, actor, rev, lines, counted):
+    """Store a part as its lines have left it, where the push brought no newer copy of it; the new rev. Above the stamp
+    of the copy the phone sent when that copy has another number, so that the phone takes this one with its next pull."""
+    upd = m.get("sent") or 0
+    if m.get("off") or upd <= m["stamp"]:
+        upd = max(upd, now_ms(), m["stamp"]) + 1
+    data = dict(m["now"], updatedAt=upd)
+    if m["moved"]:
+        data.update({"_by": actor["id"], "_byRole": actor["role"], "_org": "mahalaxmi"})
+        _count_moved(pid, m, counted)
+        _log_change(lines, "parts", pid, m["before"], data, actor)
+    else:
+        data["wholeAt"] = _whole_at(m["before"], m["stamp"])        # nothing is said of the count
+    return _upsert_record(c, "parts", pid, data, upd, rev)
+
+
+def _count_moved(pid, m, counted):
+    """Note a count that lines moved, for `stockmoves`."""
+    was, now_q = _qty(m["before"].get("qty")), _qty(m["now"].get("qty"))
+    if was != now_q:
+        counted.append((pid, was, now_q))
 
 
 def _as_list(v):
@@ -5302,10 +5803,10 @@ def _merge_parts_used(old_lines, new_lines):
 # fix, and it changes the ordering condition not at all.
 #
 # Transcribed from contract §4.4. Nothing here is invented, and `parts.qty` is
-# deliberately absent: two storekeepers can both decrement it offline, the server
-# cannot tell a correction from a second issue, and `03 §5.5` says `ledger` and
-# `stockmoves` "exist to expose this, not prevent it". v2 does not fix that and
-# must not look as though it has.
+# deliberately absent: two storekeepers can both decrement it offline, and nothing
+# in the part says which of two numbers is right. Its stock lines do, from a phone
+# that says so (_count_by_lines). From any other the last write wins, and `ledger`
+# and `stockmoves` "exist to expose this, not prevent it" (`03 §5.5`).
 
 # Arrays unioned by element key, newest copy winning on a collision. `None` means
 # the element IS its own key (a URL string, a history entry).
@@ -5330,8 +5831,10 @@ _MERGE_UNION_BY = {
 # newer truth — which is a domain rule, so it needs no clock. This is the
 # clock-independence proof: the merge is right even when the newer write carries
 # the smaller number. The one exception is somebody correcting a reading they can
-# see: push() lets the owner or a supervisor whose base is the stored stamp put
-# this, and the readings below, down (server-bugs report, W2).
+# see: push() lets the owner whose base is the stored stamp put this down, and the
+# owner or a supervisor the readings below (server-bugs report, W2; a bus's own is
+# the owner's alone since 22 Dec, and _odo_fix_refusal is how the owner's sheet
+# says it).
 _MERGE_MAX = {"buses": ("odometer", "odometerAt", "lastServiceOdo")}
 # Written by exactly one role each (completeAt is the mechanic's, DECISIONS.md
 # §6), so "non-null wins, then larger" decides them without knowing intent.
@@ -5353,10 +5856,14 @@ _MERGE_REFUSE = {
     "buses":      ("regNo", "company", "model", "chassis", "engine"),
     "drivers":    ("busId", "driverSlot"),
     "components": ("state",),
+    # Two people saving one term for one bus write one id; what they typed off the
+    # paper is theirs to disagree on (insurance-tracker-contract.md §5.3).
+    "policies":   insurance_rules.MERGE_REFUSE_POLICIES,
 }
 # Server stamps, the redaction marker and the delete flag. Carrying `_deleted`
 # over from the stored copy would make un-deleting a record impossible.
-_MERGE_NEVER_CARRY = frozenset(_META) | {"_redacted", "_deleted"}
+# And `sameAs`, which says of a deleted supplier that it was folded (_same_supplier): one brought back is no fold.
+_MERGE_NEVER_CARRY = frozenset(_META) | {"_redacted", "_deleted", "sameAs"}
 # The stores a merge rule applies to at all. Deliberately absent: `parts` (see
 # above); `ledger`, `crewnotes`, `dutylog`, `stockmoves`, `triplog`, which are
 # append-only and so have no conflict to resolve; `nightlist`, which is ordered
@@ -5364,12 +5871,42 @@ _MERGE_NEVER_CARRY = frozenset(_META) | {"_redacted", "_deleted"}
 # a person's write clears the AI's `auto`/`reason`/`evidence` and `history` is
 # server-accumulated — is already enforced in `_guard_rbalias`, and where a
 # carry-over would undo that clearing; and every store no client pushes.
+# `claimnotes` is append-only, as `crewnotes`, so it is not here either.
 _MERGE_STORES = frozenset({
     "jobcards", "audits", "fuel", "def", "attendance", "purchases", "buses",
     "drivers", "meta", "users", "trips", "components", "gatechecks",
     "driverreports", "incidents", "breakdowns", "vendors", "gatepasses",
-    "routes", "usage", "claims",
+    "routes", "usage", "claims", "policies",
 })
+
+
+# THE OWNER PUTS A BUS'S READING RIGHT (contract 4.4, `buses`; the owner's answer of 22 Dec). The record then carries
+# `odoFix`: { was, svcWas, at }, the reading and the last service that were wrong, and when. A phone out of signal, or
+# one that had yet to hear of a fill, sends it on an old copy, where a lower reading is never the newer truth; `was` is
+# what says that the number put down is still the one its person looked at.
+def _odo_fix_refusal(stored, data, actor):
+    """Why a write that names `odoFix` is not taken, or None: the three readings then stand as they were sent."""
+    if actor["role"] not in ODOMETER_ROLES:
+        return "only the owner corrects the odometer of a bus"
+    fix = data.get("odoFix")
+    was = fix.get("was") if isinstance(fix, dict) else None
+    if was is None or was != stored.get("odometer"):
+        return "the reading of this bus changed after it was opened"
+    return None
+
+
+def _wrong_again(stored, data):
+    """The stored readings to keep, on a write that does not say what it changed and brings a corrected number again.
+
+    The oldest app sends a bus whole, as it last read it. The larger reading wins there, so the first fill logged on
+    such a phone would have put the wrong number back for everybody."""
+    fix, keep = stored.get("odoFix") if isinstance(stored, dict) else None, {}
+    if isinstance(fix, dict) and not data.get("_deleted"):
+        if fix.get("was") is not None and data.get("odometer") == fix["was"]:
+            keep.update({f: stored.get(f) for f in ("odometer", "odometerAt")})
+        if fix.get("svcWas") is not None and data.get("lastServiceOdo") == fix["svcWas"]:
+            keep["lastServiceOdo"] = stored.get("lastServiceOdo")
+    return keep
 
 
 def _elem_key(el, fields):
@@ -5445,6 +5982,87 @@ def _union_papers(old_list, new_list, fields=("type", "number")):
 _MERGE_UNION_FN = {("buses", "docs"): _union_papers}
 
 
+# A STOP TAKEN OFF A ROUTE STAYS OFF (22 Dec). _union_by keeps every stored stop the incoming list does not have, so a
+# removal, which was only the shorter list, came back with the answer to it. A route therefore keeps the names of the
+# stops taken off, `stopsRemoved`: [{id, removedAt, removedBy}], a list that only grows. Not a mark on the stop itself,
+# as a bus's paper has (_union_papers): the old app would show such a stop, and note the bus's arrivals at it. And no
+# counter: the id of a stop is made once and never used again. The old app's own removal is still the shorter list,
+# which nothing tells from a phone that has not heard of the stop, so that one comes back as it always has; but for the
+# last one, which takes the route with it: a route is deleted no other way, so the stops on the deleted one are off.
+def _stops_off(route):
+    """The stops taken off a route, id -> mark."""
+    out = {}
+    for m in _as_list(route.get("stopsRemoved")):
+        if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]:
+            out[m["id"]] = m
+    return out
+
+
+def _stop_id(s):
+    return s["id"] if isinstance(s, dict) and isinstance(s.get("id"), str) else None
+
+
+def _without(stops, off):
+    return [s for s in _as_list(stops) if _stop_id(s) not in off]
+
+
+def _route_stops(data, stored, upd, stamp, clamped, actor):
+    """A route as sent, made to hold what was taken off it, here or on the phone. True when what stands in `data` now has
+    to be stored above both stamps, whichever is the older.
+
+    An older copy that says something new of the stops, one taken off or one added, gets just that onto the stored
+    route: the rest of it is older than what stands here. One that says nothing new is judged by its stamp as before."""
+    off, new = _stops_off(stored), _stops_off(data)
+    if data.get("_deleted"):
+        for s in _as_list(data.get("stops")):
+            if _stop_id(s):
+                new.setdefault(s["id"], {})
+    said = [i for i in new if i not in off]
+    for i in said:
+        at = new[i].get("removedAt")
+        off[i] = {"id": i, "removedAt": at if isinstance(at, int) and not isinstance(at, bool) else upd, "removedBy": actor["id"]}
+    data.pop("stopsRemoved", None)
+    if off:
+        data["stopsRemoved"] = list(off.values())
+    older, gone = upd <= stamp, bool(stored.get("_deleted"))
+    have, sent = _without(stored.get("stops"), off), _without(data.get("stops"), off)
+    dropped = len(sent) < len(_as_list(data.get("stops")))
+    unseen = clamped or upd >= stamp        # that phone takes the stored route from no pull, unless it is stored again
+    known = {_stop_id(s) for s in have}
+    added = [s for s in sent if _stop_id(s) and _stop_id(s) not in known]
+
+    def stands(stops):                      # the stored route with these stops, by whoever sent this
+        keep = {k: data[k] for k in _META if k in data}
+        data.clear()
+        data.update(json.loads(json.dumps(stored)), **keep)
+        data["stops"] = stops
+        if off:
+            data["stopsRemoved"] = list(off.values())
+        data.pop("_deleted", None)
+        if not stops:
+            data["_deleted"] = True
+        return True
+
+    if data.get("_deleted"):
+        # Its last stop was taken off, as far as that phone knew. What others added since stays, and the route with it.
+        if gone or not new:
+            return False
+        if have:
+            return stands(have) and (bool(said) or unseen)
+        return bool(said) and older
+    if older and added and (off or not gone):
+        return stands(have + added)
+    if older and said and not gone:
+        return stands(have)
+    if dropped and not sent and not have:   # nothing is left of it, nor of the route
+        return stands([]) and (bool(said) or unseen)
+    if dropped and not sent and older:      # nothing is left of it
+        return stands(have) and unseen
+    if dropped:
+        data["stops"] = sent
+    return dropped and unseen
+
+
 def _merge_usage(old, data):
     """A usage row's counters, merged per key.
 
@@ -5499,10 +6117,19 @@ def _merge_stale_fields(store, data, old):
         return
     if data.get("_deleted"):
         return                       # a delete is not a partial write to merge into
+    if store == "policies" and old.get("_deleted"):
+        # A policy term written again at the id of its own tombstone -- a correction taken back, A -> B -> A -- is a
+        # whole new write, and there is nothing live to merge it with. The tombstone is the device's old copy plus
+        # `_deleted` and `correctedTo` (v2/db.js softDel), and carrying from it put `correctedTo` back on a live term,
+        # which is what marks a term as history. What a revived term does keep from before, its enteredBy and
+        # enteredAt, _guard_policy has already decided.
+        return
     for field, fields in (_MERGE_UNION_BY.get(store) or {}).items():
         if isinstance(old.get(field), list) or isinstance(data.get(field), list):
             union = _MERGE_UNION_FN.get((store, field), _union_by)
             data[field] = union(old.get(field), data.get(field), fields)
+    if store == "routes" and data.get("stopsRemoved"):
+        data["stops"] = _without(data.get("stops"), _stops_off(data))
     if store == "jobcards":
         # Two devices each holding 3 bill photos would union to 6, and the next
         # write of that card would then be refused for carrying more than 4 -- a
@@ -5553,7 +6180,7 @@ def _merge_stale_fields(store, data, old):
 # for (v2/db.js R_FIELDS). A pair on any other record is not read, as on bc79b27: no client measures `touched`
 # for it, and an empty list from one would put every field of the record back.
 _PAIRED_STORES = frozenset({"jobcards", "buses", "drivers", "components", "gatechecks",
-                            "breakdowns", "vendors", "purchases", "fuel", "def"})
+                            "breakdowns", "vendors", "purchases", "policies", "claims", "meta", "fuel", "def"})
 # What the paired path never puts back: the server's own stamps, the redaction mark and the delete flag, which
 # keep their own handling, and the record's own key, which push() has already matched to the id it authorised.
 # _SERVER_ONLY's fields are left out beside these: their guard works them out again on every write.
@@ -5638,10 +6265,26 @@ def _hear(heard, who, said, stamp, as_sent):
     return heard[-_HEARD_KEEP:]
 
 
-def _as_it_sent(heard, who, said, stamp):
-    """Whether the record still stands as this phone itself last sent it: its last word there, answered or not."""
+def _as_it_sent(heard, who, said, stamp, exact=True):
+    """Whether the record still stands as this phone itself last sent it: its last word there, answered or not. Not
+    `exact`: as it left it, whatever a guard put right in what it sent."""
     pages = [who + "/" + page for page, _ in said["over"] + [said["id"]]]
-    return any(h[0] in pages and h[2] == stamp and h[3] for h in heard)
+    return any(h[0] in pages and h[2] == stamp and (h[3] or not exact) for h in heard)
+
+
+def _retired_unseen(stored, base, upd, row, said, heard, actor):
+    """Whether this is an edit of a policy term from a copy of before somebody corrected its last day away.
+
+    A term's id holds its last day, so a correction of the day is a new term and a tombstone of this one, which names it.
+    Written over the tombstone, the edit put the wrong term back beside the right one, and what was typed on it, a
+    premium, was nowhere to be seen on the policy. Nobody is asked which is right: it is refused as stale, and the phone
+    says that somebody changed the policy first. A correction taken back, the day it had after all, is written by
+    somebody who has the tombstone, their own or pulled."""
+    if not isinstance(stored, dict) or not stored.get("_deleted") or not stored.get("correctedTo"):
+        return False
+    if said and _as_it_sent(heard, actor["id"], said, row[0], exact=False):
+        return False
+    return base < (row[0] or 0) if isinstance(base, int) and not isinstance(base, bool) else upd <= (row[0] or 0)
 
 
 def _note_heard(c, store, rid, heard):
@@ -5695,6 +6338,38 @@ def _keep_untouched(store, data, stored, touched, actor):
                 data[k] = None
                 cleared.append(k)
     return cleared
+
+
+def _papers_said(r):
+    """Which of a bus's papers a push says it changed: {(type, number)}, or None when it does not say. Contract 4.7.
+
+    `papers` is [[type, number], ...] beside `touched` (v2/db.js _papersNamed). Anything else, and a phone from before
+    it, says nothing, and the list is joined as it was: every paper that comes in wins (_union_papers)."""
+    said = r.get("papers")
+    if not isinstance(said, list) or not all(isinstance(p, list) and len(p) == 2 for p in said):
+        return None
+    return {_elem_key({"type": p[0], "number": p[1]}, ("type", "number")) for p in said}
+
+
+def _keep_papers(data, stored, named):
+    """The papers of a bus this push did not name are the stored ones again, before the guards and the merge.
+
+    `docs` is one field and holds every paper of the bus, so _keep_untouched can only take it or leave it, and two people
+    who put two different papers right undid each other: the later push carried its old copy of the other's paper, and
+    that one won for being the one coming in. Where several papers share a type and a number, as two with none do, all
+    the stored ones stand for all of them. A paper the row does not have stays as sent; one left out of the list is
+    brought back by the merge, as before."""
+    fields, kept, there, met = ("type", "number"), [], {}, set()
+    for el in _as_list(stored.get("docs")):
+        there.setdefault(_elem_key(el, fields), []).append(el)
+    for el in _as_list(data.get("docs")):
+        k = _elem_key(el, fields)
+        if k in named or k not in there:
+            kept.append(el)
+        elif k not in met:
+            met.add(k)
+            kept.extend(there[k])
+    data["docs"] = kept
 
 
 def _decided_unseen(stored, data, seen, actor):
@@ -5786,7 +6461,51 @@ def _sent_again(store, data, stored, seen, actor):
     return store in _FILLED_IN and _same_except(stored, data, _FILLED_IN[store])
 
 
-def _log_stock_moves(c, moves, ledger_rows, actor, rev):
+# THE SAME NEW SUPPLIER TYPED ON TWO PHONES (contract 4.4, `vendors`). Neither had heard of the other's, so each made a
+# record, and the bills of one shop stood under two. The second to arrive is folded: stored as deleted, `sameAs` the
+# first, and what only it says of the shop goes to the first. Its bills keep its id; the app finds the shop by the name.
+_FOLD_FILLS = ("phone", "gstin", "city", "notes")
+
+
+def _supplier_name(d):
+    """A supplier's name as the app compares two (sameName in next/screens/counter.js)."""
+    name = d.get("name") if isinstance(d, dict) else None
+    return " ".join(name.split()).lower() if isinstance(name, str) else ""
+
+
+def _same_supplier(c, rid, data, existing):
+    """(id, record, stamp) of the live supplier this new one is, or None. New: not here, or here as folded. Suppliers
+    that are both here already stay as they are, and so does one from the supplier list, which has an id of its own."""
+    name = _supplier_name(data)
+    if (not name or data.get("_deleted") or data.get("extId")
+            or existing is not None and not (existing.get("_deleted") and existing.get("sameAs"))):
+        return None
+    found = []
+    for vid, text, at in c.execute("SELECT id,data,updatedAt FROM records WHERE store='vendors'").fetchall():
+        try:
+            v = json.loads(text)
+        except Exception:
+            continue
+        if vid != rid and isinstance(v, dict) and not v.get("_deleted") and _supplier_name(v) == name:
+            made = v.get("createdAt")
+            found.append((made if _whole(made) else 0, vid, v, at))
+    return min(found, key=lambda f: f[:2])[1:] if found else None      # the oldest, where there were two before this
+
+
+def _fill_supplier(c, first, data, actor, rev, lines):
+    """What the first of two same suppliers lacks, from the second. The rev handed out last."""
+    vid, was, at = first
+    blank = lambda v: v is None or isinstance(v, str) and not v.strip()
+    more = {f: data[f] for f in _FOLD_FILLS if blank(was.get(f)) and not blank(data.get(f))}
+    if not more:
+        return rev
+    now = dict(was, _by=actor["id"], _byRole=actor["role"], **more)
+    _log_change(lines, "vendors", vid, was, now, actor)
+    upd = max(now_ms(), (at or 0) + 1)
+    return _upsert_record(c, "vendors", vid, dict(now, updatedAt=upd), upd, rev)
+
+
+def _log_stock_moves(c, moves, ledger_rows, actor, rev, counted=()):
     """Append an immutable record of each quantity change in one push.
 
     The store role can legitimately edit `parts`, so this is not about refusing
@@ -5796,6 +6515,8 @@ def _log_stock_moves(c, moves, ledger_rows, actor, rev):
     count. It used to be enough that any ledger record for the part appeared in
     the request — one that was refused or never saved counted, and a one-unit
     issue excused a ten-unit drop.
+
+    `counted` are the counts worked out here from the lines themselves (_count_by_lines), which account for all of it.
 
     Each row gets a random id. The id was part + millisecond, so two moves of one
     part in the same millisecond overwrote each other and the larger one vanished.
@@ -5808,8 +6529,8 @@ def _log_stock_moves(c, moves, ledger_rows, actor, rev):
     total = {}
     for pid, was, now_q in moves:
         total[pid] = total.get(pid, 0.0) + (now_q - was)
-    for pid, was, now_q in moves:
-        justified = pid in net and abs(net[pid] - total[pid]) < 1e-9
+    for pid, was, now_q, justified in ([m + (m[0] in net and abs(net[m[0]] - total[m[0]]) < 1e-9,) for m in moves]
+                                       + [m + (True,) for m in counted]):
         mid = "sm-" + uuid.uuid4().hex
         rev = _upsert_record(c, "stockmoves", mid, {
             "id": mid, "partId": pid,
@@ -5846,7 +6567,8 @@ def _other_live_crew(c, uid, rid):
 
     Read on the writer's connection, so a record written earlier in the same push counts; `rid`'s own
     stored copy does not, as the write being judged replaces it."""
-    for raw, in c.execute("SELECT data FROM records WHERE store='drivers' AND id<>?", (rid or "",)).fetchall():
+    for raw, in c.execute("SELECT data FROM records WHERE store='drivers' AND id<>? AND %s(data, ?)>0" % _find(c),
+                          (rid or "", json.dumps(uid))).fetchall():          # as _crew_record_for: the rule is below
         try:
             d = json.loads(raw)
         except Exception:
@@ -5898,7 +6620,7 @@ def rebuild_disabled_logins():
     with _lock:
         c = db()
         want, keep = set(), set()
-        for raw, in c.execute("SELECT data FROM records WHERE store='drivers'").fetchall():
+        for raw, in c.execute("SELECT %s FROM records WHERE store='drivers'" % _no_photos(c)).fetchall():
             try:
                 d = json.loads(raw)
             except Exception:
@@ -6043,19 +6765,26 @@ def _shape_problem(r):
 CHANGELOG_SKIP = frozenset({"usage"}) | frozenset(SERVER_INGEST_ONLY)
 # Stores that are a log already: a new check-in, seat, stock entry, stop, gate check or bus on tonight's list says who
 # wrote it and when, and nothing stood there before. A hundred check-ins a day would bury the changes. A change or
-# removal of one is logged (a gate check's once it has been sent, see _cl_filling).
-CHANGELOG_NO_ADD = frozenset({"attendance", "dutylog", "nightlist", "gatechecks", "ledger", "triplog"})
+# removal of one is logged (a gate check's once it has been sent, see _cl_filling). And a login: the request that makes
+# it has its own line (_log_login), and the apps send its record besides.
+CHANGELOG_NO_ADD = frozenset({"attendance", "dutylog", "nightlist", "gatechecks", "ledger", "triplog", "users"})
 CHANGELOG_DAYS = int(os.environ.get("CHANGELOG_DAYS", "365"))
 # Kept with no time limit, as the fills themselves are: a corrected figure can be questioned long afterwards.
 CHANGELOG_FOREVER = ("fuel", "def")
 CHANGELOG_SWEEP = 5000                   # how many lines past their time one read removes
-_CL_SKIP_KEYS = frozenset({"updatedAt", "rev", "id"}) | frozenset(k for ks in _SERVER_ONLY.values() for k in ks)
+# No app writes a PIN into a record. If somebody does it by hand, the log does not repeat it.
+# Nor what the server itself writes beside a policy: who entered it and when is the line, and `numberKey` its number again.
+# `odoFix` says again what the line's own readings say, and `stopsRemoved` what the shorter list of stops does.
+_CL_SKIP_KEYS = (frozenset({"updatedAt", "rev", "id", "pin", "salt", "pin_hash", "token", "odoFix", "stopsRemoved",
+                            "numberKey", "enteredBy", "enteredAt", "changedBy", "changedAt"})
+                 | frozenset(k for ks in _SERVER_ONLY.values() for k in ks))
 # What a line is about, kept with every line: an edit names only the fields that moved, and by the time the log is read
 # the record may be gone, or never have reached the phone that reads it. A store not named here is known by its name.
 _CL_ABOUT = {
     "fuel": ("busId", "at"), "def": ("busId", "at"), "trips": ("busId", "startedAt"), "breakdowns": ("busId", "at"),
     "jobcards": ("busId", "problem"), "driverreports": ("busId", "problem"), "gatechecks": ("busId", "date"),
     "claims": ("busId",), "components": ("label", "kind", "busId"), "incidents": ("driverId", "busId", "at"),
+    "policies": ("busId", "number"), "claimnotes": ("incidentId",),
     "crewnotes": ("crewId",), "attendance": ("userId", "at"), "dutylog": ("crewName", "regNo"), "nightlist": ("date",),
     "triplog": ("busId", "day"), "ledger": ("partId",), "purchases": ("billNo", "supplier", "at"),
     "gatepasses": ("no", "unitName"), "audits": ("at",),
@@ -6100,13 +6829,19 @@ def _cl_pair(a, b):
     """[was, now] as the log keeps it. Of two lists, only what each has and the other has not."""
     if not isinstance(a, list) and not isinstance(b, list):
         return [_cl_clip(a), _cl_clip(b)]
-    gone, come = list(a) if isinstance(a, list) else [], []
-    for x in b if isinstance(b, list) else []:
-        i = next((i for i, y in enumerate(gone) if _cl_same(x, y)), None)
-        if i is None:
-            come.append(x)
-        else:
-            gone.pop(i)
+    # Counted, not looked for one by one: this runs under _lock, and two lists of 7,000 texts took a minute.
+    texts = lambda v: [json.dumps(x, sort_keys=True, default=str) for x in v] if isinstance(v, list) else []
+
+    def only(v, mine, others):
+        there, out = collections.Counter(others), []
+        for x, k in zip(v if isinstance(v, list) else [], mine):
+            if there[k]:
+                there[k] -= 1
+            else:
+                out.append(x)
+        return out
+    was, now = texts(a), texts(b)
+    gone, come = only(a, was, now), only(b, now, was)
     if not gone and not come and isinstance(a, list) and isinstance(b, list):
         return ["(changed)", "(changed)"]                       # the same entries in another order
     return [_cl_list(gone), _cl_list(come)]
@@ -6149,6 +6884,8 @@ def changelog_entry(existing, data, store=None):
     if not isinstance(data, dict):
         return None
     old = existing if isinstance(existing, dict) else None
+    if data.get("_deleted") and (old is None or old.get("_deleted")):
+        return None                     # gone before anybody else saw it, or gone already
     named = lambda d: set(k for k in d if k not in _CL_SKIP_KEYS and not str(k).startswith("_"))
     if old is None:
         return ("add", {k: _cl_pair(None, data[k]) for k in
@@ -6191,20 +6928,27 @@ def _cl_filling(store, existing):
 
 def _log_line(actor, store, rid, action, about, fields):
     """One line of the log. The name too, as it is now: a login can be renamed or deleted, and the line stays."""
-    text = lambda v: json.dumps(v, ensure_ascii=False, default=str, separators=(",", ":"))
+    # Plain ASCII, as records are stored: half an emoji in an old record is no text a database takes, and it cost every
+    # line of the request.
+    text = lambda v: json.dumps(v, default=str, separators=(",", ":"))
     # 16 hex digits, not a whole uuid: the id stands in the row and in its index, and there are a few hundred a day.
     return ("cl-" + uuid.uuid4().hex[:16], now_ms(), store, str(rid), action, actor.get("id"), actor.get("name"),
             actor.get("role"), text(about), text(fields))
 
 
 def _log_change(lines, store, rid, existing, data, actor):
-    """Add to `lines` the line of one accepted write, if it is a change (push)."""
-    if not actor or store in CHANGELOG_SKIP or _cl_filling(store, existing):
-        return
-    e = changelog_entry(existing, data, store)
-    if e is None or (e[0] == "add" and store in CHANGELOG_NO_ADD):
-        return
-    lines.append(_log_line(actor, store, rid, e[0], _cl_about(store, existing, data), e[1]))
+    """Add to `lines` the line of one accepted write, if it is a change (push). The log never costs anybody their work:
+    a record no line can be made of is stored all the same, and the server's own log says so."""
+    try:
+        if not actor or store in CHANGELOG_SKIP or _cl_filling(store, existing):
+            return
+        e = changelog_entry(existing, data, store)
+        if e is None or (e[0] == "add" and store in CHANGELOG_NO_ADD):
+            return
+        fields = {str(k)[:80]: e[1][k] for k in list(e[1])[:200]}
+        lines.append(_log_line(actor, store, rid, e[0], _cl_about(store, existing, data), fields))
+    except Exception as x:
+        print("change log: no line for %s/%s: %s" % (store, rid, type(x).__name__))
 
 
 _CL_COLS = "id,at,store,recid,action,byid,byname,role,about,fields"
@@ -6261,6 +7005,35 @@ def _changelog_table(c):
     done("CREATE INDEX IF NOT EXISTS changelog_rec ON changelog(store, recid)")
 
 
+# Every table this server makes, the bus timing's from its own module.
+_OWN_TABLES = ("records", "users", "sys", "pushsubs", "gpslive", "loginfails", "disabledlogins", "aiusage", "ratelimit",
+               "changelog") + bustime_store.TABLES
+
+
+def _close_tables(c):
+    """Supabase serves every table without row level security at a web address of its own, to read and to write, for whoever
+    holds the project's public key. This server is the only door there should be: its own login passes the rule by, and no
+    policy lets anybody else in. A table is closed once and stays so; one that cannot be had within two seconds is left
+    for the next start, since a start must not wait for it and nobody's saving should stand behind it."""
+    if not isinstance(c, _PgConn):
+        return
+    try:
+        rows = c.execute("SELECT relname FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r' "
+                         "AND NOT relrowsecurity AND relname = ANY(?)", (list(_OWN_TABLES),)).fetchall()
+        c.commit()
+    except Exception as e:
+        print("tables not looked at: %s" % type(e).__name__)
+        return
+    for (name,) in rows:
+        try:
+            c.execute("SET LOCAL lock_timeout = '2s'")
+            c.execute("ALTER TABLE %s ENABLE ROW LEVEL SECURITY" % name)
+            c.commit()
+            print("table %s: closed to the database's own web address" % name)
+        except Exception as e:
+            print("table %s: not closed yet (%s)" % (name, type(e).__name__))
+
+
 def read_changelog(store=None, rid=None, by=None, before=None, limit=200, last=None, but=None):
     """Newest first. Diesel and AdBlue have no time limit; the rest stay CHANGELOG_DAYS, and what is older is swept
     here. `since`: when the oldest change still kept was made, or None while there is none.
@@ -6309,6 +7082,30 @@ def read_changelog(store=None, rid=None, by=None, before=None, limit=200, last=N
     return {"rows": out, "more": len(rows) > limit, "since": first[0] if first else None}
 
 
+def _stale_refusal(store, rid, row, actor=None):
+    """The refusal of a write that lost to the stored `row` (updatedAt, data, rev). `actor`, for a login not sent
+    this store whole: the stored copy goes with it as /pull would send it to them."""
+    entry = {"store": store, "id": rid, "reason": "stale"}
+    stored = row[1] if row is not None else None
+    if stored is not None and len(stored) <= STALE_COPY_MAX_BYTES:
+        # Sent so the client can re-apply on top of it without a
+        # second round trip — and so the fix is correct even when a
+        # rev was skipped, which is why contract §9(d) can hand the
+        # rev collision over instead of blocking on it.
+        try:
+            copy = {"store": store, "id": rid, "data": json.loads(stored)}
+            copy = redact_for(actor, copy) if actor else copy
+            if copy:
+                entry["server"] = {"data": copy["data"], "updatedAt": row[0], "rev": row[2]}
+        except Exception:
+            pass          # an unparseable stored row is still a refusal
+    # Omitted above the cap so one stale job card carrying inline
+    # photos as `data:` URLs cannot turn a refusal into a 6 MiB
+    # response. The client defers the key a tick and lets the next
+    # /pull deliver the copy instead.
+    return entry
+
+
 def push(records, actor=None):
     """Apply pushed records. When `actor` (the authenticated user) is given, enforce
     the write matrix and stamp immutable server-truth provenance (_by/_byRole/_org)
@@ -6329,9 +7126,30 @@ def push(records, actor=None):
         same = []
         moves = []            # (partId, was, now) — logged once the batch is known
         lines = []            # of the change log, written once for the whole batch
+        # A policy tombstone names the term that replaces it, and the guard reads that term from the table (insurance_rules).
+        # So it is judged after the rest of the batch has been applied: a replacement then counts only if push() really
+        # stored it, whatever it had to pass first (id match, redacted copy, role, the guard). Judging it on a copy of the
+        # batch's own record would have to repeat those checks, and a copy that is refused vouched for the delete (task R1
+        # review). Order is otherwise the device's.
+        def _tomb(r):
+            d = r.get("data") if isinstance(r, dict) else None
+            return isinstance(d, dict) and r.get("store") == "policies" and bool(d.get("_deleted"))
+        records = [r for r in records if not _tomb(r)] + [r for r in records if _tomb(r)]
         applied_ledger = []   # ledger rows this push actually stored
         gate_alerts = []      # gate checks that just went to the office
+        # A phone whose counts go by its lines (_count_by_lines): its lines first, with whatever else the push has, then
+        # the counts they come to, then its parts.
+        fresh, counted = [], []         # the lines this push stored; the counts they moved, for `stockmoves`
+        owed, first = {}, {}            # parts still to be stored for their count; counts of parts that are not here yet
+        by_lines = [r for r in records if _goes_by_lines(r)] if actor else []
+        own_lines = {str(r["data"].get("partId")) for r in by_lines if r["store"] == "ledger" and isinstance(r.get("data"), dict)}
+        if by_lines:
+            last = [r for r in by_lines if r["store"] == "parts"]
+            records = [r for r in records if not (_goes_by_lines(r) and r["store"] == "parts")] + [_COUNTS] + last
         for r in records:
+            if r is _COUNTS:
+                owed, first = _count_by_lines(c, fresh, actor) if fresh else ({}, {})
+                continue
             # One record the server cannot read is refused on its own, by name. It used to raise here
             # and fail the whole push, and a phone sends a failed batch again on every tick, so that
             # one record blocked everything else in its outbox for good (server-bugs report, C3). A
@@ -6345,7 +7163,9 @@ def push(records, actor=None):
                 continue
             store, rid = r["store"], r["id"]
             upd = _stamp(r.get("updatedAt"))
-            if actor and not may_write(actor["role"], store):
+            part = bool(actor) and not may_write(actor["role"], store) \
+                and v2_perms.may_write_insurance_part(actor["role"], store)
+            if actor and not part and not may_write(actor["role"], store):
                 rejected += 1
                 refused.append({"store": store, "id": rid, "reason": "role may not write this store"})
                 continue
@@ -6371,7 +7191,7 @@ def push(records, actor=None):
                         data[kp] = rid
                     elif str(data[kp]) != str(rid):
                         why = "record id does not match its data"
-                    elif data.get("_redacted"):
+                    elif data.get("_redacted") and not part:      # a part write stores none of the copy
                         why = "record is a redacted copy"
                 if why:
                     rejected += 1
@@ -6408,6 +7228,44 @@ def push(records, actor=None):
                     existing = json.loads(row[1])
                 except Exception:
                     existing = None
+            # A part of a phone whose counts go by its lines: the number it sends is not read. It is judged as if the count
+            # its lines came to stood here already, by the stamp the record had before this push.
+            m = None
+            if store == "parts" and actor is not None:
+                for f in ("countedAt", "madeAt"):           # the server's word, on every write
+                    data.pop(f, None)
+                    if isinstance(existing, dict) and f in existing:
+                        data[f] = existing[f]
+                if _goes_by_lines(r) and isinstance(existing, dict) and not existing.get("_deleted"):
+                    m = owed.get(rid) or {"before": existing, "now": existing, "stamp": row[0] or 0, "moved": False}
+                    existing = m["now"]
+                    row = (row[0], _json_text(existing), row[2], row[3])
+                    m["sent"], m["off"] = upd, abs((_number(data.get("qty")) or 0) - (_number(existing.get("qty")) or 0)) > 1e-9
+                    if m["moved"] or m["off"]:
+                        owed[rid] = m               # stored behind the last record, unless this one is
+                    for f in ("qty", "countedAt"):
+                        if f in existing:
+                            data[f] = existing[f]
+                        else:
+                            data.pop(f, None)
+                elif _goes_by_lines(r) and rid in first:
+                    data["countedAt"] = first[rid]
+                if _goes_by_lines(r) and row is None:
+                    data["madeAt"] = upd
+            if part:
+                # From here on the record is the stored one with the insurance part
+                # taken from the body, so every rule below judges that and the rest
+                # of the body is gone.
+                mine, why = insurance_rules.part_write(store, rid, data, existing, actor, now_ms(),
+                                                       row is None or upd > (row[0] or 0))
+                if why:
+                    rejected += 1
+                    refused.append(_stale_refusal(store, rid, row, actor) if why == insurance_rules.STALE
+                                   else {"store": store, "id": rid, "reason": why})
+                    continue
+                data = dict(mine, **{k: data[k] for k in ("_by", "_byRole", "_org", "updatedAt")})
+            elif isinstance(data, dict):
+                data.pop(insurance_rules.SEEN, None)      # for a part write to read, and never stored
             # A write that says which copy its change started from, `base`, that copy's stamp here, and which
             # of its fields it changed since, `touched` (server-bugs report, D2; review of 18 Dec, R2-2;
             # contract 4.7). Every field it did not name keeps the stored value, put back before the guards
@@ -6417,7 +7275,8 @@ def push(records, actor=None):
             # record without both, as v1 and older phones send, a delete, a write onto a deleted record and a
             # pair on a store no client sends one for go on exactly as before.
             base, touched = r.get("base"), r.get("touched")
-            paired = (actor is not None and store in _PAIRED_STORES and isinstance(existing, dict)
+            # A part write has none: what it changed is told by what it was shown (insurance_rules.SEEN).
+            paired = (actor is not None and not part and store in _PAIRED_STORES and isinstance(existing, dict)
                       and not existing.get("_deleted") and not data.get("_deleted")
                       and isinstance(base, int) and not isinstance(base, bool) and base >= 0
                       and isinstance(touched, list) and all(isinstance(f, str) for f in touched))
@@ -6426,7 +7285,7 @@ def push(records, actor=None):
             level, own, unheard, unsaid = None, upd, False, None
             if store == "parts" and actor is not None:
                 level = _level_sent(data, existing, r.get("updatedAt"), upd)
-                whole = _whole_at(existing, row[0] if row is not None else 0)
+                whole = _whole_at(m["before"] if m else existing, row[0] if row is not None else 0)
                 data.pop("wholeAt", None)           # the server's word, whatever a phone's copy has there
                 if level == "alone":
                     paired, base, touched = True, 0, list(_LEVEL)
@@ -6438,11 +7297,16 @@ def push(records, actor=None):
             # And which sending it came in (4.7, "Sent again"): what of it the server has had already is no change any
             # more, whoever wrote there since. A record that stands just as this phone last sent it is a copy it has
             # seen, though the answer never told it so.
-            said = _sending(r) if actor and store in _PAIRED_STORES and _HEARD_COL == "heard" else None
+            said = _sending(r) if actor and not part and store in _PAIRED_STORES and _HEARD_COL == "heard" else None
             heard = _heard(row[3]) if row is not None else []
             # And where it says none and has no pair, only its stamp: one from before the stamp this person last found the
             # record as it stands under (kept below) is a request given up on the way, landing behind the next.
             late = bool(actor and not said and not paired and _took(heard, actor["id"], ["", upd]))
+            if (actor and store == "policies" and isinstance(data, dict) and not data.get("_deleted")
+                    and _retired_unseen(existing, base, upd, row, said, heard, actor)):
+                rejected += 1
+                refused.append(_stale_refusal(store, rid, row, actor))
+                continue
             if paired and said:
                 touched = _still_new(touched, said, heard, actor["id"], base)
             old_copy = (paired and base < (row[0] or 0)
@@ -6455,9 +7319,22 @@ def push(records, actor=None):
             # the sender saw the reading it is changing. The odometer and labour hours merge as "the larger
             # wins", right for a phone that never saw a higher reading and wrong for somebody who looked at
             # it and put it right: a typed 1,250,000 km stayed for good, owner included, and the push said
-            # applied. The owner or a supervisor on the latest copy may put such a reading down. Nobody
-            # else, and nobody on an old copy: there the higher reading may be one they never saw.
-            lowering = paired and not old_copy and actor["role"] in ("owner", "supervisor")
+            # applied. The owner or a supervisor on the latest copy may put such a reading down, a bus's own
+            # the owner alone (22 Dec). Nobody else, and nobody on an old copy: there the higher reading may
+            # be one they never saw.
+            lowering = (paired and not old_copy
+                        and actor["role"] in (ODOMETER_ROLES if store == "buses" else MANAGER_ROLES))
+            # On an old copy the owner's sheet says which number it puts right (_odo_fix_refusal). One that is here
+            # already is no change any more, whatever the bus has read since; and what a phone that names no fields
+            # has of it is only what it last pulled.
+            if store == "buses" and actor is not None and isinstance(existing, dict) and not existing.get("_deleted"):
+                if paired:
+                    if "odoFix" in touched and existing.get("odoFix") and data.get("odoFix") == existing["odoFix"]:
+                        touched = [f for f in touched if f != "odoFix"]
+                elif "odoFix" in existing:
+                    data["odoFix"] = existing["odoFix"]
+                else:
+                    data.pop("odoFix", None)
             # The close a card was signed off on, arriving again: the answer to it never reached the phone, and the card
             # was signed off before the phone tried again. As "the later arrival" it put the card back to closed, the
             # sign-off undone, its hours and parts open to change again, and nobody told (test_seam_data_line.js, 10h;
@@ -6528,6 +7405,27 @@ def push(records, actor=None):
                 if login and data.get("role") != login[0]:
                     data["role"] = login[0]
                     recast = True
+            # A supplier two phones typed is one (_same_supplier). Folded again when it comes again: nothing to fill in,
+            # and stored only for a phone whose stamp is above the fold, which would never take it otherwise.
+            if store == "vendors" and actor is not None:
+                data.pop("sameAs", None)            # the server's word
+                first = _same_supplier(c, rid, data, existing) if row is None or isinstance(existing, dict) else None
+                if first:
+                    rev = _fill_supplier(c, first, data, actor, rev, lines)
+                    if row is None or upd > (row[0] or 0):
+                        upd = max(upd + 1, now_ms())
+                        fold = dict({k: data[k] for k in _META if k in data}, id=rid, name=data["name"], _deleted=True,
+                                    sameAs=first[0], updatedAt=upd)
+                        rev = _upsert_record(c, store, rid, fold, upd, rev,
+                                             _hear(heard, actor["id"], said, upd, False) if said else None)
+                    elif said and not _took(heard, actor["id"], said["id"]):
+                        _note_heard(c, store, rid, _hear(heard, actor["id"], said, row[0], False))
+                    applied += 1
+                    continue
+            # The stops taken off a route, before the replay check and the guards for the same reason: dropping one from an
+            # older copy is no correction that would bring the rest of that copy in.
+            restopped = (store == "routes" and actor is not None and isinstance(data, dict) and isinstance(existing, dict)
+                         and _route_stops(data, existing, upd, row[0] or 0, clamped, actor))
             # Idempotent replay, checked before every rule below.
             #
             # A phone that pushed successfully and lost the RESPONSE retries the
@@ -6543,7 +7441,7 @@ def push(records, actor=None):
             # `_same_except` already exists for exactly this shape. What the
             # server writes into a record beyond them is set aside further down,
             # case by case (_sent_again).
-            if (actor and isinstance(data, dict) and isinstance(existing, dict)
+            if (actor and isinstance(data, dict) and isinstance(existing, dict) and not restopped
                     and _same_except(existing, data, _REPLAY_STAMPED.get(store, ()))):
                 # Noted all the same: a request of this phone's from before it may still be on its way.
                 if said and not _took(heard, actor["id"], said["id"]):
@@ -6554,9 +7452,9 @@ def push(records, actor=None):
                 # which of a person's requests is the later one, this one's is kept beside the record: with nothing of
                 # it kept, the change they had taken back came in over it when its request landed behind.
                 latest = clamped or upd > (row[0] or 0)
-                if latest:
+                if latest and rid not in owed:
                     same.append({"store": store, "id": rid, "updatedAt": row[0]})
-                if (latest or unheard) and not said and not paired and _HEARD_COL == "heard":
+                if (latest or unheard) and not said and not paired and _HEARD_COL == "heard" and not (m and m["moved"]):
                     _note_heard(c, store, rid, _hear(heard, actor["id"], {"id": ["", upd], "over": []}, row[0], False))
                 applied += 1
                 continue
@@ -6602,11 +7500,17 @@ def push(records, actor=None):
                 before_guard = _as_compared(store, data)
                 cleared = ()
                 reason = None
+                fixing = store == "buses" and paired and "odoFix" in touched
                 if paired:
                     stored = json.loads(row[1])
                     cleared = _keep_untouched(store, data, stored, touched, actor)
+                    papers = _papers_said(r) if store == "buses" and "docs" in touched and "docs" in data else None
+                    if papers is not None:
+                        _keep_papers(data, stored, papers)
                     if store == "gatechecks":
                         reason = _decided_unseen(stored, data, seen, actor)
+                    if fixing:
+                        reason = _odo_fix_refusal(stored, data, actor)
                     # A departure stands against a copy from before it, its status named or not (review of 18
                     # Dec, R2-1; _undoes_departure): it goes back with what was written beside it, and the
                     # phone's own changes land. Only bringing somebody back, a new rejoinedAt, undoes it.
@@ -6622,12 +7526,15 @@ def push(records, actor=None):
                     applied += 1
                     continue
                 sent = ({f: data.get(f) for f in _MERGE_MAX.get(store, ()) + _MERGE_NONNULL_MAX.get(store, ())}
-                        if lowering else {})
+                        if lowering or fixing else
+                        _wrong_again(existing, data) if store == "buses" and not paired else {})
                 reason = reason or _guard_write(store, rid, data, actor, existing, c)
                 if reason:
                     rejected += 1
                     refused.append({"store": store, "id": rid, "reason": reason})
                     print("push refused: %s/%s by %s — %s" % (store, rid, actor["id"], reason))
+                    if m and not m["moved"]:
+                        owed.pop(rid, None)
                     continue
                 for f in cleared:
                     if data.get(f) is None:
@@ -6665,8 +7572,10 @@ def push(records, actor=None):
                 for f, v in sent.items():
                     if isinstance(v, (int, float)):
                         data[f] = v              # the reading sent stands, below the stored one or not
-                if (old_copy or unheard or _as_compared(store, data) != before_guard and not stale_undo
-                        or (relinked or recast or marked or relevelled) and (row is None or upd > (row[0] or 0))):
+                # A part write is always such a correction: what is stored is never the copy that was sent. And whether
+                # it is stale is part_write's to say, above: the row's own stamp moves for an odometer too.
+                if (part or old_copy or unheard or restopped or _as_compared(store, data) != before_guard and not stale_undo
+                        or (relinked or recast or marked or relevelled or m and m["off"]) and (row is None or upd > (row[0] or 0))):
                     # The stored row's stamp is in here too, and it has to be.
                     #
                     # This line used to read `max(upd + 1, now_ms())`, which lifts
@@ -6689,7 +7598,7 @@ def push(records, actor=None):
                     # one that wrote the row: it lands just above the row, where bc79b27 refused it "stale".
                     upd = (row[0] or 0) + 1
                     data["updatedAt"] = upd
-            if late:
+            if late and not (restopped and _same_except(existing, data, ())):       # that is the stored route, once more
                 upd = min(upd, row[0] or 0)     # the older one, whatever the record's stamp and a guard's correction say
             if row is None or upd > (row[0] or 0):
                 # A part's quantity is money. Record every change of it in a store
@@ -6709,14 +7618,21 @@ def push(records, actor=None):
                             unsaid, own = {"id": ["", own], "over": []}, whole      # and noted, as a replay's stamp is
                         if own < upd:
                             data["wholeAt"] = own
+                if m:
+                    owed.pop(rid, None)                 # stored here, its count with it
+                    if m["moved"]:
+                        _count_moved(rid, m, counted)
+                        data.pop("wholeAt", None)
                 if store == "ledger" and actor and isinstance(data, dict) and not data.get("_deleted"):
                     applied_ledger.append(data)
+                    if _goes_by_lines(r):
+                        fresh.append((data, upd))
                 if store == "drivers" and isinstance(data, dict):
                     _sync_disabled_login(c, data)
                 if (store == "gatechecks" and isinstance(data, dict) and data.get("status") == "awaiting"
                         and (existing or {}).get("status") != "awaiting"):
                     gate_alerts.append(data)
-                _log_change(lines, store, rid, existing, data, actor)
+                _log_change(lines, store, rid, m["before"] if m else existing, data, actor)
                 heard = (_hear(heard, actor["id"], said, upd, as_sent) if said
                          else _hear(heard, actor["id"], unsaid, upd, False) if unsaid and _HEARD_COL == "heard" else None)
                 rev = _upsert_record(c, store, rid, data, upd, rev, heard)
@@ -6724,6 +7640,10 @@ def push(records, actor=None):
                 if (store == "incidents" and isinstance(data, dict) and data.get("_deleted")
                         and not (existing or {}).get("_deleted")):
                     rev = _drop_unsent_claim(c, rid, rev)
+            elif m and rid in own_lines and not data.get("_deleted"):
+                # The older copy of a part that came with lines of its own. They are counted, now or the first time they
+                # came; what else it says is older than the record. Told "stale", its person issued it all again.
+                applied += 1
             else:
                 # The hole `LIVE-ISSUES.md` issue 1 lives in. Until now a record
                 # that lost this comparison was not applied, not counted in
@@ -6749,25 +7669,13 @@ def push(records, actor=None):
                 # is not changed, quarantines it — which is strictly better than
                 # today, where v1 loses the record silently and says it sent.
                 rejected += 1
-                entry = {"store": store, "id": rid, "reason": "stale"}
-                stored = row[1] if row is not None else None
-                if stored is not None and len(stored) <= STALE_COPY_MAX_BYTES:
-                    # Sent so the client can re-apply on top of it without a
-                    # second round trip — and so the fix is correct even when a
-                    # rev was skipped, which is why contract §9(d) can hand the
-                    # rev collision over instead of blocking on it.
-                    try:
-                        entry["server"] = {"data": json.loads(stored),
-                                           "updatedAt": row[0], "rev": row[2]}
-                    except Exception:
-                        pass          # an unparseable stored row is still a refusal
-                # Omitted above the cap so one stale job card carrying inline
-                # photos as `data:` URLs cannot turn a refusal into a 6 MiB
-                # response. The client defers the key a tick and lets the next
-                # /pull deliver the copy instead.
-                refused.append(entry)
-        if moves:
-            rev = _log_stock_moves(c, moves, applied_ledger, actor, rev)
+                refused.append(_stale_refusal(store, rid, row, actor if part else None))
+                if m and not m["moved"] and upd < (row[0] or 0):
+                    owed.pop(rid, None)     # it takes the newer one as it is; one of the same stamp it would not
+        for pid in sorted(owed):
+            rev = _put_count(c, pid, owed[pid], actor, rev, lines, counted)
+        if moves or counted:
+            rev = _log_stock_moves(c, moves, applied_ledger, actor, rev, counted)
         _write_log(c, lines)
         c.commit()
         c.close()
@@ -7157,7 +8065,7 @@ def redact_for(actor, rec):
     if st == "meta" and role not in v2_perms.META_MONEY_ROLES:
         drop = _META_MONEY
     elif not actor or role in PII_ROLES:
-        return rec
+        drop = ()
     elif st in ("rbreviews", "rbcomplaints") and role == "office":
         # The office may read the review; it may not read the passenger out of
         # it. `itslookup` is withheld at the store level for carrying a PNR, a
@@ -7174,13 +8082,20 @@ def redact_for(actor, rec):
     elif st == "buses":
         drop = v2_perms.FIELD_REDACT["buses"]
     else:
-        return rec
-    if not any(k in d for k in drop):
-        return rec
-    # Marked, so the device knows this copy is partial: it is never pushed back,
-    # and a full copy replaces it if a manager later signs in on that device.
-    d = dict({k: v for k, v in d.items() if k not in drop}, _redacted=True)
-    return dict(rec, data=d)
+        drop = ()
+    # The insurance policy's document goes to INSURANCE_ROLES alone, a set of its own:
+    # the crew manager is in PII_ROLES and not in it, the office the other way round.
+    seen = v2_perms.without_policy_photo(role, d) if st == "buses" else d
+    if seen is not d or any(k in d for k in drop):
+        # Marked, so the device knows this copy is partial: it is never pushed back,
+        # and a full copy replaces it if a manager later signs in on that device.
+        rec = dict(rec, data=dict({k: v for k, v in seen.items() if k not in drop}, _redacted=True))
+    if v2_perms.may_write_insurance_part(role, st):
+        # Comes back with the office's policy save, and says what that save changed.
+        part = insurance_rules.part_seen(st, d)
+        if part is not None:
+            rec = dict(rec, data=dict(rec["data"], **{insurance_rules.SEEN: part}))
+    return rec
 
 
 def _pull_page(c, since, maxrev, limit, gap, gap_args):
@@ -7891,6 +8806,70 @@ _UPLOAD_KINDS = ((b"\xff\xd8\xff", "jpg", "image/jpeg"),
 UPLOAD_CTYPES = {ext: ctype for _, ext, ctype in _UPLOAD_KINDS}
 
 
+def _photo_key():
+    """What a picture pass is signed with: a key made from the photo store's own secret, which every container has in its
+    environment, so that a picture costs no database connection. The deployment's kind is part of it: a preview given the
+    store's keys has logins of its own, and what they open there must open nothing here. With no store (a disk of our own),
+    from the session secret."""
+    own = "%s|%s" % (os.environ.get("VERCEL_ENV", ""), R2_SECRET_KEY) if _USE_R2 else _session_secret()
+    return hashlib.sha256(("picture pass|" + own).encode()).digest()
+
+
+def read_photo(name):
+    """(bytes, type) of one upload by the name this server gave it, wherever it lies. Raises photo_store.NotThere or
+    photo_store.NoAnswer."""
+    if not _UPLOAD_NAME.match(name):
+        raise photo_store.NotThere(name)
+    ctype = UPLOAD_CTYPES[name.rsplit(".", 1)[1]]
+    if _USE_R2:
+        try:
+            return photo_store.read(R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY, R2_SECRET_KEY, name), ctype
+        except photo_store.NotThere:
+            pass                                # it may lie on the disk: save_upload falls back to it
+        except photo_store.NoAnswer as e:
+            # As long as the bucket is open to all, a picture is not lost to a fault of this door: it is read by the public
+            # address, and the server's log says so. No such line for some days is what shows the bucket can be closed.
+            raw = photo_store.read_public(R2_PUBLIC_URL, name)
+            if raw is None:
+                raise
+            print("photo store: %s; read by its public address" % e)
+            return raw, ctype
+    try:
+        with open(os.path.join(UPLOADS, name), "rb") as f:
+            return f.read(), ctype
+    except OSError:
+        raise photo_store.NotThere(name) from None
+
+
+def own_photo_name(address):
+    """The name of one of our uploads out of its stored address, or None for anybody else's address."""
+    if not isinstance(address, str):
+        return None
+    ours = R2_PUBLIC_URL and address.startswith(R2_PUBLIC_URL + "/")
+    m = re.match(r"^(?:https?://[^/?#]+)?/(?:uploads|photos)/([^/?#]+)$", address)
+    name = address[len(R2_PUBLIC_URL) + 1:] if ours else m.group(1) if m else ""
+    return name if _UPLOAD_NAME.match(name) else None
+
+
+def _own_photo(address):
+    """read_photo() for a stored address: (bytes, type), or None when the address is not one of ours. For what reads a
+    picture on this server, which must not need the store's public address (gate_ai.READ)."""
+    name = own_photo_name(address)
+    return read_photo(name) if name else None
+
+
+gate_ai.READ = _own_photo
+
+
+def _claim_photo_get(url, timeout):
+    """A claim's attachment (claim_mail.load_attachment), through the photo store's private interface."""
+    try:
+        got = _own_photo(url)
+    except (photo_store.NotThere, photo_store.NoAnswer) as e:
+        raise OSError(type(e).__name__) from None
+    return got if got else claim_mail._http_get(url, timeout)
+
+
 def delete_uploads(urls):
     """Remove uploaded images for good: a replaced document photo, a removed
     document, a crew member removed from the register.
@@ -8072,6 +9051,10 @@ WA_APP_SECRET = os.environ.get("WA_APP_SECRET", "")     # validates X-Hub-Signat
 WA_ALLOW_UNSIGNED = os.environ.get("WA_ALLOW_UNSIGNED", "") == "1"   # local testing only
 WA_PROMPT_TEMPLATE = os.environ.get("WA_PROMPT_TEMPLATE", "")   # approved template for out-of-window sends
 WA_TEMPLATE_LANG = os.environ.get("WA_TEMPLATE_LANG", "en")
+# The insurance reminders (insurance_tick): their approved template, and who gets
+# them, comma-separated numbers with the country code.
+WA_INSURANCE_TEMPLATE = os.environ.get("WA_INSURANCE_TEMPLATE", "")
+INSURANCE_WA_TO = os.environ.get("INSURANCE_WA_TO", "")
 
 
 def wa_send(to, text, last_inbound_ms=None):
@@ -8109,6 +9092,187 @@ def wa_prompt_odometer(to):
         return True
     except wa_client.WAError:
         return False
+
+
+# ----------------------------- insurance: which buses run, and the reminders --
+# insurance-tracker-owner-answers.md §1 and §5. The rules are insurance_jobs'; this
+# is the part that needs the database, the GPS feed and WhatsApp.
+
+def _insurance_active(now):
+    """(the buses in service, the live bus records, the live policy records)."""
+    _gps_hydrate()
+    # Only the last ACTIVE_DAYS of fills and trips can say that a bus runs, and a record is not written before the day it
+    # is about but for a trip planned ahead: so twice that many days are read, not every fill and trip there ever was.
+    since = now - 2 * insurance_jobs.ACTIVE_DAYS * insurance_jobs.DAY_MS
+    late = ("updatedAt>=?", (since,))
+    with _lock:
+        c = db()
+        try:
+            rows = {st: [dict(d, id=rid) for rid, d in _store_rows(c, st, *which, photos=False).items()]
+                    for st, which in (("buses", ()), ("fuel", late), ("rbassign", late), ("policies", ()))}
+        finally:
+            c.close()
+    gps = [{"reg": v.get("reg") or k, "lastPing": v.get("lastPing")} for k, v in list(LIVE_GPS.items())]
+    active = insurance_jobs.active_buses(rows["buses"], rows["fuel"], rows["rbassign"], gps, now,
+                                         off=insurance_jobs.marked_off(rows["policies"]))
+    return active, rows["buses"], rows["policies"]
+
+
+def insurance_active(me):
+    """GET /insurance/active -> (status, body): the buses in service, for the logins that keep the policies."""
+    if not me:
+        return 401, {"error": "unauthorized"}
+    if not v2_perms.may_insure(me.get("role")):
+        return 403, {"error": "forbidden"}
+    now = now_ms()
+    return 200, {"asOf": now, "days": insurance_jobs.ACTIVE_DAYS, "buses": _insurance_active(now)[0]}
+
+
+def insurance_wa_set():
+    """Can the insurance reminders go out at all?"""
+    return bool(WA_TOKEN and WA_PHONE_ID and WA_INSURANCE_TEMPLATE and insurance_jobs.recipients(INSURANCE_WA_TO)[0])
+
+
+# What was sent lives in `sys`, the server's private key/value table, as a claim's
+# send lock does: /pull reads only `records`, so no device ever receives it. One row
+# per (bus, expiry, threshold), holding who it reached, as a digest of the number.
+# Per recipient, because one number failing must neither lose its reminder nor send
+# the other person theirs again every ten minutes.
+_INS_SENT = "insremind:"
+_INS_FAILS = "insremindfail:"             # + a recipient's digest: how many sends to them failed on one day (IST)
+_INS_TRIES_A_DAY = 3                      # a wrong number or a paused template is not asked every ten minutes
+_INS_LOCK = "insremindlock"
+_INS_LOCK_TTL_MS = 6 * 60 * 1000          # longer than the host lets one request run
+
+
+def _insurance_sent(c):
+    """{reminder key: {recipient digest: ms}}"""
+    out = {}
+    for k, v in c.execute("SELECT k,v FROM sys WHERE k LIKE ?", (_INS_SENT + "%",)).fetchall():
+        try:
+            got = json.loads(v)
+        except Exception:
+            got = None
+        out[k[len(_INS_SENT):]] = got if isinstance(got, dict) else {}
+    return out
+
+
+def _insurance_record_sent(keys, who, now):
+    """`keys` reached `who`. Called only once WhatsApp has accepted the message."""
+    with _lock:
+        c = db()
+        try:
+            log = _insurance_sent(c)
+            for key in keys:
+                c.execute("INSERT INTO sys(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                          (_INS_SENT + key, json.dumps(dict(log.get(key) or {}, **{who: now}))))
+            c.commit()
+        finally:
+            c.close()
+
+
+def _insurance_fails(who, now, failed=False):
+    """How many sends to `who` have failed today (IST), after adding this one if it `failed`. Yesterday's row is
+    written over, so there is one row a recipient."""
+    day = claim_mail.iso_day(now)
+    with _lock:
+        c = db()
+        try:
+            row = c.execute("SELECT v FROM sys WHERE k=?", (_INS_FAILS + who,)).fetchone()
+            was, _, n = str(row[0]).partition(" ") if row else ("", "", "")
+            n = (int(n) if was == day and n.isdigit() else 0) + (1 if failed else 0)
+            if failed:
+                c.execute("INSERT INTO sys(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                          (_INS_FAILS + who, "%s %d" % (day, n)))
+                c.commit()
+            return n
+        finally:
+            c.close()
+
+
+def _insurance_lock(mine, now):
+    """One run at a time: a press while the scheduler's run is sending would send everything twice."""
+    with _lock:
+        c = db()
+        try:
+            row = c.execute("SELECT v FROM sys WHERE k=?", (_INS_LOCK,)).fetchone()
+            if row and now - int(str(row[0]).split(" ")[0]) > _INS_LOCK_TTL_MS:      # a run that died holding it
+                c.execute("DELETE FROM sys WHERE k=? AND v=?", (_INS_LOCK, row[0]))
+            c.execute("INSERT INTO sys(k,v) VALUES(?,?) ON CONFLICT(k) DO NOTHING", (_INS_LOCK, mine))
+            c.commit()
+            return c.execute("SELECT v FROM sys WHERE k=?", (_INS_LOCK,)).fetchone()[0] == mine
+        finally:
+            c.close()
+
+
+def _insurance_unlock(mine):
+    with _lock:
+        c = db()
+        try:
+            c.execute("DELETE FROM sys WHERE k=? AND v=?", (_INS_LOCK, mine))
+            c.commit()
+        finally:
+            c.close()
+
+
+def insurance_tick(now=None, send=None):
+    """POST /ai/insurance -> (status, body): the WhatsApp reminders due now, one message to each recipient.
+
+    The answer is counts only, since the scheduler prints it in its log."""
+    to, bad = insurance_jobs.recipients(INSURANCE_WA_TO)
+    if not insurance_wa_set():
+        return 200, {"ok": True, "configured": False}
+    now = now or now_ms()
+    send = send or wa_client.send_template
+    out = {"ok": True, "configured": True, "due": 0, "sent": 0, "failed": 0}
+    if bad:
+        out["badNumbers"] = bad            # an entry in INSURANCE_WA_TO that is not a number reaches nobody
+    if not insurance_jobs.in_send_window(now):
+        return 200, dict(out, why="outside 09:00 to 20:00 IST")
+    mine = "%d %s" % (now, uuid.uuid4().hex)
+    if not _insurance_lock(mine, now):
+        return 200, dict(out, why="another run is sending")
+    try:
+        active, buses, policies = _insurance_active(now)
+        # A bus marked not on the road has no policy to renew, whatever its paper says (contract §4.1.6, step 1).
+        off = insurance_jobs.marked_off(policies)
+        active = [a for a in active if a["busId"] not in off]
+        with _lock:
+            c = db()
+            try:
+                log = _insurance_sent(c)
+            finally:
+                c.close()
+        for n, number in enumerate(to, 1):
+            who = hashlib.sha256(number.encode()).hexdigest()[:16]
+            due = insurance_jobs.due_reminders(active, buses, {k for k, got in log.items() if who in got}, now)
+            out["due"] = max(out["due"], len(due))
+            if not due:
+                continue
+            if _insurance_fails(who, now) >= _INS_TRIES_A_DAY:
+                print("insurance reminder: recipient %d of %d not tried: %d sends failed today, again tomorrow"
+                      % (n, len(to), _INS_TRIES_A_DAY), flush=True)
+                # Not reached, but nothing NEW failed: counted apart so the scheduler's run is not red all day
+                # for one wrong number. The run where the third send failed was 502 and said so once.
+                out["gaveUp"] = out.get("gaveUp", 0) + 1
+                continue
+            batch, params = insurance_jobs.one_message(due)
+            try:
+                send(WA_TOKEN, WA_PHONE_ID, number, WA_INSURANCE_TEMPLATE, WA_TEMPLATE_LANG, body_params=params)
+            except Exception as e:
+                # Which recipient by its place in the list, and Meta's reason without any long number in it.
+                print("insurance reminder: recipient %d of %d not sent: %s"
+                      % (n, len(to), re.sub(r"\d{5,}", "#", str(e))[:200]), flush=True)
+                _insurance_fails(who, now, failed=True)
+                out["failed"] += 1
+                continue
+            _insurance_record_sent([d["key"] for d in batch], who, now)
+            out["sent"] += 1
+    finally:
+        _insurance_unlock(mine)
+    # Not 200 when a send failed IN THIS RUN: the scheduler's run goes red. The next one tries again, up to
+    # _INS_TRIES_A_DAY failures a day for each recipient; one that has used them is "gaveUp" until tomorrow, 200.
+    return (502 if out["failed"] else 200), dict(out, ok=not out["failed"])
 
 
 def _wa_last_inbound(phone):
@@ -8185,7 +9349,7 @@ def bus_by_phone(phone):
     with _lock:
         c = db()
         rows = c.execute("SELECT id,data FROM records WHERE store='buses'").fetchall()
-        crew = c.execute("SELECT data FROM records WHERE store='drivers'").fetchall()
+        crew = c.execute("SELECT %s FROM records WHERE store='drivers'" % _no_photos(c)).fetchall()
         c.close()
     buses = {}
     for rid, raw in rows:
@@ -8537,7 +9701,6 @@ def echallan_lookup(rc_no):
 # b); until he answers, owner and supervisor, the roles that already see GPS history.
 BUS_TIMING_ROLES = ("owner", "supervisor")
 _BUS_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_BUS_STORES = ("gatechecks", "rbassign", "rbservices")
 _BUS_TWO_DAYS = datetime.fromtimestamp(2 * 86400) - datetime.fromtimestamp(0)
 
 
@@ -8579,7 +9742,11 @@ def bus_tick():
     with _lock:
         c = db()
         try:
-            rows = {name: _store_rows(c, name) for name in _BUS_STORES}
+            # A trip is looked up in redBus's list by its service and its date ("as-501-2026-12-23", bustime_assign), and
+            # only the trips of these dates are measured.
+            dates = ["%-" + d for d in bustime_jobs.trip_dates(now)]
+            rows = {"gatechecks": _store_rows(c, "gatechecks", photos=False), "rbservices": _store_rows(c, "rbservices"),
+                    "rbassign": _store_rows(c, "rbassign", " OR ".join(["id LIKE ?"] * len(dates)), dates)}
             out = bustime_jobs.tick(c, now, rows, defer_mail=True)
         except Exception as e:
             print("bus-timing tick failed: %s" % type(e).__name__, flush=True)
@@ -8612,7 +9779,7 @@ def bus_assign(body):
         return 400, {"ok": False, "error": "date must be YYYY-MM-DD"}
     oldest = (datetime.strptime(bustime_store.today_ist(), "%Y-%m-%d") - _BUS_TWO_DAYS).strftime("%Y-%m-%d")
     if date < oldest:
-        # Only today and the two days before are measured again (bustime_jobs.trip_dates), and positions are
+        # Of the past only today and the two days before are measured again (bustime_jobs.trip_dates), and positions are
         # kept 3 days: a change further back would show the new bus against the old bus's figures.
         return 400, {"ok": False, "error": "only the last 3 days can be changed: older positions are gone"}
     if reg is not None and not isinstance(reg, str):
@@ -8725,6 +9892,16 @@ def _one_request(handle):
     return run
 
 
+# What somebody who is not signed in sees at a picture's address. It does not say whether there is one.
+PHOTO_SIGN_IN = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Garage Saathi</title><style>body{font:17px/1.5 -apple-system,"Segoe UI",Roboto,"Noto Sans Devanagari",sans-serif;margin:0;padding:48px 24px;
+text-align:center;color:#1c1c1e;background:#f2f2f7}h1{font-size:22px;line-height:1.35;margin:0 0 4px}p{margin:0 0 20px;color:#6c6c70}
+a{display:inline-block;padding:12px 24px;border-radius:12px;background:#0071e3;color:#fff;text-decoration:none;font-weight:600}</style>
+<h1>Sign in to see this picture</h1><p>Pictures from the garage open only for people who are signed in.</p>
+<h1 lang="hi">यह फ़ोटो देखने के लिए साइन इन करें</h1><p lang="hi">गैराज की फ़ोटो सिर्फ़ साइन इन किए हुए लोगों को दिखती हैं।</p>
+<a href="/">Open Garage Saathi</a></html>""".encode()
+
+
 class Handler(BaseHTTPRequestHandler):
     # A connection that stops sending holds a thread; do not wait on it forever.
     timeout = 60
@@ -8823,10 +10000,12 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return b""
 
-    def _auth_user(self):
+    def _bearer(self):
         h = self.headers.get("Authorization") or ""
-        token = h[7:] if h.startswith("Bearer ") else ""
-        return user_for_token(token)
+        return h[7:] if h.startswith("Bearer ") else ""
+
+    def _auth_user(self):
+        return user_for_token(self._bearer())
 
     def do_OPTIONS(self):
         self._send(204)
@@ -8877,6 +10056,9 @@ class Handler(BaseHTTPRequestHandler):
 
     @_one_request
     def do_GET(self):
+        path = urlparse(self.path).path
+        if path.startswith(("/photos/", "/uploads/")):
+            return self._photo(path.split("/", 2)[2])       # before _boot(): it needs no database
         self._boot()
         u = urlparse(self.path)._replace(path=self._unversion(urlparse(self.path).path))
         # "/" is the app when the PWA is bundled with the function, and only falls
@@ -8987,42 +10169,10 @@ class Handler(BaseHTTPRequestHandler):
                                      # Whether a claim can be mailed: a yes/no and the limit,
                                      # never the host, the user, an address or the password.
                                      "mailSet": claim_mail.mail_set(claim_mail.config()),
-                                     "mailMaxMb": claim_mail.config()["maxMb"]})
-        if u.path.startswith("/uploads/"):
-            name = os.path.basename(u.path)
-            fp = os.path.join(UPLOADS, name)
-            if not os.path.isfile(fp):
-                return self._send(404, {"error": "not found"})
-            if not _UPLOAD_NAME.match(name):
-                return self._send(404, {"error": "not found"})
-            ct = UPLOAD_CTYPES[name.rsplit(".", 1)[1]]
-            # These files are crew identity documents, gate-check selfies and
-            # supplier bills, and this route still authenticates NOTHING -- the
-            # only protection is that the name is 32 random hex characters
-            # (LIVE-ISSUES.md issue 7). Requiring a token here would break every
-            # photograph in the app at once, because all 32 of its image sites
-            # are plain <img src> tags and a plain image request carries no
-            # headers. So the real fix is a client change and is not done here.
-            #
-            # What IS done here is closing the leak paths that cost nothing:
-            #
-            # `private, no-store` because an Aadhaar photograph must never sit in
-            # a shared or intermediate cache, and this route sent no
-            # Cache-Control at all, which left that to heuristics. The service
-            # worker's Cache API is explicit rather than heuristic, so offline
-            # still works.
-            #
-            # `cors=False` so a page on another origin cannot fetch() these and
-            # read the bytes. An <img> is unaffected: displaying a cross-origin
-            # image needs no CORS, and nothing in this app canvas-reads an
-            # uploaded URL -- gradePartWear takes a data URL and already catches
-            # the taint throw.
-            #
-            # `nosniff` so a crafted upload cannot be re-interpreted as markup.
-            with open(fp, "rb") as f:
-                return self._send(200, raw=f.read(), ctype=ct,
-                                  cache="private, no-store", cors=False,
-                                  extra={"X-Content-Type-Options": "nosniff"})
+                                     "mailMaxMb": claim_mail.config()["maxMb"],
+                                     # Whether the insurance reminders can go out: a yes/no,
+                                     # never a number.
+                                     "insuranceWaSet": insurance_wa_set()})
         # The login screen is built from whoever this device knows about, and a
         # device that has never synced knows only the bundled roster. So a person
         # created on the office laptop had no tile on a new phone, and the tile is
@@ -9074,10 +10224,21 @@ class Handler(BaseHTTPRequestHandler):
                 return None
             status, body = crew_perf_answer(me)
             return self._send(status, body, cache="no-store")
+        if u.path == "/insurance/active":            # which buses are in service, for whoever keeps the policies
+            me = self._auth_user()
+            if me and self._rate_limited(me, "sync"):
+                return None
+            status, body = insurance_active(me)
+            return self._send(status, body, cache="no-store")
         if u.path == "/pull":
             me = self._auth_user()
             if not me:
-                return self._send(401, {"error": "unauthorized"})
+                # A login deleted or given a new PIN loses its pictures here too, not a day later: the pass, and what
+                # that phone's browser kept. One that has only run its hours keeps them: the same person comes back.
+                extra = self._no_picture_pass() or {}
+                if session_end(self._bearer()) == "login":
+                    extra["Clear-Site-Data"] = '"cache"'
+                return self._send(401, {"error": "unauthorized"}, extra=extra)
             if self._rate_limited(me, "sync"):
                 return None
             q = parse_qs(u.query)
@@ -9123,7 +10284,7 @@ class Handler(BaseHTTPRequestHandler):
                 fresh = renewed_token(_h[7:] if _h.startswith("Bearer ") else "")
                 if fresh:
                     out["token"] = fresh
-            return self._send(200, out, cache="no-store")
+            return self._send(200, out, cache="no-store", extra=self._picture_pass(me["id"]))
         if u.path == "/gps":
             # Live position, speed and ignition of a named bus. Registration
             # numbers are painted on the buses, so this must not be anonymous.
@@ -9364,8 +10525,72 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             print("bootstrap failed: %s" % e)
 
+    def _https(self):
+        """Whether the caller came over https. Behind a TLS proxy the request arrives here as http and the proxy says
+        so; any host that is not this machine is taken to be behind one."""
+        host = self.headers.get("Host") or ""
+        said = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip()
+        return (said or ("http" if host.startswith(("localhost", "127.")) else "https")) == "https"
+
+    def _picture_pass(self, uid):
+        """The header that gives this phone its picture pass, or None when the one it has will do (photo_store.py)."""
+        key = _photo_key()
+        if photo_store.pass_fresh(key, photo_store.from_cookies(self.headers.get("Cookie")), uid):
+            return None
+        return {"Set-Cookie": photo_store.cookie(photo_store.make_pass(key, uid), self._https())}
+
+    def _no_picture_pass(self):
+        """The header that takes the pass away, or None when the phone has none."""
+        if not photo_store.from_cookies(self.headers.get("Cookie")):
+            return None
+        return {"Set-Cookie": photo_store.cookie("", self._https(), 0)}
+
+    def _photo(self, name):
+        """GET /photos/<name>: a picture or a paper, for somebody signed in (saathi-next-photos-signed-in-ui.md 1).
+
+        Licences and Aadhaar cards, faces, bills. They lay at a public address whose only lock was its 128-bit name, and an
+        address gets out: a screenshot, a forwarded message, the phone of somebody who left. An <img> can carry no header,
+        so the sign-in is shown by a cookie that opens this and nothing else. Kept by the browser it was sent to for
+        thirty days, and by no other cache: a picture never changes under its name. `cors=False`: a page elsewhere cannot
+        read the bytes. `nosniff`: an upload is never taken for a page."""
+        if not _UPLOAD_NAME.match(name):
+            return self._send(404, {"error": "not found"}, cors=False)
+        if not photo_store.pass_uid(_photo_key(), photo_store.from_cookies(self.headers.get("Cookie"))) and not self._auth_user():
+            if "text/html" in (self.headers.get("Accept") or ""):
+                return self._send(401, raw=PHOTO_SIGN_IN, ctype="text/html; charset=utf-8", cache="no-store", cors=False)
+            return self._send(401, {"error": "unauthorized"}, cache="no-store", cors=False)
+        try:
+            raw, ctype = read_photo(name)
+        except photo_store.NotThere:                # for ten minutes: a page drawn again does not ask again for what was deleted
+            return self._send(404, {"error": "not found"}, cache="private, max-age=600", cors=False)
+        except photo_store.NoAnswer as e:
+            print("photo store: %s" % e)
+            return self._send(502, {"error": "the photo store did not answer"}, cache="no-store", cors=False)
+        return self._send(200, raw=raw, ctype=ctype, cache="private, max-age=2592000, immutable", cors=False,
+                          extra={"X-Content-Type-Options": "nosniff"})
+
+    def _pictures_out(self):
+        """POST /photos/out: what this browser kept of pictures goes, and the pass that opens them. Asked by a phone
+
+          with no session                 somebody signed out;
+          with the session it has         somebody had signed out with no signal, and somebody else has signed in since:
+                                          the pass is theirs;
+          with a session that has ended   the app was opened on it and only shows the sign-in page, so no pull tells it
+                                          anything. When it has only run its hours nothing goes (session_end)."""
+        token = self._bearer()
+        me = None
+        if token:
+            self._boot()
+            me = user_for_token(token)
+            if not me and session_end(token) == "time":
+                return self._send(200, {"ok": True, "kept": True}, cors=False)
+        given = photo_store.cookie(photo_store.make_pass(_photo_key(), me["id"]), self._https()) if me else photo_store.cookie("", self._https(), 0)
+        return self._send(200, {"ok": True}, cors=False, extra={"Set-Cookie": given, "Clear-Site-Data": '"cache"'})
+
     @_one_request
     def do_POST(self):
+        if urlparse(self.path).path == "/photos/out":       # before _boot(): a sign-out needs no database
+            return self._pictures_out()
         self._boot()
         u = urlparse(self.path)._replace(path=self._unversion(urlparse(self.path).path))
         if self._content_length() is None:
@@ -9406,7 +10631,7 @@ class Handler(BaseHTTPRequestHandler):
                 # screen already lists every account on the roster by name and id.
                 return self._send(401, {"error": "invalid PIN", "known": user_exists(uid)})
             release_attempt(uid, ip, attempt)
-            return self._send(200, r)
+            return self._send(200, r, extra=self._picture_pass(uid))
 
         if u.path == "/odometer/submit":
             # Transport-independent capture. Exists so the whole flow — routing,
@@ -9565,8 +10790,28 @@ class Handler(BaseHTTPRequestHandler):
             # the owner's PIN and then sign in as the owner.
             if target != me["id"] and not may_manage(me["role"], trole):
                 return self._send(403, {"error": "forbidden"})
+            own = target == me["id"]
+            old = str(b.get("old") or "")
+            if own and not old:
+                return self._send(400, {"error": "type the PIN you use now as well"})
             if pin_refusal(target, trole, pin):
                 return self._send(400, {"error": "choose a different PIN"})
+            if own:
+                # A phone left open on a table is not its owner: whoever changes their own PIN says the one they use
+                # now, counted with the sign-in's own tries, or this would be a second door to guess at. A wrong one
+                # is 403 and not 401, which the app takes for the end of the session.
+                ip, attempt = client_ip(self), uuid.uuid4().hex
+                wait = reserve_attempt(target, ip, attempt)
+                if wait:
+                    return self._send(429, {"error": "too many attempts", "retryAfterSec": wait})
+                salt = None
+                if pin_is(target, old):
+                    release_attempt(target, ip, attempt)
+                    salt = change_own_pin(target, old, pin, me)
+                if not salt:
+                    return self._send(403, {"error": "the PIN you use now is not right"})
+                # The new salt ends every session the login had, this one too: the phone goes on with the new token.
+                return self._send(200, {"ok": True, "token": _make_token(target, salt)})
             if not set_pin(target, pin, me):
                 return self._send(404, {"error": "no such user"})
             return self._send(200, {"ok": True})
@@ -9677,11 +10922,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, str) or not data.startswith("data:"):
                 return self._send(400, {"error": "expected data URL"})
             _host = self.headers.get("Host", f"localhost:{PORT}")
-            # Behind Render/any TLS proxy the request arrives as https; honor
-            # X-Forwarded-Proto, and default to https for any non-local host.
-            _proto = (self.headers.get("X-Forwarded-Proto")
-                      or ("http" if _host.startswith(("localhost", "127.")) else "https"))
-            saved = save_upload(data, _host, _proto)
+            saved = save_upload(data, _host, "https" if self._https() else "http")
             code = 200 if "error" not in saved else (503 if saved.get("storage") else 400)
             return self._send(code, saved)
 
@@ -9905,6 +11146,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(502, {"error": "Claude answered %s" % e.code})
             except Exception as e:
                 return self._send(502, {"error": "AI upstream error: %s" % type(e).__name__})
+
+        if u.path == "/ai/insurance":                # the insurance reminders on WhatsApp (the scheduler)
+            h = self.headers.get("Authorization") or ""
+            if not (_ai_trigger_ok(h)):
+                me = self._auth_user()
+                if not me:
+                    return self._send(401, {"error": "unauthorized"})
+                if me["role"] not in ("owner", "supervisor"):
+                    return self._send(403, {"error": "forbidden"})
+            try:
+                return self._send(*insurance_tick())
+            except Exception as e:
+                return self._send(502, {"error": "insurance reminders failed: %s" % type(e).__name__})
 
         if u.path == "/ai/names":                    # match typed redBus names to crew (extension or office)
             h = self.headers.get("Authorization") or ""

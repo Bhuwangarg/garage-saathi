@@ -133,7 +133,8 @@
    *                 in the same bulk read. Without it a field collides whenever the
    *                 server's copy is not ours, as before. An `updatedAt` in it is the
    *                 stamp of the copy a REFUSED change started from: sync.js hands it
-   *                 in for those alone, and it decides what is news (below).
+   *                 in for those alone, and it decides what is news (below). A `_papers`
+   *                 beside the fields of a bus names the papers changed (putBack).
    * opts.sameBase:  (base, value) => boolean, whether a value is still the one in
    *                 opts.bases (DB.sameBase). The snapshot keeps a field too big to
    *                 hold as its hash and length, and only db.js can compare that.
@@ -141,6 +142,8 @@
    * opts.rFields:   { store: [field names] }, the fields that may collide (DB.rFields,
    *                 contract §4.4's R fields): see keepPending. Without it every
    *                 field named may collide, as before.
+   * opts.refused:   (key) => boolean, whether the server has turned that record down and its
+   *                 author has not yet sent it again: insuranceSave() below is then done with.
    * opts.by:        (key) => the id of the person whose change that is. With it, what
    *                 of a gate check may be put back is gateSteps' to say. Without it
    *                 every named field is, as before: a sync.js that hands none in
@@ -187,6 +190,7 @@
     const o = opts || {};
     const now = typeof o.now === 'number' ? o.now : Date.now();
     const inOutbox = typeof o.inOutbox === 'function' ? o.inOutbox : function () { return false; };
+    const turnedDown = typeof o.refused === 'function' ? o.refused : function () { return false; };
     const touched = o.touched || {};
     const bases = o.bases || {};
     const sameBase = typeof o.sameBase === 'function' ? o.sameBase : sameVal;
@@ -232,11 +236,120 @@
         if (step && step.landed) landed.push(key);
         if (step && step.done) done.push(key);
         if (step && step.moved) left[key] = step.left;
+        if (owed && !turnedDown(key) && insuranceSave(r.store, r.id, local)) {
+          merges.push(key);
+          winners.push(insuranceOnTop(r, local));
+          continue;
+        }
         winners.push(owed ? keepPending(r, local, unredact, stillOurs(step ? step.names : touched[key], bases[key], r.heard),
                                         merges, conflicts, bases[key], sameBase, rFields ? (rFields[r.store] || []) : null) : r);
       }
     }
     return { winners: winners, merges: merges, conflicts: conflicts, refused: refused, landed: landed, done: done, left: left };
+  }
+
+  /* Is this row the office's policy save: its copy of a bus, or of the garage row, with the insurance part changed
+   * (insurance-tracker-owner-answers.md 2)? The office may write that part of those two records and nothing else of
+   * them, and the server takes nothing else from what it sends (insurance_rules.part_write). Most of its copies come
+   * `_redacted`, and of those only one Policy.save marked is a save. One that had nothing to take out is known by
+   * `_insuranceSeen`, which the server puts on the office's copies alone.
+   * THE ONE RULE for this, read by push() too: a `_redacted` copy goes to the server when this says so, and never else. */
+  function insuranceSave(store, id, row) {
+    if (!row || (store !== 'buses' && !(store === 'meta' && id === 'garage'))) return false;
+    return row._redacted === true ? row._insurancePart === true : !!row._insuranceSeen;
+  }
+
+  /* The server's copy with the office's unsent insurance part on top of it: what is written while that save has still
+   * to be sent. Before this the server's copy replaced the row whole, which was right while no `_redacted` copy was ever
+   * pushed and lost the renewal once one was: the key stayed on the list and then sent the server its own data.
+   *
+   * `_insuranceSeen` stays THIS device's, as it was when the person edited. The server reads from it what they changed
+   * and whether somebody else has changed that since; the arriving copy's would call an edit made blind an informed one,
+   * and it would undo the other person's. With none, none is given, and the server goes by the stamp. `_redacted` stays
+   * on as well: by it the server refuses this copy from a login that may write the whole record. */
+  const isInsurance = function (d) { return !!d && typeof d.type === 'string' && d.type.trim().toLowerCase() === 'insurance'; };
+  function insuranceOnTop(r, local) {
+    const data = Object.assign({}, r.data);
+    const seen = local._insuranceSeen;
+    if (r.store === 'buses') {
+      const docsOf = function (row) { return Array.isArray(row.docs) ? row.docs : []; };
+      data.docs = docsOf(r.data).filter(function (d) { return !isInsurance(d); }).concat(docsOf(local).filter(isInsurance));
+    } else {
+      const mine = local.policyInsurer || {};
+      data.policyInsurer = Object.assign({}, r.data.policyInsurer);
+      Object.keys(mine).forEach(function (k) { if (!seen || mine[k] !== seen[k]) data.policyInsurer[k] = mine[k]; });
+    }
+    if (seen === undefined) delete data._insuranceSeen; else data._insuranceSeen = seen;
+    if (local._redacted) data._redacted = true;
+    if (data._redacted) data._insurancePart = true;
+    return { store: r.store, id: r.id, rev: r.rev, data: data };
+  }
+
+  /* A BUS'S PAPERS ARE ONE FIELD AND MANY THINGS. `docs` is named among what this device changed when any one of them
+   * was, and put back whole it carried this device's old copy of every other paper over somebody's newer one: a permit
+   * put right at the desk went back to the wrong day on the phone that had only entered a fitness certificate, and that
+   * phone's push then sent it home. So of a bus's papers only the ones changed here go back: `base._papers`, [[type,
+   * number]], as v2/db.js names them (_papersNamed), which says the same beside the push. Without it the whole list goes
+   * back, as every other field does. */
+  const paperKey = function (type, number) { return JSON.stringify([type === undefined ? null : type, number === undefined ? null : number]); };
+  const isPaper = function (d) { return !!d && typeof d === 'object' && !Array.isArray(d); };
+
+  /* `changed` go back on the arriving list; every other paper is the arriving copy's. Where both have one paper it is the
+   * server's own rule that decides, ours as the write coming in (_union_papers in sync_server.py: change the two
+   * together), so what is shown here is what the next push stores.
+   *
+   * A paper the arriving copy does not have at all is kept, changed here or not: the server never lets one go, so one it
+   * lacks has not reached it. With no `changed` this, and the counter where either copy is marked removed, is all that can
+   * be said, and for the rest the arriving copy stands.
+   *
+   * Returns the list to write, or null when it is the arriving one as it stands. */
+  const paperVer = function (d) { return Number.isInteger(d.ver) && d.ver > 0 ? d.ver : 0; };
+  function unionPaper(theirs, ours) {
+    const a = paperVer(theirs), b = paperVer(ours);
+    const win = a > b && (theirs.removedAt || ours.removedAt) ? theirs : ours;
+    return paperVer(win) === Math.max(a, b) ? win : Object.assign({}, win, { ver: Math.max(a, b) });
+  }
+  function papersOnTop(theirs, mine, changed) {
+    const arrived = Array.isArray(theirs) ? theirs : [];
+    const known = new Set((Array.isArray(changed) ? changed : []).map(function (c) { return paperKey(c[0], c[1]); }));
+    const here = new Map();
+    (Array.isArray(mine) ? mine : []).forEach(function (d) {
+      if (!isPaper(d)) return;
+      const k = paperKey(d.type, d.number);
+      if (here.has(k)) here.get(k).push(d); else here.set(k, [d]);
+    });
+    const out = [], met = new Set(), answered = new Set();
+    arrived.forEach(function (d) {
+      if (!isPaper(d)) { out.push(d); return; }
+      const k = paperKey(d.type, d.number), ours = here.get(k) || [];
+      met.add(k);
+      if (answered.has(k)) return;                     // listed twice there, and ours has taken the place of both
+      const put = known.has(k) ? ours
+        : ours.filter(function (p) { return paperVer(p) > paperVer(d) && (p.removedAt || d.removedAt); }).slice(0, 1);
+      if (!put.length) { out.push(d); return; }
+      put.forEach(function (p) { out.push(unionPaper(d, p)); });
+      answered.add(k);
+    });
+    here.forEach(function (ours, k) { if (!met.has(k)) ours.forEach(function (p) { out.push(p); }); });
+    return sameVal(out, arrived) ? null : out;
+  }
+  /* papersOnTop for one record: null for every store but `buses`, for a deleted bus on either side, and for a copy with
+   * fields missing or one of the office's (`_insuranceSeen`), whose papers are insuranceOnTop's alone. */
+  function papersKept(store, arrived, local, changed) {
+    if (store !== 'buses' || !arrived || !local || arrived._deleted || local._deleted || local._redacted || local._insuranceSeen) return null;
+    return papersOnTop(arrived.docs, local.docs, changed);
+  }
+
+  /* ONE FIELD OF THIS DEVICE'S, PUT BACK ON `data`, a copy of the server's `copy`: its value here, gone where this device
+   * took it off, and of a bus's papers only the ones it changed. The two places that put a waiting change back both do it
+   * through this, the pull (keepPending) and the re-apply after a stale refusal (v2/sync.js), so they cannot drift. */
+  function putBack(store, data, copy, local, f, base) {
+    const changed = store === 'buses' && f === 'docs' && base ? base._papers : null;
+    if (Array.isArray(changed) || (store === 'buses' && f === 'docs' && local._insuranceSeen)) {
+      const kept = papersKept(store, copy, local, changed);
+      if (kept) data.docs = kept;
+    } else if (local[f] === undefined) delete data[f];
+    else data[f] = local[f];
   }
 
   /* The remote record to write for a key we still owe the server, and which bucket
@@ -274,9 +387,9 @@
      * collision belongs.
      *
      * v2/db.js keeps a snapshot only for the stores that say what they changed
-     * (contract §4.7). A pending `parts` or `meta` edit written over here pushed the
-     * server's own data back, so v2/sync.js hands this no copy of such a record while
-     * a change of it waits: the two meet at the push (meetsAtPush there). */
+     * (contract §4.7). A pending edit of any other, a part's count, written over here
+     * pushed the server's own data back, so v2/sync.js hands this no copy of such a
+     * record while a change of it waits: the two meet at the push (meetsAtPush there). */
     const names = Array.isArray(fields) ? fields : [];
     /* An unredaction is not an edit of ours and the local copy is strictly less
      * information, so putting its fields back would write a stripped value over a
@@ -307,8 +420,7 @@
       const s = sentOf(base, f);
       const mayCollide = (!rOnly || rOnly.indexOf(f) >= 0) && !(s && took(r.heard, s.a));
       if (mayCollide && !sameVal(local[f], r.data[f]) && !(known && sameBase(base[f], r.data[f]))) collided.push(f);
-      if (local[f] === undefined) delete data[f];
-      else data[f] = local[f];
+      putBack(r.store, data, r.data, local, f, base);
     }
 
     if (collided.length) {
@@ -498,7 +610,8 @@
                         'vendors', 'components', 'attendance', 'breakdowns',
                         'gatechecks', 'driverreports', 'crewnotes', 'nightlist'];
 
-  const api = { decidePage: decidePage, gateSteps: gateSteps, byStore: byStore, drainPlan: drainPlan,
+  const api = { decidePage: decidePage, gateSteps: gateSteps, insuranceSave: insuranceSave, papersKept: papersKept,
+                putBack: putBack, byStore: byStore, drainPlan: drainPlan,
                 FIRST_STORES: FIRST_STORES,
                 replicaState: replicaState, FUTURE_MS: FUTURE_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

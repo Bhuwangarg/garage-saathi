@@ -30,11 +30,11 @@ var NextMe = (function (root) {
 
   W.register({
     meCheckIn: { en: 'Check in', hi: 'हाज़िरी लगाएं' },
-    meCheckOut: { en: 'Check out', hi: 'छुट्टी लगाएं' },
+    meCheckOut: { en: 'Check out', hi: 'ड्यूटी खत्म' },
     meNoteIn: { en: 'Takes a selfie and your location', hi: 'सेल्फ़ी और आपकी लोकेशन लेता है' },
     meNoteCheckedIn: { en: 'Checked in at {0}', hi: '{0} बजे हाज़िरी लगी' },
     meNoteCheckedInAt: { en: 'Checked in at {0} · {1}', hi: '{0} बजे हाज़िरी लगी · {1}' },
-    meNoteCheckedOut: { en: 'Checked out at {0}', hi: '{0} बजे छुट्टी लगी' },
+    meNoteCheckedOut: { en: 'Checked out at {0}', hi: '{0} बजे ड्यूटी खत्म हुई' },
     meBusTonight: { en: 'Your bus tonight', hi: 'आज रात आपकी बस' },
     meNoBus: { en: 'No bus for you tonight', hi: 'आज रात आपके लिए कोई बस नहीं' },
     meSeat1: { en: 'Driver 1', hi: 'ड्राइवर 1' },
@@ -55,10 +55,16 @@ var NextMe = (function (root) {
     meSent: { en: 'Sent', hi: 'भेजी' },
     meJobMade: { en: 'Job card made', hi: 'जॉब कार्ड बना' },
     meCancelled: { en: 'Cancelled', hi: 'रद्द' },
+    meTakeBack: { en: 'Take back', hi: 'वापस लें' },
+    meTakeBackT: { en: 'Take back this report?', hi: 'यह रिपोर्ट वापस लें?' },
+    meTakeBackMsg: { en: '{0}. The supervisor will no longer see it.', hi: '{0}। सुपरवाइज़र को यह अब नहीं दिखेगी।' },
+    meTaken: { en: 'Report taken back', hi: 'रिपोर्ट वापस ली गई' },
+    meTooLate: { en: 'This report is already being dealt with. It cannot be taken back now.', hi: 'इस रिपोर्ट पर काम शुरू हो चुका है। अब वापस नहीं ली जा सकती।' },
     meWhichPart: { en: 'Which part', hi: 'कौन सा हिस्सा' },
     meWrong: { en: 'What is wrong?', hi: 'क्या खराबी है?' },
     meWrongPh: { en: 'For example: brakes pull to the left', hi: 'जैसे: ब्रेक बाईं ओर खिंचते हैं' },
     mePhoto: { en: 'Photo', hi: 'फ़ोटो' },
+    mePhotoBad: { en: 'This picture could not be opened. Take it again.', hi: 'यह फ़ोटो खुल नहीं सकी। फिर से लीजिए।' },
     meBus: { en: 'Bus', hi: 'बस' },
     meChooseBus: { en: 'Choose a bus', hi: 'बस चुनिए' },
     meSending: { en: 'Sending', hi: 'भेज रहे हैं' },
@@ -139,6 +145,9 @@ var NextMe = (function (root) {
       return r && !r._deleted && ((user && user.id && r.by === user.id) || (crew && r.driverId === crew.id));
     }).sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
   }
+
+  /* A report can be taken back while it is open and has no job card: what the server takes from its reporter. */
+  function takeable(r) { return String(r.status || '') === 'open' && !r.jobId; }
 
   /* v2 AREAS: `value` is the stable English the record carries; the label beside it is a word. */
   var AREAS = [
@@ -253,8 +262,34 @@ var NextMe = (function (root) {
     return sectionHead(W.t('meMyReports'), '') + K.group({ rows: mine.slice(0, 5).map(function (r) {
       var cancelled = String(r.status || '') === 'cancelled', taken = r.jobId || String(r.status || '') === 'addressed';
       var badge = cancelled ? K.badge(W.t('meCancelled'), 'grey') : (taken ? K.badge(W.t('meJobMade'), 'green') : K.badge(W.t('meSent'), 'grey'));
-      return K.row({ title: String(r.problem || '') || areaWord(r.category), sub: [areaWord(r.category), r.at ? K.ago(r.at, now) : ''].filter(function (x) { return !!x; }).join(' · '), badge: badge });
+      var row = { title: String(r.problem || '') || areaWord(r.category), sub: [areaWord(r.category), r.at ? K.ago(r.at, now) : ''].filter(function (x) { return !!x; }).join(' · '), badge: badge };
+      if (takeable(r)) {
+        row.act = 'meTakeBack'; row.args = String(r.id);
+        row.right = { html: '<span class="ct-tint">' + esc(W.t('meTakeBack')) + '</span>' };
+      }
+      return K.row(row);
     }) });
+  }
+
+  /* Asks, then reads the report again in the one transaction that writes it: a report that got its job card while the
+     question was up is left as it is. A report never sent yet goes once, already cancelled. */
+  function takeBack(ctx, id) {
+    var K = root.Kit, r = byId(ctx.rows('driverreports'), id);
+    if (!r || !takeable(r)) return Promise.resolve();
+    var what = (String(r.problem || '') || areaWord(r.category)).replace(/[\s.।]+$/, '');
+    return K.dialog({ title: W.t('meTakeBackT'), body: W.t('meTakeBackMsg', [what]), ok: W.t('meTakeBack') }).then(function (yes) {
+      if (!yes) return null;
+      var already = false;
+      return root.DB.patch('driverreports', r.id, function (row) {
+        if (row.status === 'cancelled') { already = true; return false; }
+        if (!takeable(row)) return false;
+        row.status = 'cancelled';
+        row.resolvedAt = ctx.now();
+      }).then(function (saved) {
+        K.toast(W.t(saved || already ? 'meTaken' : 'meTooLate'));
+        return Promise.resolve(ctx.load(['driverreports'])).then(function () { ctx.redraw(); });
+      }).then(null, function () { K.toast(W.t('shNotSaved')); });
+    });
   }
 
   /* The whole Me, as one string. o.ready: the stores have been read (the check-in button is drawn before: a person at a
@@ -307,6 +342,7 @@ var NextMe = (function (root) {
     });
     K.on(el, 'meReport', function (b) { cur.ctx.open('reportProblem', undefined, b); });
     K.on(el, 'meFuel', function (b) { cur.ctx.open('fuelEntry', undefined, b); });
+    K.on(el, 'meTakeBack', function (b) { takeBack(cur.ctx, b.args); });
     K.on(el, 'meRetry', function () { ui.key = null; ui.failed = false; cur.ctx.redraw(); });
   }
 
@@ -350,7 +386,8 @@ var NextMe = (function (root) {
       K.chips({ id: 'meArea', on: st.area, items: AREAS.map(function (a) { return { id: a.key, label: W.t(a.word) }; }) });
     out += '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('meWrong')) + '</h2></div>' +
       '<div class="k-group"><textarea class="me-text" id="me-what" rows="4" placeholder="' + esc(W.t('meWrongPh')) + '">' + esc(st.text) + '</textarea></div>';
-    out += '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('mePhoto')) + '</h2></div>' + K.photo({ id: 'me-photo', label: '' });
+    out += '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('mePhoto')) + '</h2></div>' + K.photo({ id: 'me-photo', label: '' }) +
+      '<p class="sh-err" id="me-bad" role="alert" hidden></p>';
     return out;
   }
 
@@ -388,8 +425,15 @@ var NextMe = (function (root) {
           if (!ev.target || ev.target.id !== 'me-photo') return;
           var file = ev.target.files && ev.target.files[0];
           if (!file) return;
+          var box = ev.target;
           shrink(file, 900).then(function (data) {
-            if (!data) return;
+            var bad = el.querySelector('#me-bad');
+            if (!data) {                    // said, and the box emptied so the same picture can be chosen again
+              box.value = '';
+              if (bad) { bad.textContent = W.t('mePhotoBad'); bad.hidden = false; }
+              return;
+            }
+            if (bad) bad.hidden = true;
             st.photo = data;
             var slot = el.querySelector('.k-photo-slot');
             if (slot) { slot.style.backgroundImage = 'url(' + data + ')'; slot.classList.add('me-has'); }

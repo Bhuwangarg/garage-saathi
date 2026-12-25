@@ -960,7 +960,7 @@ var NextPasses = (function (root) {
           var q = byId(ctx.rows('gatepasses'), id) || p;
           if (!q.billPhoto) return;
           atBill = true;
-          h.update('<div class="ct-bill-photo"><img class="ct-bill-img" alt="" src="' + esc(q.billPhoto) + '"></div>' + '<div class="sh-gap"></div>' +
+          h.update('<div class="ct-bill-photo"><img class="ct-bill-img" alt="" src="' + root.Kit.pic(q.billPhoto) + '"></div>' + '<div class="sh-gap"></div>' +
             K().group({ rows: [K().row({ act: 'gpBillBack', title: { html: '<span class="gp-tint">' + esc(t('gpBackTo')) + '</span>' } })] }));
         });
         K().on(el, 'gpBillBack', function () { atBill = false; again(); });
@@ -1018,7 +1018,7 @@ var NextPasses = (function (root) {
     if (sent) out += '<p class="sh-fact">' + esc(t('gpSentWith', [sent])) + '</p>';
     out += k.group({ rows: [k.field({ id: 'gp-serial-back', label: t('gpSerialRet'), stack: true, autocap: 'characters', value: st.serial })] }) + '<div class="sh-gap"></div>';
     out += '<label class="ct-slot' + (st.photo ? ' ct-slot-has' : '') + '">' +
-      (st.photo ? '<img class="ct-slot-img" alt="" src="' + esc(st.photo) + '">' : root.Icon('camera', 28) + '<span class="ct-slot-t">' + esc(t('gpBillPhotoSlot')) + '</span>') +
+      (st.photo ? '<img class="ct-slot-img" alt="" src="' + root.Kit.pic(st.photo) + '">' : root.Icon('camera', 28) + '<span class="ct-slot-t">' + esc(t('gpBillPhotoSlot')) + '</span>') +
       '<input class="k-vh" id="gp-bill-photo" type="file" accept="image/*" capture="environment"></label>';
     if (ctx.can('outsideJob')) {
       out += '<div class="sh-gap"></div>' + k.group({ rows: [k.field({ id: 'gp-cost', label: t('gpChargedF'), inputmode: 'numeric', unit: '₹', value: st.cost })] });

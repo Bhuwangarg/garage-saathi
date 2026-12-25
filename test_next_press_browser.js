@@ -18,6 +18,8 @@
  *   P6  Kit.afterPress itself, on a page of its own
  *   P7  each other place that draws by itself: held down on one of its buttons, its draw is made to land. The button
  *       stands until its click, and the draw comes then.
+ *   R6c (small rules) the Inbox is being scrolled, a report arrives and the finger comes down 200 ms later: the row under
+ *       the finger opens. A page nobody touches draws what arrived at once, and one scrolled without a stop within 3 s.
  *
  * The people work side by side, each on a device of their own, so the run is as long as the longest of them.
  *
@@ -25,7 +27,7 @@
  * Env: NEXTPRESS_PORT  port for the server (default 8793; scripts/run-tests.py hands each browser suite one of its own)
  *      NEXTPRESS_ROOT  the tree under test, by default this one. On one from before afterPress every P is red: what stays
  *                      green there is what was right before (a note typed and the sheet left, a save that failed)
- *      NEXTPRESS_ONLY  a pattern: only the people whose name it finds (notes, phone, desk, kit, places)
+ *      NEXTPRESS_ONLY  a pattern: only the people whose name it finds (notes, phone, desk, kit, places, inbox)
  *
  * No PIN and no token is written or printed (next_seam_kit.js). No Chrome: NOT MEASURED, and the suite exits 0. */
 'use strict';
@@ -424,6 +426,8 @@ const login = async (p, id, fails) => {
   await p.evaluate((no) => window.__hold(Sync, 'registerRoster', no ? { then: (yes, not) => not(new Error('told to')) } : { pins: {} }), !!fails);
   await press(p, 'mouse', '[data-control="person-makepin"]');
   await until(() => p.evaluate(() => window.__asked > 0), 5000);
+  /* the login's own record was written first, and the sheet is drawn for that: a moment later on a busy machine */
+  await until(() => p.evaluate(() => !document.querySelector('[data-control="person-makepin"]')), 5000);
   return '[data-control="person-docs"] [data-act="slot"]';
 };
 const SAVED = { ok: true, body: { reg: 'XX00PR0001', regText: 'XX00 PR 0001', source: 'office' } };
@@ -463,7 +467,7 @@ const PLACES = (pics) => ({
       (p) => p.evaluate(() => { window.__refused.unshift({ key: 'jobcards|crew-desk', store: 'jobcards', id: 'crew-desk', reason: 'no', at: 2 }); Profile.refusedNow(1, []); return true; })]
   ],
   desk: [
-    ['a paper of a bus, its photo', async (p) => { await sheet(p, 'busPaper', { busId: 'yard', kind: 'insurance' }); await snap(p, box('data-ba-photo', 'paper'), pics[0]); return box('data-ba-photo', 'paper'); }, land],
+    ['a paper of a bus, its photo', async (p) => { await sheet(p, 'busPaper', { busId: 'yard', kind: 'fitness' }); await snap(p, box('data-ba-photo', 'paper'), pics[0]); return box('data-ba-photo', 'paper'); }, land],
     ['a service, the photo before', async (p) => { await sheet(p, 'busService', { busId: 'yard' }); await snap(p, box('data-ba-photo', 'before'), pics[0]); return box('data-ba-photo', 'after'); }, land],
     ['a fill put right, a place that is none, left by the press', async (p) => { await sheet(p, 'fuelEdit', { id: 'f-1', kind: 'fuel' }); await p.type('#ba-place', 'the pump'); return 'label:has(> #n4-full)'; }, null, { edge: true }],
     ['the names on the passenger lists, the signal back', async (p) => {
@@ -527,6 +531,70 @@ async function places(where, say, o) {
   return p;
 }
 
+/* Sixteen cards that wait to be signed off, so that the Inbox scrolls; and report(id), a driver's report, which stands
+   above them all when it comes. Put in when the others are done: they count the cards of the yard. */
+const INBOX = `
+c = S.db(); rev = S._base_rev(c); now = S.now_ms(); DAY = 86400000
+for n in range(1, 17):
+    rev = S._upsert_record(c, "jobcards", "iq-%02d" % n, {"id": "iq-%02d" % n, "busId": "yard", "problem": "Waiting %d" % n, "priority": "medium", "type": "general", "status": "done",
+        "assignees": [], "beforePhotos": [], "afterPhotos": [], "partsUsed": [], "partRequests": [], "coreReturns": [], "createdAt": now - 30 * DAY, "closedAt": now - (n + 1) * DAY, "closedBy": "u-owner"}, now, rev)
+c.commit(); c.close()
+def report(id):
+    c = S.db(); S._upsert_record(c, "driverreports", id, {"id": id, "busId": "yard", "status": "open", "category": "Brakes", "problem": "Brakes " + id, "at": S.now_ms()}, S.now_ms(), S._base_rev(c)); c.commit(); c.close()
+S.report = report`;
+
+async function inbox(say, { person, s }) {
+  await s.py(INBOX);
+  const p = await person('u-sup', K.PHONE);
+  await press(p, 'finger', '[data-act="tab"][data-args="inbox"]');
+  await until(() => p.evaluate(() => document.querySelectorAll('[data-act="n4Item"]').length >= 16), 10000);
+  await p.evaluate(() => { window.__hit = []; document.addEventListener('click', (e) => { const r = e.target.closest('[data-act="n4Item"]'); if (r) window.__hit.push(r.getAttribute('data-args')); }, true); document.querySelector('.fr-screen').scrollTop = 200; return true; });
+  await sleep(900);
+  /* a hand that goes on scrolling, a pixel to and fro; and when a report that was sent for is here, and when it is drawn */
+  const scrolling = async () => { await p.evaluate(() => { let d = 1; window.__roll = setInterval(() => { document.querySelector('.fr-screen').scrollTop += d; d = -d; }, 80); return true; }); await sleep(300); };
+  const stopped = () => p.evaluate(() => { clearInterval(window.__roll); return true; });
+  const fetch = async (id) => {
+    await s.py('S.report("' + id + '")');
+    await p.evaluate((x) => {
+      const w = window.__t = { came: 0, drawn: 0 }, row = '[data-act="n4Item"][data-args="unsafe:' + x + '"]';
+      const look = setInterval(() => {
+        if (!w.came && (S.cache.driverreports || []).some((r) => r.id === x)) w.came = performance.now();
+        if (w.came && !w.drawn && document.querySelector(row)) { w.drawn = performance.now(); clearInterval(look); }
+      }, 10);
+      Sync.tick();
+      return true;
+    }, id);
+  };
+  const came = () => until(() => p.evaluate(() => !!window.__t.came), 8000);
+  const took = async () => { await until(() => p.evaluate(() => !!window.__t.drawn), 8000); return p.evaluate(() => (window.__t.drawn ? Math.round(window.__t.drawn - window.__t.came) : -1)); };
+
+  const aim = await p.evaluate(() => { const r = document.elementFromPoint(120, 380).closest('[data-act="n4Item"]'), b = r.getBoundingClientRect(); return { x: 120, y: b.top + b.height / 2, id: r.getAttribute('data-args'), scrolled: document.querySelector('.fr-screen').scrollTop }; });
+  await scrolling();
+  await fetch('r-moving');
+  const there = await came();
+  await stopped();
+  await sleep(200);
+  await HAND.finger.down(p, aim);
+  await sleep(60);
+  await HAND.finger.up(p);
+  const open = await until(() => p.$('.k-sheet[data-sheet="inboxItem"]'), 3000);
+  const hit = await p.evaluate(() => window.__hit), drawn = await took();
+  say('R6c a report arrives while the Inbox is scrolled and the finger comes down 200 ms later: the row under it opens', there && aim.scrolled > 0 && !!open && hit.join() === aim.id && drawn >= 0, { aim, hit, drawn, open: !!open });
+  await shut(p);
+
+  await sleep(900);
+  await fetch('r-still');
+  const still = await took();
+  say('R6c on a page nobody touches, what arrives is drawn at once', still >= 0 && still < 500, { ms: still });
+
+  await scrolling();
+  await fetch('r-long');
+  const long = await took();
+  await stopped();
+  say('R6c on a page scrolled without a stop, what arrives is drawn within 3 seconds all the same', long >= 2000 && long < 4000, { ms: long });
+  return p;
+}
+
 K.run(launch, async ({ browser, dir, check, server }) => {
   const s = await server({ tree: ROOT, port: PORT, dir }).start();
   await s.py(SEED);
@@ -558,5 +626,13 @@ K.run(launch, async ({ browser, dir, check, server }) => {
     say(name + ': nothing went wrong on the page', !wrong.length, wrong);
     return said;
   }));
+  if (ONLY.test('inbox')) {                                  // alone, after the others: it puts cards of its own in the yard
+    const said = [], say = (n, ok, why) => { said.push([n, !!ok, why]); };
+    let p = null;
+    try { p = await inbox(say, all); } catch (e) { say('inbox: the run', false, (e && e.stack) || String(e)); }
+    const wrong = p ? K.threw(p) : [];
+    say('inbox: nothing went wrong on the page', !wrong.length, wrong);
+    found.push(said);
+  }
   found.forEach((said) => said.forEach((x) => check(x[0], x[1], x[2])));
 });

@@ -43,9 +43,9 @@ What must hold:
   - two devices editing different fields from one base both land; the same field from both: the later
     push wins, whatever its stamp; a gate check's items are one field;
   - a breakdown, a supplier and a bill the same (22 Dec): the job card linked on one phone stays under the hours
-    typed at the desk on a copy from before it; a storekeeper's "paid" on a copy from before the office corrected
-    the bill lands beside the correction, where it was refused as a change of the bill, and naming the amount
-    still is;
+    typed at the desk on a copy from before it; a supervisor's "paid" on a copy from before the owner corrected
+    the bill lands beside the correction; a storekeeper changes nothing on a bill that is entered, and "paid"
+    has a sentence of its own (owner, 22 Dec), on an old copy as on the latest;
   - a write on the latest copy, its own stamp older than the stored row: applied, stamped just above it;
     a field it changed and did not name is the stored row's;
   - a record with no base, with base but no valid touched, a delete, a write onto a deleted record, and a
@@ -243,6 +243,67 @@ check("a supervisor's company on a copy of a bus whose paper was renewed and odo
       landed(r) and got.get("company") == "Eicher", "%s %s" % (r, got))
 check("  ...the paper keeps its new expiry, and the odometer stays marked broken",
       [d.get("expiry") for d in got.get("docs") or []] == ["2027-12-31"] and got.get("odoBroken") is True, str(got))
+print("\nTwo people put two different papers of one bus right (`papers` beside the pair, contract 4.7)")
+
+
+def paper(kind, number, expiry, **more):
+    return dict({"type": kind, "number": number, "expiry": expiry}, **more)
+
+
+def papers_of(rid):
+    return {(d.get("type"), d.get("number")): d for d in (row("buses", rid)[0] or {}).get("docs") or []}
+
+
+def bus_with(rid, *docs):
+    """The owner writes a bus with these papers; returns the stored copy and its stamp, both phones' copy and base."""
+    assert landed(push(OWNER, "buses", {"id": rid, "regNo": "RJ14 PA 9", "docs": list(docs)}, stamp()))
+    return row("buses", rid)
+
+
+INS, FIT, PER = ("Insurance", "P-1"), ("Fitness", "F-1"), ("Permit", "R-1")
+FIRST = (paper(*INS, 1), paper(*FIT, 1), paper(*PER, 1))
+copy, base = bus_with("b-two", *FIRST)
+fit = dict(copy, docs=[paper(*INS, 1), paper(*FIT, 2), paper(*PER, 1)])
+assert landed(push(SUP, "buses", fit, stamp(), base=base, touched=["docs"], papers=[list(FIT)]))
+ins = dict(copy, docs=[paper(*INS, 5), paper(*FIT, 1), paper(*PER, 1), paper("PUC", "U-1", 9)])
+r = push(OWNER, "buses", ins, stamp(), base=base, touched=["docs"], papers=[list(INS), ["PUC", "U-1"]])
+got = papers_of("b-two")
+check("an insurance day put right on a copy from before the desk corrected the fitness day: lands, with the paper added",
+      landed(r) and got[INS]["expiry"] == 5 and got[("PUC", "U-1")]["expiry"] == 9, "%s %s" % (r, got))
+check("  ...and the fitness day keeps the desk's correction", got[FIT]["expiry"] == 2, str(got))
+check("  ...with nothing of what the push said beside it in the record", not ({"papers", "base", "touched"} & set(row("buses", "b-two")[0])))
+copy, base = bus_with("b-gone", *FIRST)
+gone = dict(copy, docs=[paper(*INS, 1), paper(*FIT, 1), paper(*PER, 1, ver=1, removedAt=7, removedBy="u-sup")])
+assert landed(push(SUP, "buses", gone, stamp(), base=base, touched=["docs"], papers=[list(PER)]))
+r = push(OWNER, "buses", dict(copy, docs=[paper(*INS, 5), paper(*FIT, 1), paper(*PER, 1)]), stamp(), base=base, touched=["docs"], papers=[list(INS)])
+got = papers_of("b-gone")
+check("a paper taken off since stays off behind a push that names another one",
+      landed(r) and got[INS]["expiry"] == 5 and got[PER].get("removedAt") == 7 and got[PER].get("ver") == 1, "%s %s" % (r, got))
+copy, base = bus_with("b-same", *FIRST)
+assert landed(push(SUP, "buses", dict(copy, docs=[paper(*INS, 2), paper(*FIT, 1), paper(*PER, 1)]), stamp(), base=base,
+                   touched=["docs"], papers=[list(INS)]))
+r = push(OWNER, "buses", dict(copy, docs=[paper(*INS, 5), paper(*FIT, 1), paper(*PER, 1)]), stamp(), base=base, touched=["docs"], papers=[list(INS)])
+check("the same paper by both: the later push wins, as for any field",
+      landed(r) and papers_of("b-same")[INS]["expiry"] == 5, "%s %s" % (r, papers_of("b-same")))
+for what, said in (("says nothing of its papers, as the version before this one", {}),
+                   ("says it in a way no phone of ours does", {"papers": "P-1"}), ("...or one of them so", {"papers": [list(INS), "F-1"]})):
+    copy, base = bus_with("b-old", *FIRST)
+    assert landed(push(SUP, "buses", dict(copy, docs=[paper(*INS, 1), paper(*FIT, 2), paper(*PER, 1)]), stamp(), base=base,
+                       touched=["docs"], papers=[list(FIT)]))
+    r = push(OWNER, "buses", dict(copy, docs=[paper(*INS, 5), paper(*FIT, 1), paper(*PER, 1)]), stamp(), base=base, touched=["docs"], **said)
+    got = papers_of("b-old")
+    check("a phone that %s: taken whole, as before" % what, landed(r) and got[INS]["expiry"] == 5 and got[FIT]["expiry"] == 1, "%s %s" % (r, got))
+twin = (paper("Permit", "", 1), paper("Permit", "", 2), paper(*INS, 1))
+copy, base = bus_with("b-twin", *twin)
+r = push(OWNER, "buses", dict(copy, docs=[paper("Permit", "", 1), paper("Permit", "", 2), paper(*INS, 5)]), stamp(), base=base, touched=["docs"], papers=[list(INS)])
+docs = (row("buses", "b-twin")[0] or {}).get("docs")
+check("two papers with no number between them, neither named: both stay, each with its own day",
+      landed(r) and [d["expiry"] for d in docs if d["type"] == "Permit"] == [1, 2] and [d["expiry"] for d in docs if d["type"] == "Insurance"] == [5], str(docs))
+r = push(OWNER, "buses", dict(copy, docs=[paper(*INS, 6)]), stamp(), base=base, touched=["docs"], papers=[list(INS)])
+docs = (row("buses", "b-twin")[0] or {}).get("docs")
+check("a paper left out of the list and not named is still there, as before", landed(r) and len(docs) == 3
+      and [d["expiry"] for d in docs if d["type"] == "Insurance"] == [6], str(docs))
+
 assert landed(push(OWNER, "drivers", {"id": "d-back", "name": "Mohan", "phone": "9000000011", "status": "left",
                                       "leftAt": stamp(), "leftReason": "Resigned"}, stamp()))
 copy, base = row("drivers", "d-back")                     # a crew manager's copy, from while Mohan was away
@@ -424,8 +485,8 @@ WORK = {
                 "the supplier's phone corrected on one, its GSTIN on another"),
     "purchases": ({"supplier": "Sharma Auto Spares", "billNo": "SA-7", "amount": 4800, "billPhoto": "/uploads/a.jpg",
                    "paymentStatus": "pending", "paidAt": None, "paidBy": None},
-                  (OWNER, {"amount": 4700}), (STORE, {"paymentStatus": "paid", "paidAt": 1, "paidBy": STORE["id"]}),
-                  "the amount corrected by the office, the bill marked paid by the storekeeper on the copy from before"),
+                  (OWNER, {"amount": 4700}), (SUP, {"paymentStatus": "paid", "paidAt": 1, "paidBy": SUP["id"]}),
+                  "the amount corrected by the owner, the bill marked paid by a supervisor on the copy from before"),
     "fuel": ({"busId": "b1", "at": 1000, "loggedAt": 2000, "by": STORE["id"], "litres": 375, "cost": 35562,
               "odometer": 239965, "full": True}, (CM, {"at": 500}), (SUP, {"litres": 357, "cost": 33900}),
              "a diesel fill's day put right by one, its litres and rupees by another"),
@@ -435,7 +496,8 @@ WORK = {
 for store, (first, one, two, what) in WORK.items():
     for newer in (True, False):
         rid = "%s-%s" % (store, "new" if newer else "old")
-        assert landed(push(OWNER, store, dict(first, id=rid), stamp())), store
+        # A name of its own: two new suppliers of one name are one (test_small_rules.py, R6b).
+        assert landed(push(OWNER, store, dict(first, id=rid, **({"name": rid} if store == "vendors" else {})), stamp())), store
         copy, base = row(store, rid)
         made = None if newer else stamp()
         r1 = push(one[0], store, dict(copy, **one[1]), stamp(), base=base, touched=sorted(one[1]))
@@ -447,11 +509,20 @@ for store, (first, one, two, what) in WORK.items():
 copy, base = row("purchases", "purchases-new")
 r = push(STORE, "purchases", dict(copy, amount=1), stamp(), base=base, touched=["amount"])
 check("the storekeeper naming the amount is refused, on the latest copy as before",
-      reasons(r) == ["a bill cannot be changed after it is entered, only marked paid"]
+      reasons(r) == ["a bill cannot be changed after it is entered"]
       and row("purchases", "purchases-new")[0]["amount"] == 4700, str(r))
 r = push(STORE, "purchases", dict(copy, amount=1), stamp(), base=base - 1, touched=["amount", "paymentStatus"])
-check("  ...and on an old one", reasons(r) == ["a bill cannot be changed after it is entered, only marked paid"]
+check("  ...and on an old one", reasons(r) == ["a bill cannot be changed after it is entered"]
       and row("purchases", "purchases-new")[0]["amount"] == 4700, str(r))
+rid, first = "purchases-st", WORK["purchases"][0]
+assert landed(push(STORE, "purchases", dict(first, id=rid), stamp()))
+copy, base = row("purchases", rid)
+assert landed(push(OWNER, "purchases", dict(copy, amount=4700), stamp(), base=base, touched=["amount"]))
+r = push(STORE, "purchases", dict(copy, paymentStatus="paid", paidAt=1, paidBy=STORE["id"]), stamp(), base=base,
+         touched=["paymentStatus", "paidAt", "paidBy"])
+check("  ...and their \"paid\" from an old copy is refused for what it is, not as a change of the amount",
+      reasons(r) == ["only the owner or a supervisor marks a bill as paid"]
+      and row("purchases", rid)[0]["paymentStatus"] == "pending", str(r))
 
 print("\nEvery field of every store is put back unless named")
 S.push([{"store": "drivers", "id": "d-1", "updatedAt": stamp(),
@@ -899,11 +970,13 @@ for who in (OWNER, SUP):
     got, r = corrected(who, "jobcards", rid, {"labourHours": 4})
     check("the %s puts labour hours 10 down to 4 on the latest copy: stored 4" % who["role"],
           landed(r) and got.get("labourHours") == 4, "%s %s" % (r, got.get("labourHours")))
-for who, odo in ((OWNER, 125000), (SUP, 120000)):
-    got, r = corrected(who, "buses", "b-w", {"odometer": odo, "lastServiceOdo": odo - 1000})
-    check("the %s puts the odometer down to %d and the last service to %d: both stored"
-          % (who["role"], odo, odo - 1000),
-          landed(r) and got.get("odometer") == odo and got.get("lastServiceOdo") == odo - 1000, str(got))
+got, r = corrected(OWNER, "buses", "b-w", {"odometer": 125000, "lastServiceOdo": 124000})
+check("the owner puts the odometer down to 125000 and the last service to 124000: both stored",
+      landed(r) and got.get("odometer") == 125000 and got.get("lastServiceOdo") == 124000, str(got))
+# A bus's own reading is the owner's alone to put down (owner, 22 Dec; test_small_rules.py has the rest of it).
+got, r = corrected(SUP, "buses", "b-w", {"odometer": 120000, "lastServiceOdo": 119000, "company": "Volvo"})
+check("a supervisor puts them down: they stay, and the rest of the save lands",
+      landed(r) and (got.get("odometer"), got.get("lastServiceOdo"), got.get("company")) == (125000, 124000, "Volvo"), str(got))
 opened("jc-w-m", labourHours=10)
 for who in (MECH, STORE):
     got, r = corrected(who, "jobcards", "jc-w-m", {"labourHours": 4})

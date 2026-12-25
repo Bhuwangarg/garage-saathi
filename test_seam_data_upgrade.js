@@ -1,37 +1,44 @@
-/* The day this build reaches a phone that still owes the server something, and the day it is taken back.
+/* The day this build reaches a phone that still owes the server something, and the day an earlier one is put back.
  * Run: node test_seam_data_upgrade.js     (no browser; exits non-zero on any failure)
  *
  * THE SEAM. Two builds meet on one device. What the build before left there -- its database, its list of what is still
  * to go, what the server turned down, the snapshots it kept of what a change started from, its session -- is what
  * v2/db.js and v2/sync.js of this one start from, and if this one is taken back it is the other way round. And the two
  * halves do not change over in one moment: a page stays open on the old build with the new server behind it, or on
- * this one with the old server. The device here is made by the build before itself (fc2a0e4, live until this one): its
- * own pages, run on v2_seam_kit.js, save the changes and are shut, and this build is opened on what they left.
+ * this one with the old server. The device here is made by a build from before the field-by-field rules itself (fc2a0e4,
+ * live until 22 Dec 2026, and still what a phone left in a drawer since then runs): its own pages, run on
+ * v2_seam_kit.js, save the changes and are shut, and this build is opened on what they left.
+ *
+ * WHICH BUILD IS PUT BACK is another one. This build gives the device's database a higher number, and a browser does not
+ * open a database by a lower number than it has: a build that insists on its own opens nothing. Since 3ecd89e a build
+ * opens what is there whatever its number (v2/db.js openNamed), so that is the build put back here (cases 8 and 9), and
+ * nothing older can be.
  *
  * Seventeen changes people make with no signal, each on five records, one for each way it can travel:
  *   live    made on the build before, sent by it to its own server: what the change is worth there, and the measure of
  *           the other four
  *   up      made on the build before, still waiting when this build opens on the device
  *   stays   made on the build before, sent by the page that made it, left open, to this build's server
- *   back    made on this build, still waiting when the build before is put back, page and server
- *   open    made on this build, sent by the page that made it, left open, to the server of the build before
+ *   back    made on this build, still waiting when the earlier one is put back, page and server
+ *   open    made on this build, sent by the page that made it, left open, to the server of the one put back
  * The server must end with the same record whichever way it came, and people must be told the same. That holds for what
  * the build before loses, too: a change it saved cannot say what it started from (contract 4.7, "What it does not
  * fix"), so its note still opens a card closed meanwhile.
  *
- * TWO THINGS END OTHERWISE.
- *   Going up, by the contract (4.4 `drivers`): a phone number put right on the build before, of a driver marked left
- * meanwhile. The build before took it and brought the driver back, on his bus, his login on. This one's server turns
- * it down: he stays left, the crew manager is told that it did not go, and it has to be typed again.
- *   Going back: this build's server writes on a job card who has been taken off it (`prevAssignees`). The server before
- * puts that back into an older copy that lacks it, counts the copy as corrected and lets it in: a part issued on a copy
- * from before the card was given to another mechanic gives the card back to the first one, where the build before kept
- * the move and turned the copy down. With the field taken off the stored cards as the build before is put back
- * (TAKE_OFF, below) nothing ends otherwise; case 8 goes back without that first, and then with it.
+ * THREE THINGS END OTHERWISE, all by the contract (4.4 `drivers`, 4.7).
+ *   A phone number put right of a driver marked left meanwhile. The build before took it and brought the driver back, on
+ * his bus, his login on. Sent by that build to this one's server it is turned down: he stays left, the crew manager is
+ * told that it did not go, and it has to be typed again. Made on this build it says what it changed: the number lands and
+ * he stays left, on the server put back too.
+ *   A part issued on a copy from before the card was given to another mechanic. The build before turned the copy down and
+ * told the storekeeper; made on this build the part lands and the card stays with the mechanic it was given to.
+ *   A note on a card closed meanwhile. Made on the build before it opens the card again; made on this one the note lands
+ * and the card stays closed.
  *
- * Env: SEAMUP_PORT (scripts/run-tests.py gives it one), SEAMUP_OLD (a tree of the build before; without it, git's own
- * copy, and where git has none every check is reported NOT MEASURED), SEAMUP_SERVER and SEAMUP_CLIENT (another tree in
- * the place of this build's halves: how a break is shown to go red). Each case goes on from the one before it. */
+ * Env: SEAMUP_PORT (scripts/run-tests.py gives it one), SEAMUP_OLD and SEAMUP_BACK (trees of the build before and of the
+ * one put back; without them, git's own copies, and where git has none every check is reported NOT MEASURED),
+ * SEAMUP_SERVER and SEAMUP_CLIENT (another tree in the place of this build's halves: how a break is shown to go red).
+ * Each case goes on from the one before it. */
 'use strict';
 process.env.TZ = process.env.TZ || 'Asia/Kolkata';
 const { execFileSync } = require('child_process');
@@ -41,19 +48,21 @@ const path = require('path');
 const kit = require('./v2_seam_kit.js');
 const { same, sleep } = kit;
 
-const BEFORE = 'fc2a0e4';
-let OLD = process.env.SEAMUP_OLD || '';
-if (!OLD) {
-  OLD = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-seam-before-'));
-  process.on('exit', () => fs.rmSync(OLD, { recursive: true, force: true }));
+/* The tree of a build: the one named in the environment, or git's own copy of the commit. */
+function tree(env, commit) {
+  if (process.env[env]) return process.env[env];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-seam-before-'));
+  process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
   try {
-    const tar = execFileSync('git', ['archive', BEFORE], { cwd: __dirname, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 });
-    execFileSync('tar', ['-x', '-C', OLD], { input: tar });
+    const tar = execFileSync('git', ['archive', commit], { cwd: __dirname, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 });
+    execFileSync('tar', ['-x', '-C', dir], { input: tar });
   } catch (e) {
-    console.log('NOT MEASURED  every check: the build before (' + BEFORE + ') could not be exported here: set SEAMUP_OLD to a tree of it');
+    console.log('NOT MEASURED  every check: the build ' + commit + ' could not be exported here: set ' + env + ' to a tree of it');
     process.exit(0);
   }
+  return dir;
 }
+const OLD = tree('SEAMUP_OLD', 'fc2a0e4'), BACK = tree('SEAMUP_BACK', '3ecd89e');
 
 const K = kit({ prefix: 'SEAMUP', first: OLD, people: ['u-owner', 'u-sup', 'u-store', 'u-m1'], env: { RL_SYNC_PER_MIN: '100000' }, before });
 const { check } = K;
@@ -241,7 +250,7 @@ const left = (x) => same(x.had, x.has) && !!x.had.uid;
 /* What was put aside on a device, and why, without the way's own name. */
 const aside = (d, w) => plain(w, d.owes().aside).sort();
 
-const LEFT = 'a crew phone number, the driver marked left meanwhile', MOVED = 'a part issued, the card given to another mechanic meanwhile', NOT_ON = 'you are not on this job';
+const CLOSED = 'a note, the card closed meanwhile', LEFT = 'a crew phone number, the driver marked left meanwhile', MOVED = 'a part issued, the card given to another mechanic meanwhile', NOT_ON = 'you are not on this job';
 const control = {}, heard = {};
 /* Where two values part, the field named; a record inside one is looked into. */
 const isRec = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -276,9 +285,17 @@ async function stillLeft(d, w) {
   check('...and it goes when it is typed again, with him still left', gone(r) && r.phone === '9000000098' && !d.owes().aside.length, { status: r.status, phone: r.phone, owes: d.owes() });
   await K.everywhere('...and', [d], 'drivers', id);
 }
-/* The one thing to do to the stored records when this build is taken back (the header says why). On Postgres, run as is
- * on a scratch one: UPDATE records SET data = (data::jsonb - 'prevAssignees')::text WHERE store = 'jobcards' AND data LIKE '%"prevAssignees"%' */
-const TAKE_OFF = "UPDATE records SET data = json_remove(data, '$.prevAssignees') WHERE store = 'jobcards' AND data LIKE '%\"prevAssignees\"%'";
+/* What a change made on this build comes to on the server put back, where it is not what the build before made of it (the
+ * header says which three): a card stays closed under the note, a driver stays left with his new phone number, and a part
+ * lands on a card that stays with the mechanic it was given to. */
+async function putRight(w) {
+  const c = await server('drivers', 'c-left-' + w), k = await stock(w, 'j-moved-' + w, 'p-sv-' + w), n = await server('jobcards', 'j-shut-' + w);
+  check('the note on the card closed meanwhile is there, and the card stays closed', n.notes === 'needs a second look' && n.status === 'done' && n.closedBy === desk.uid, { status: n.status, notes: n.notes, closedBy: n.closedBy });
+  check('the phone number of the driver marked left meanwhile is there, and he stays left', c.phone === '9000000098' && c.status === 'left' && c.leftReason !== '', { status: c.status, phone: c.phone });
+  check('of the part issued to a card moved meanwhile nothing is lost: on the card, off the shelf and in the ledger, once', k.card.partsUsed.length === 1 && k.card.partsUsed[0].qty === 3 && k.part.qty === 7 && k.ledger.length === 1 && k.moves.length === 1,
+    { partsUsed: k.card.partsUsed, qty: k.part.qty, ledger: k.ledger.length, moves: k.moves });
+  check('...and the card stays with the mechanic it was given to', k.card.assignedTo === 'u-m2' && same((k.card.assignees || []).map((a) => a.userId), ['u-m2']), { assignedTo: k.card.assignedTo, assignees: k.card.assignees });
+}
 /* What is still put aside from the days before, let go. */
 const letGo = async (d) => { for (const x of d.owes().aside) await d.Sync.discard(x[0]); await sync(d); };
 const last = (d, st, id) => d.sent(st, id).pop() || {};
@@ -361,7 +378,7 @@ K.run([
       ['jobcards', 'j-note-up', 'mechanic', (d, id) => d.edit(id, (c) => { c.notes = 'release bearing too'; })],
       ['breakdowns', 'bd-su-early', 'supervisor', async (d, id) => d.ctx().write('breakdowns', Object.assign(await d.DB.get('breakdowns', id), { downtimeHours: 4 }))],
       ['vendors', 'v-su-early', 'storekeeper', async (d, id) => d.ctx().write('vendors', Object.assign(await d.DB.get('vendors', id), { phone: '9000000088' }))],
-      ['purchases', 'pu-su-early', 'storekeeper', async (d, id) => d.ctx().write('purchases', Object.assign(await d.DB.get('purchases', id), { paymentStatus: 'paid', paidAt: Date.now(), paidBy: d.uid }))],
+      ['purchases', 'pu-su-early', 'supervisor', async (d, id) => d.ctx().write('purchases', Object.assign(await d.DB.get('purchases', id), { paymentStatus: 'paid', paidAt: Date.now(), paidBy: d.uid }))],
     ];
     for (const [st, id, p, make] of say) {
       const d = set.B[p], a = await d.row(st, id);
@@ -409,7 +426,7 @@ K.run([
     K.quietly('the PC', [fast]);
   }],
 
-  ['8. a day of this build with no signal, and the build before put back', async () => {
+  ['8. a day of this build with no signal, and an earlier one put back', async () => {
     await desk.close(); await desk.open({ root: K.CLIENT });
     await each('B', letGo);
     await each('C', async (d) => { await letGo(d); await d.close(); await d.open({ root: K.CLIENT }); await sync(d); });
@@ -430,28 +447,26 @@ K.run([
     await made('B', 'back'); await made('C', 'open');
     await meanwhile('back', 'open');
 
-    await deploy(OLD, OLD);
+    await deploy(BACK, BACK);
     await each('C', online);
-    console.log('    pages of this build still open, and nothing done to the stored cards:');
-    await compare('C', 'open', [MOVED], { storekeeper: () => [] });
-    const s = await stock('open', 'j-moved-open', 'p-sv-open');
-    check('of the part issued to a card moved meanwhile nothing is lost: on the card, off the shelf and in the ledger, once', s.card.partsUsed.length === 1 && s.card.partsUsed[0].qty === 3 && s.part.qty === 7 && s.ledger.length === 1 && s.moves.length === 1,
-      { partsUsed: s.card.partsUsed, qty: s.part.qty, ledger: s.ledger.length, moves: s.moves });
-    console.log('    the build before opened again, who was taken off a card taken off the stored cards:');
-    check('there were such cards', await K.change(TAKE_OFF) > 0);
+    console.log('    pages of this build still open:');
+    await compare('C', 'open', [CLOSED, LEFT, MOVED], { storekeeper: () => [] });
+    await putRight('open');
+    console.log('    the build put back opened on the devices:');
     const was = {};
-    await each('B', async (d, p) => { was[p] = await reopen(d, OLD); });
+    await each('B', async (d, p) => { was[p] = await reopen(d, BACK); });
     asLeft(was);
     await each('B', online);
-    await compare('B', 'back', []);
+    await compare('B', 'back', [CLOSED, LEFT, MOVED], { storekeeper: () => [] });
+    await putRight('back');
     const lost = (await K.rows('jobcards')).filter((c) => c.problem === 'Wiper');
     check('the card whose answer was lost is there, once', lost.length === 1 && lost[0].id === 'j-lost' && lost[0].assignedTo === 'u-m1', lost);
   }],
 
-  ['9. and this build put up again, over a change made on it and another made on the build before', async () => {
+  ['9. and this build put up again, over a change made on it and another made on the one put back', async () => {
     const m = set.A.mechanic;
-    const x = await reopen(m, OLD);
-    check('the change made here is on the build before, and still to send', left(x) && x.has.owes.waiting === 1 && (await m.row('jobcards', 'j-again')).labourHours === 4, [x.had.owes, x.has.owes]);
+    const x = await reopen(m, BACK);
+    check('the change made here is on the build put back, and still to send', left(x) && x.has.owes.waiting === 1 && (await m.row('jobcards', 'j-again')).labourHours === 4, [x.had.owes, x.has.owes]);
     await m.edit('j-again', (c) => { c.notes = 'gearbox out'; });
     await deploy(K.SERVER, K.CLIENT);
     await close(desk, 'j-again', 2);

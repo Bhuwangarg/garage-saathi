@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Each field of a record base and touched apply to, by each role that writes it, old copy or latest: as 4.7 says.
 
-Contract 4.7 as revised on 19 Dec. A write of jobcards, buses, drivers, components or gatechecks, and since 22 Dec
-of breakdowns, vendors, purchases, fuel or def, sent with `base` and `touched` keeps the stored value of every
-top-level field `touched` does not name, put back before the guards; a field it names and leaves out stays out, unless a rule of 4.4 keeps it (a reading, a list, a map, a card's
+Contract 4.7 as revised on 19 Dec. A write of jobcards, buses, drivers, components or gatechecks, since 22 Dec
+of breakdowns, vendors or purchases, and since 23 Dec of policies, claims, the garage's settings, fuel or def, sent
+with `base` and `touched` keeps the stored value of every top-level field `touched` does not name, put back before the
+guards; a field it names and leaves out stays out, unless a rule of 4.4 keeps it (a reading, a list, a map, a card's
 parts, a piece's history) or the sender's role never receives it. push() holds such a field as None through the
 guards (_keep_untouched), so that a guard reading a missing field as "keep" refuses its removal as it refuses its
 clearing, and takes it out again after the merge. A guard that cannot take that None raises, and the push with it;
@@ -13,8 +14,9 @@ realistic record of each store -- the shapes v2_layout_fleet.py's fleet and Next
 outside, closed, signed off; a bus; a crew record seated and one marked left; a tyre; a gate round open, with the
 office (the office deciding), held (the one who ran it re-checking) and a driver's own with the office (the office
 deciding, on a copy older in another field); a breakdown with its job card and hours; a supplier; a bill to pay and
-one paid; a fill of diesel and one of AdBlue -- each field named and left out in turn, by each role that may write
-the store, on the latest copy and on a copy from before somebody else's change.
+one paid; a policy with its document and the two marks of a bus; a claim being written and one settled; the garage's
+settings; a fill of diesel and one of AdBlue -- each field named and left out in turn, by each role that may write the
+store, on the latest copy and on a copy from before somebody else's change.
 
 What must hold, for each push:
   - push() answers it, applied or refused, and does not raise;
@@ -30,7 +32,7 @@ named: every field as stored, or refused with the row as it was (no field the pu
 
 What it does not judge is whether a push should have been refused: test_push_base.py does, case by case.
 
-Drives push() against a throwaway SQLite file; 2,042 pushes, about ten seconds.
+Drives push() against a throwaway SQLite file; 2,400 pushes, about ten seconds.
 
     /usr/bin/python3 test_push_base_fields.py
 """
@@ -57,6 +59,7 @@ STORE = {"id": "u-st", "role": "store"}
 MECH = {"id": "u-m1", "role": "mechanic"}
 CM = {"id": "u-cm", "role": "crewmanager"}
 DRV = {"id": "u-drv", "role": "driver"}
+OFFICE = {"id": "u-off", "role": "office"}
 GONE = object()
 
 
@@ -238,10 +241,71 @@ def bill(rid, state):
                                    "paidAt": None, "paidBy": None, "at": t0, "by": STORE["id"], "gstin": "",
                                    "readByAi": {"at": t0, "total": 4800}}, t0), "entering " + rid)
     if state == "paid":
-        latest(STORE, "purchases", rid, paymentStatus="paid", paidAt=stamp(), paidBy=STORE["id"])
-    # Since: the office corrects the bill. The storekeeper, who may only mark one paid, marks the bill they see.
-    pay = {"paymentStatus": "paid", "paidAt": stamp(), "paidBy": STORE["id"]}
-    return "purchases", rid, [(OWNER, {"amount": 4700, "billNo": "SA-78"})], {} if state == "paid" else {STORE["id"]: pay}
+        latest(SUP, "purchases", rid, paymentStatus="paid", paidAt=stamp(), paidBy=SUP["id"])
+    # Since: the office corrects the bill. The storekeeper changes nothing on it (owner, 22 Dec); a supervisor marks it paid.
+    pay = {"paymentStatus": "paid", "paidAt": stamp(), "paidBy": SUP["id"]}
+    return "purchases", rid, [(OWNER, {"amount": 4700, "billNo": "SA-78"})], {} if state == "paid" else {SUP["id"]: pay}
+
+
+PDF = "/uploads/" + "a" * 32 + ".pdf"
+
+
+def policy(rid, state):
+    """A bus's policy with its document, or one of the two marks a bus can have. What it is, its bus and its last day are
+    its id."""
+    t0, bus_id = stamp(), "b-" + rid
+    if state == "term":
+        rid, since = "po-%s-2027-12-31" % bus_id, {"premium": 41000, "number": "OG-26/2"}
+        d = {"kind": "policy", "number": "OG-26/1", "start": "2027-01-01", "expiry": "2027-12-31", "premium": 40000,
+             "idv": 900000, "cover": "comp", "pdf": [PDF], "how": "typed", "renews": "po-%s-2026-12-31" % bus_id}
+    elif state == "off":
+        rid, since = "off-" + bus_id, {"reason": "scrapped"}
+        d = {"kind": "off", "on": True, "reason": "other", "otherWhy": "lent for a month"}
+    else:
+        rid, since = "hand-" + bus_id, {"note": "with the agent, 2nd call"}
+        d = {"kind": "hand", "on": True, "note": "with the agent"}
+    must(push(SUP, "policies", dict(d, id=rid, busId=bus_id), t0), "saving " + rid)
+    if state == "term":
+        latest(OWNER, "policies", rid, idv=905000)          # so it says who changed it, too
+    return "policies", rid, [(SUP2, since)], {}
+
+
+def claim(rid, state):
+    """A claim being written, or one the insurer was told about by phone, followed step by step and settled."""
+    t0, inc = stamp(), "i-" + rid
+    rid = "cl-" + inc
+    if state == "draft":
+        must(push(SUP, "claims", {"id": rid, "incidentId": inc, "busId": "b1", "accidentAt": t0 - 3600000, "place": "Shahpura",
+                                  "note": "hit a gate", "photos": ["/uploads/dent.jpg"], "attach": {"licence": True}}, t0), "writing " + rid)
+        return "claims", rid, [(OWNER, {"note": "hit a gate, driver hurt", "place": "Shahpura toll"})], {}
+    must(push(SUP, "claims", {"id": rid, "incidentId": inc, "note": "hit a gate", "photos": ["/uploads/dent.jpg"],
+                              "toldHow": "phone", "toldRef": "R-1", "toldOtherWayAt": t0}, t0), "telling " + rid)
+    latest(SUP, "claims", rid, claimNo="CL-9", survey={"name": "Mr Sharma", "date": "2026-12-01", "phone": ""},
+           estimate={"amount": 95000, "date": "2026-12-02"})
+    latest(SUP, "claims", rid, approved={"amount": 90000, "date": "2026-12-03"}, notClaimSuggest={"why": "small"},
+           paid={"how": "us", "amount": 90000, "date": "2026-12-04", "ref": "UTR"})
+    latest(SUP, "claims", rid, closed={"how": "settled", "date": "2026-12-05"})
+    return "claims", rid, [(OWNER, {"estimate": {"amount": 120000, "date": "2026-12-02"}, "claimNo": "CL-10"})], {}
+
+
+def garage(rid, state):
+    """The garage's settings: one row, written by the settings pages, by the insurers' and by a policy's save."""
+    t0 = stamp()
+    must(push(OWNER, "meta", {"key": "garage", "biz": "Test Travels", "labourRate": 250, "lateAfter": "09:30", "radius": 200,
+                              "insurers": [{"id": "in-1", "name": "Alpha", "email": "claims@alpha.example", "cc": [], "hours": 48}],
+                              "policyInsurer": {"OG-26/1": "in-1"}}, t0, rid="garage"), "the settings")
+    return "meta", "garage", [(SUP, {"policyInsurer": {"OG-26/1": "in-1", "NIA-7": "in-1"}, "labourRate": 300})], {}
+
+
+def another(store, scene, data, n):
+    """(the id of the `n`th copy of a scene, what of the record goes with it): a policy's id names its bus, a claim's its
+    accident, and the garage's settings are the one row there is."""
+    if store == "policies":
+        mine = "%s-%d" % (data["busId"], n)
+        return scene.replace(data["busId"], mine, 1), {"busId": mine}
+    if store == "claims":
+        return "%s-%d" % (scene, n), {"incidentId": "%s-%d" % (data["incidentId"], n)}
+    return (scene if store == "meta" else "%s-%d" % (scene, n)), {}
 
 
 def fill(rid, state):
@@ -265,14 +329,21 @@ SCENES = [(card, "open", (OWNER, SUP, STORE, MECH)), (card, "outside", (OWNER, S
           (gate, "held", (SUP, SUP2, OWNER)), (gate, "driver", (DRV, SUP, OWNER)),
           (trouble, "", (OWNER, SUP)), (supplier, "", (OWNER, SUP, STORE)),
           (bill, "pending", (OWNER, SUP, STORE)), (bill, "paid", (OWNER, SUP, STORE)),
+          (policy, "term", (OWNER, SUP, OFFICE)), (policy, "off", (OWNER, SUP, OFFICE)), (policy, "hand", (OWNER, SUP, OFFICE)),
+          (claim, "draft", (OWNER, SUP)), (claim, "settled", (OWNER, SUP)), (garage, "", (OWNER, SUP)),
           (fill, "fuel", (OWNER, SUP, CM, STORE)), (fill, "def", (OWNER, SUP, CM, STORE))]
 
 # What the server works out itself on a write it lets through, whatever the body held: a piece's refurbishment
 # count from its history (contract 4.3; the fleet's pieces carry a count their history does not bear out), and a
 # check's record of the items that ever failed, kept by the filler's path from the stored items. A card's former
 # crew is worked out from the crew, and changes only when the crew does.
-SERVER_WORKS_OUT = {"components": ("refurbCount",), "gatechecks": ("failedBefore",)}
+# A policy and a mark say who changed them and when, and a policy how its number reads without spaces; a claim, who gave
+# its number and when, and what it was closed and reopened as.
+SERVER_WORKS_OUT = {"components": ("refurbCount",), "gatechecks": ("failedBefore",),
+                    "policies": ("changedBy", "changedAt", "numberKey", "by", "at"),
+                    "claims": ("claimNoBy", "claimNoAt", "toldOtherWayBy", "closeLog", "suggestLog")}
 FROM_THE_CREW = ("assignees", "assignedTo")
+KEY = {"meta": "key"}              # the field a record's own id stands in, where it is not `id`
 
 
 def kept(store, field, actor, stored, old):
@@ -284,8 +355,8 @@ def kept(store, field, actor, stored, old):
     envelope, because it is the server's own mark on a gate check, which the one who ran it cannot take off (when it
     was sent or released, the decisions before the last), because nobody takes off who logged a fill and when, or because a departure stands against an old copy, its
     status named or not (review of 18 Dec, R2-1)."""
-    if field == "id" or (store == "drivers" and old and field == "status"
-                         and stored.get("status") in ("left", "archived")):
+    if field == KEY.get(store, "id") or (store == "drivers" and old and field == "status"
+                                         and stored.get("status") in ("left", "archived")):
         return True
     seen = S.redact_for(actor, {"store": store, "data": stored})
     if seen is None or field not in seen["data"]:
@@ -294,7 +365,12 @@ def kept(store, field, actor, stored, old):
             or field in S._MERGE_NONNULL_MAX.get(store, ()) or field in S._MERGE_BY_KEY.get(store, ())
             or (store, field) in (("jobcards", "partsUsed"), ("components", "history"))
             or store == "gatechecks" and field in ("sentAt", "releasedAt", "pastDecisions")
-            or store in ("fuel", "def") and field in ("by", "loggedAt")):
+            or store in ("fuel", "def") and field in ("by", "loggedAt")
+            # who entered a policy, and its document, which stays until another is there
+            or store == "policies" and field in ("enteredBy", "enteredAt", "pdf")
+            # what the insurer was told, once told
+            or store == "claims" and stored.get("toldOtherWayAt")
+            and field in S.claim_mail.DRAFT_FIELDS + S.claim_mail.TOLD_FIELDS):
         return True
     return store == "jobcards" and (
         field == "closedBy" or field in ("verifiedBy", "verifiedAt") and stored.get("status") == "verified"
@@ -311,7 +387,7 @@ def judge(store, rid, actor, old, before, at_before, r, named, sent):
         if (after, at) != (before, at_before):
             wrong.append("refused %s, and the row changed" % r["refused"])
         return wrong
-    if at == at_before and S._same_except(before, dict(sent, id=rid), S._REPLAY_STAMPED.get(store, ())):
+    if at == at_before and S._same_except(before, dict(sent, **{KEY.get(store, "id"): rid}), S._REPLAY_STAMPED.get(store, ())):
         # The replay check judges what the phone sent, a null and a missing field alike: what it sent is what is
         # stored, so it is answered applied and nothing is written.
         if after != before:
@@ -356,9 +432,9 @@ def junk(v):
     return "phone"
 
 
-def clone(store, template, rid):
+def clone(store, template, rid, own):
     """The stored record `template` again under `rid`, as stored: one scene made through push() serves every case."""
-    data = dict(json.loads(json.dumps(template[0])), id=rid)
+    data = dict(json.loads(json.dumps(template[0])), id=rid, **own)
     with S._lock:
         c = S.db()
         try:
@@ -387,8 +463,8 @@ for make, state, writers in SCENES:
             # Each field of the record as stored, named and left out in turn; then none named, every field changed.
             for k in keys + [None]:
                 n += 1
-                rid = "%s-%d" % (scene, n)
-                clone(store, template, rid)
+                rid, own = another(store, scene, template[0], n)
+                clone(store, template, rid, own)
                 copy, base = row(store, rid)
                 if old:
                     for by, change in since:

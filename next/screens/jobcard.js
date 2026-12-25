@@ -191,6 +191,7 @@ var NextJob = (function (root) {
   function K() { return root.Kit; }
   function ic(n, s) { return root.Icon(n, s); }
   function esc(s) { return K().esc(s); }
+  function pic(s) { return K().pic(s); }                       // the address a record's picture is asked at
   function A() { return root.App; }
   function tt(id, a) { return W.t(id, a); }
 
@@ -495,7 +496,7 @@ var NextJob = (function (root) {
   function photoTile(p) {
     var u = photoKey(p);
     if (!u) return '';
-    return '<img class="fl-thumb" src="' + esc(u) + '" alt="">';
+    return '<img class="fl-thumb" src="' + pic(u) + '" alt="">';
   }
   /* The photos of one list, and (for whoever may add) the add tile. `name` is the field the input writes. */
   function photoGrid(list, name, canAdd, max) {
@@ -1226,7 +1227,7 @@ var NextJob = (function (root) {
         if (!st.odoBroken) out += '<p class="fl-lab-t">' + esc(tt('flJOdometer')) + '</p><div class="k-group">' + KT.field({ id: 'fl-nj-odo', label: tt('flJOdo'), inputmode: 'numeric', value: st.odo }) + '</div>';
         if (mayMark) out += '<label class="fl-switch"><input type="checkbox" id="fl-nj-broken" data-control="newjob-odobroken"' + (st.odoBroken ? ' checked' : '') + '><span>' + esc(tt('flJOdoBroken')) + '</span></label>';
         out += '<p class="fl-lab-t">' + esc(tt('flJPhotosBefore')) + '</p><div class="fl-thumbs">' +
-          st.photos.map(function (p) { return '<img class="fl-thumb" src="' + esc(p) + '" alt="">'; }).join('') +
+          st.photos.map(function (p) { return '<img class="fl-thumb" src="' + pic(p) + '" alt="">'; }).join('') +
           (st.photos.length < 2 ? '<label class="fl-add" aria-label="' + esc(tt('flJAddPhoto')) + '">' + ic('camera', 22) + '<input class="k-vh" type="file" accept="image/*" capture="environment" data-photo="before"></label>' : '') + '</div>';
       }
       return out;
@@ -1423,7 +1424,7 @@ var NextJob = (function (root) {
     function body() {
       return areaField('fl-dn-note', tt('flJWhatDid'), tt('flJWhatDidPh'), '', 3) +
         '<p class="fl-lab-t">' + esc(tt('flJPhotosAfter')) + '</p><div class="fl-thumbs">' +
-        photos.map(function (p) { return '<img class="fl-thumb" src="' + esc(p) + '" alt="">'; }).join('') +
+        photos.map(function (p) { return '<img class="fl-thumb" src="' + pic(p) + '" alt="">'; }).join('') +
         (photos.length < 2 ? '<label class="fl-add" aria-label="' + esc(tt('flJAddPhoto')) + '">' + ic('camera', 22) + '<input class="k-vh" type="file" accept="image/*" capture="environment" data-photo="after"></label>' : '') + '</div>' +
         '<p class="k-foot">' + esc(tt('flJPhotosNeed')) + '</p>';
     }

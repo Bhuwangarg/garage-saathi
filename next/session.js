@@ -84,12 +84,36 @@ var Session = (function (root) {
     }, true);
   }
 
+  /* A LIST DOES NOT MOVE UNDER A HAND ON ITS WAY (small rules R6c). A press that has begun is held (kit.js afterPress);
+     between two presses, while somebody scrolls or brings a finger or the mouse to a row, what a pull brought moved the
+     rows all the same, and the row under it was another. So what arrives waits until the page has had no pointermove,
+     scroll or wheel for STILL_MS, and at most HELD_MS. On a page nobody touches nothing is later for it. */
+  var STILL_MS = 600, HELD_MS = 3000;
+  var movedAt = 0, held = null;          // held: the timer of what has arrived and waits for a still hand
+  if (root && root.document && typeof root.document.addEventListener === 'function') {
+    ['pointermove', 'scroll', 'wheel'].forEach(function (name) {
+      root.document.addEventListener(name, function () { movedAt = Date.now(); }, { capture: true, passive: true });
+    });
+  }
+  function whenStill(since) {
+    var wait = Math.min(movedAt + STILL_MS, since + HELD_MS) - Date.now();
+    held = wait > 0 ? setTimeout(function () { whenStill(since); }, wait) : null;
+    if (held === null) redraw();
+  }
+
   var redrawTimer = null, routeChanged = false;
-  /* opts.route: the person moved (sign-in, sign-out, a tab). Anything else is a BACKGROUND redraw, and a background
+  /* opts.arrived: what a pull brought, which waits for a still hand (above). Any other redraw asked for meanwhile, a
+     save or a tab, draws at once and takes it with it.
+     opts.route: the person moved (sign-in, sign-out, a tab). Anything else is a BACKGROUND redraw, and a background
      redraw never lands under a field that has the cursor, nor under a finger: a colleague's change that arrives while a
      row is being pressed is drawn once that press has had its click (kit.js afterPress). */
   function redraw(opts) {
     if (opts && opts.route) routeChanged = true;
+    if (opts && opts.arrived) {
+      if (!redrawTimer && held === null) whenStill(Date.now());
+      return;
+    }
+    if (held !== null) { clearTimeout(held); held = null; }
     if (redrawTimer) return;
     redrawTimer = setTimeout(function () {
       redrawTimer = null;
@@ -132,7 +156,7 @@ var Session = (function (root) {
       var names = Object.keys(now);
       var moved = names.length !== Object.keys(before).length;
       for (var j = 0; !moved && j < names.length; j++) moved = now[names[j]] !== before[names[j]];
-      if (moved) redraw();
+      if (moved) redraw({ arrived: true });
     });
   }
 
@@ -181,12 +205,13 @@ var Session = (function (root) {
      (Sync.now): a phone whose clock runs a day fast must not be sent to the PIN pad on every reload. */
   function restore() {
     var s = sync(), d = db();
-    var id = (s && s.tokenUser) ? s.tokenUser() : '';
+    var id = (s && s.tokenUser) ? s.tokenUser() : '', session = tokenHere();
     if (!id || !d || !d.get) { S.user = null; actorHere(s); return Promise.resolve({ user: null }); }
     return Promise.resolve(d.get('users', id)).then(function (u) { return u || null; }, function () { return null; }).then(function (u) {
       if (!u) {
         /* A session for nobody this device can show: ended, and the PIN starts a new one (boot.js, the same case:
            the old app kept its sign-in under another name once and this app synced behind a blank sign-in). */
+        if (picsOwed() !== 'out') picsOwed(session);
         if (s && typeof s.logout === 'function') s.logout();
         if (s && typeof s.setActor === 'function') s.setActor('');
         S.user = null;
@@ -195,6 +220,7 @@ var Session = (function (root) {
       var exp = (s && s.tokenExpiry) ? s.tokenExpiry() : 0;
       var now = (s && s.now) ? s.now() : Date.now();
       if (exp && exp <= now) {
+        if (picsOwed() !== 'out') picsOwed(session);
         if (s && typeof s.logout === 'function') s.logout();
         actorHere(s);
         S.user = null;
@@ -226,6 +252,7 @@ var Session = (function (root) {
          every page of a drain arrives inside one tick. */
       onStatus: function (st) {
         if (st !== 'syncing') pullEnded();
+        if (st === 'synced') { var KP = pick('Kit'); if (KP && KP.picsAgain) KP.picsAgain(); }      // pictures it did not give before
         statusChanged();
       },
       onApplied: function () { pageApplied(); },
@@ -345,6 +372,7 @@ var Session = (function (root) {
     if (d && typeof d.addEventListener === 'function') {
       d.addEventListener('visibilitychange', function () { if (!d.hidden) followDevice(); });
     }
+    root.addEventListener('online', function () { outWait = FIRST_WAIT_MS; picturesOut(); });
   }
 
   /* ===== start (v2/boot.js start) ============================================================================ */
@@ -388,10 +416,11 @@ var Session = (function (root) {
      be a white page on a Core 2 Duo. */
   function enter(user) {
     var first;
-    if (user && user.id) { S.user = user; first = Promise.resolve({ user: user }); }
+    if (user && user.id) { S.user = user; if (picsOwed() !== 'out') picsOwed(''); first = Promise.resolve({ user: user }); }
     else first = restore();
     return first.then(function (r) {
       reconnectStopped = false;
+      picturesOut();
       if (!S.user) {
         if (r && r.expired) hooks.askPin(r.expired, 'ended');
         else hooks.askPin(null, null);
@@ -440,6 +469,47 @@ var Session = (function (root) {
     } catch (e) { /* storage: removed at the next chosen sign-out */ }
   }
 
+  /* THE PICTURES GO WITH THE PERSON: the pass that opens them, and what the browser kept of them. POST /photos/out takes
+     both (saathi-next-photos-signed-in-ui.md 2). Asked, and nothing waits for it. What could not be asked, for want of a
+     signal, stays owed on this device: asked again when the signal is back, at the next sign-in and at the next open; and
+     after 4 seconds, 8, 16, up to 5 minutes, for a phone says "online" before anything gets through, and on the sign-in
+     page nothing else asks the server.
+       'out'      somebody signed out. Has somebody signed in since, their session goes along, and the pass is theirs.
+       a session  that ran out while the app was shut. Only the server knows whether its login is still there: it was
+                  deleted, or has another PIN, and the pictures go; it has only run its hours, and they stay for the same
+                  person. No pull asks that from the sign-in page. */
+  var OWED = 'nextPicturesOut', FIRST_WAIT_MS = 4000, LONGEST_WAIT_MS = 300000;
+  var outTimer = null, outWait = FIRST_WAIT_MS;
+  function picsOwed(what) {
+    try {
+      if (what === undefined) return root.localStorage.getItem(OWED) || '';
+      if (what) root.localStorage.setItem(OWED, what); else root.localStorage.removeItem(OWED);
+    } catch (e) { /* no storage: asked once, now */ }
+    return what || '';
+  }
+  function tokenHere() {
+    var s = sync(), names = (s && s.personNames) || ['v2Token'];
+    try { return root.localStorage.getItem(names[0]) || ''; } catch (e) { return ''; }
+  }
+  function picturesOut(what) {
+    what = what || picsOwed();
+    if (!what) return;
+    var session = what === 'out' ? (S.user ? tokenHere() : '') : what;
+    function later() {
+      if (outTimer || !picsOwed()) return;
+      outTimer = setTimeout(function () { outTimer = null; picturesOut(); }, outWait);
+      outWait = Math.min(outWait * 2, LONGEST_WAIT_MS);
+    }
+    try {
+      root.fetch('/photos/out', { method: 'POST', keepalive: true, headers: session ? { Authorization: 'Bearer ' + session } : {} })
+        .then(function (r) {
+          if (!r || !r.ok) { later(); return; }
+          outWait = FIRST_WAIT_MS;
+          if (picsOwed() === what) picsOwed('');
+        }, later);
+    } catch (e) { later(); }
+  }
+
   function signOut() {
     var s = sync();
     var was = S.user && S.user.id ? String(S.user.id) : '';
@@ -449,6 +519,7 @@ var Session = (function (root) {
     if (s && typeof s.setActor === 'function') s.setActor('');      // the next person's work must not go out under this name
     profile('forgetSaid');
     S.user = null; S.cache = {}; S.route = null;
+    picturesOut(picsOwed('out'));
     if (was) { try { forgetPin(was); } catch (e) { /* the old app's rule: tried at the next sign-out */ } }
     var c = cache();
     /* The copy stays, unless the role is on Cache.REMOVE_ON_SIGN_OUT and nothing of theirs exists only here. Not

@@ -89,9 +89,12 @@ function killTree(runner) {
     + 'rt.kill_tree(p.pid)\n'
     + 'p.wait(timeout=5)\n'
     + 'time.sleep(0.5)\n'
+    /* killed, and not yet collected by the machine's first process, is not running: a container's may take seconds over it */
     + 'def up(k):\n'
-    + '    try:\n        os.kill(k, 0); return True\n'
+    + '    try:\n        os.kill(k, 0)\n'
     + '    except ProcessLookupError:\n        return False\n'
+    + '    try:\n        return open("/proc/%d/stat" % k).read().rsplit(")", 1)[1].split()[0] != "Z"\n'
+    + '    except OSError:\n        return True\n'
     + 'left = [k for k in kids if up(k)]\n'
     + 'for k in left:\n    os.kill(k, 9)\n'
     + 'print(json.dumps({"kids": kids, "left": left}))\n';

@@ -1,0 +1,56 @@
+/* Saathi Next -- insurance policies and accident claims. Prefixes: in- (policies), cl- (claims). Colours only as tokens.
+   Everything else on these sheets is the kit's (k-), the shared sheet pieces (sh-, gp-kv), or an owner-screen card (n4-card). */
+
+/* five counts, or a claim's three totals, in one strip */
+.in-counts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: 12px; background-color: var(--surface); border: 1px solid var(--border-card); border-radius: var(--r-20); box-shadow: var(--sh-card); overflow: hidden; }
+.in-counts-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.in-count { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 60px; padding: 10px 2px 8px; text-align: center; color: var(--ink); }
+.in-count + .in-count { border-left: 1px solid var(--hairline); }
+.in-count-n { font-size: var(--fs-19); line-height: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.in-counts-3 .in-count-n { font-size: var(--fs-16); }
+.in-count-l { font-size: var(--fs-11); line-height: 14px; font-weight: 500; color: var(--text-2); }
+button.in-count:active { opacity: 0.6; }
+.in-counts :focus-visible { outline-offset: -2px; }
+
+/* form pieces the kit has no component for */
+.in-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); background-color: var(--surface); }
+.in-two > .k-field + .k-field { border-top: 0; border-left: 1px solid var(--hairline); }
+.k-field + .in-two, .in-two + .k-field, .in-two + .in-two, .k-row + .in-two { border-top: 1px solid var(--hairline); }
+.in-sel { display: block; width: 100%; height: 24px; padding: 0; border: 0; background-color: transparent; color: var(--ink); font-family: inherit; font-size: var(--fs-15); line-height: 20px; }
+.in-sel:disabled { color: var(--text-4); opacity: 1; }
+.in-form .k-field:focus-within, .in-file:focus-within { outline: 2px solid var(--ink); outline-offset: -2px; }
+.in-file { cursor: pointer; }
+/* chips that are a form's question, not a filter over a list: a full tap target */
+.in-chips .k-chip { min-height: var(--hit); padding: 0 16px; border-radius: var(--r-pill); font-size: var(--fs-13); line-height: 18px; }
+.in-warn { display: flex; align-items: flex-start; gap: 6px; margin: 8px 4px 0; font-size: var(--fs-12); line-height: 16px; color: var(--age-warn); }
+.in-warn .k-icon { flex-shrink: 0; margin-top: 1px; }
+.in-warn-bad { color: var(--age-old); }
+
+/* the walk. The bus card is last in the markup (its Drive link is the last Tab stop) and drawn above the form */
+.in-walk { display: flex; flex-direction: column; }
+.in-walk > .in-last { order: -2; }
+.in-walk > .in-bus { order: -1; }
+.in-last { min-height: 20px; margin: 0 4px 10px; font-size: var(--fs-13); line-height: 20px; color: var(--text-2); }
+.in-bus { margin-bottom: 14px; padding: 14px 16px; }
+.in-bus-r { font-size: var(--fs-20); line-height: 24px; font-weight: 600; letter-spacing: -0.4px; }
+.in-bus-l { margin-top: 2px; font-size: var(--fs-13); line-height: 18px; color: var(--text-2); }
+.in-drive { display: inline-flex; align-items: center; min-height: var(--hit); margin-bottom: -10px; font-size: var(--fs-13); line-height: 18px; font-weight: 600; color: var(--ink); text-decoration: underline; }
+
+/* facts in a card, and the document */
+.in-facts { padding: 14px 16px; }
+.in-facts .gp-kv { margin-top: 0; }
+.in-doc { display: block; width: 100%; height: 72vh; border: 0; border-radius: var(--r-12); background-color: var(--fill); }
+.in-doc-img { height: auto; }
+
+/* the claim */
+.cl-att-i { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0; border-radius: var(--r-10); object-fit: cover; background-color: var(--fill); color: var(--text-2); }
+.cl-tick { width: 22px; height: 22px; margin: 0; flex-shrink: 0; accent-color: var(--action); }
+.cl-mail { margin: 0; padding: 4px 14px 14px; white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: var(--fs-13); line-height: 19px; color: var(--ink); }
+.cl-more > summary { list-style: none; }
+.cl-more > summary::-webkit-details-marker { display: none; }
+.cl-send { display: flex; flex-direction: column; align-items: center; max-width: min(calc(100vw - 88px), 480px); }
+.cl-send > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-send-b { font-size: var(--fs-12); line-height: 16px; font-weight: 500; }
+
+:lang(hi) .in-warn { line-height: 20px; }
+:lang(hi) .in-count-l { line-height: 16px; }

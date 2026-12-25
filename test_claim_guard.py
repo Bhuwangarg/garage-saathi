@@ -203,6 +203,14 @@ push(OWNER, "incidents", "inc-1", dict(INC, _deleted=True), upd=S.now_ms() + 900
 push(OWNER, "incidents", "inc-2", dict(INC, id="inc-2", _deleted=True), upd=S.now_ms() + 9000)
 check("a sent claim outlives its incident", stored("claims", "cl-inc-1").get("sentAt") and not stored("claims", "cl-inc-1").get("_deleted"))
 check("a told claim outlives its incident", not stored("claims", "cl-inc-2").get("_deleted"))
+# Only the owner says that an accident is not claimed, and only the owner takes that back. A supervisor may delete an accident:
+# with the claim went the mark, and the same accident written down again was one to be claimed.
+push(OWNER, "incidents", "inc-9", dict(INC, id="inc-9"), upd=S.now_ms() + 1000)
+push(OWNER, "claims", "cl-inc-9", {"id": "cl-inc-9", "incidentId": "inc-9", "closed": {"how": "notclaimed", "why": "Cheaper to repair"}}, upd=S.now_ms() + 1000)
+check("(an accident the owner marked not claimed)", ((stored("claims", "cl-inc-9") or {}).get("closed") or {}).get("how") == "notclaimed")
+push(SUP, "incidents", "inc-9", dict(INC, id="inc-9", _deleted=True), upd=S.now_ms() + 9000)
+check("the mark outlives its accident, whoever deletes it", stored("incidents", "inc-9").get("_deleted") is True
+      and not stored("claims", "cl-inc-9").get("_deleted") and stored("claims", "cl-inc-9")["closed"]["how"] == "notclaimed")
 
 print("\nInsurers in the garage settings (contract §6.4)")
 G = {"key": "garage", "name": "Test Garage", "labourRate": 400}

@@ -84,21 +84,23 @@ function registerAll() {
  *   mechanic    Today, Jobs, Store, Me        4 tabs, 5 destinations w/ the card
  *   store       Today, Store, Jobs, Fuel, Me  5 tabs, 6 destinations w/ the card
  *   crewmanager Today, Duty, People, Fuel, Reviews, Me   6
- *   office      Today, People, Reviews, Me    4
- *   supervisor  all twelve
- *   owner       all twelve
+ *   office      Today, Policies, People, Reviews, Me   5
+ *   supervisor  all fourteen destinations
+ *   owner       all fourteen destinations
+ * CHANGED ON PURPOSE, insurance-tracker (14 Dec 2026), insurance-tracker-ui.md section 1: Policies and Claims are two new screens, so the pinned counts move 13 -> 15 (14 destinations).
+ * CHANGED ON PURPOSE, insurance-tracker owner answers (15 Dec 2026): the office keeps the policies, so it holds Policies (4 -> 5 screens) and has it in its bar, second.
  * `jobcard` is held wherever `jobs` is: it declares `viewJobs` too and is
  * reached from Jobs (DECISIONS.md §15, screens-shell.md §1.3).
  * ---------------------------------------------------------------------- */
-const ALL13 = ['today', 'attention', 'jobs', 'jobcard', 'buses', 'store', 'money',
+const ALL15 = ['today', 'attention', 'jobs', 'jobcard', 'buses', 'policies', 'claims', 'store', 'money',
                'people', 'duty', 'gate', 'fuel', 'reviews', 'me'];
 const EXPECTED = {
-  owner: ALL13,
-  supervisor: ALL13,
+  owner: ALL15,
+  supervisor: ALL15,
   store: ['today', 'jobs', 'jobcard', 'store', 'fuel', 'me'],
   mechanic: ['today', 'jobs', 'jobcard', 'store', 'me'],
   crewmanager: ['today', 'people', 'duty', 'fuel', 'reviews', 'me'],
-  office: ['today', 'people', 'reviews', 'me'],
+  office: ['today', 'policies', 'people', 'reviews', 'me'],   // CHANGED ON PURPOSE, insurance-tracker owner answers (15 Dec 2026)
   driver: ['me'],
   conductor: ['me'],
 };
@@ -110,13 +112,14 @@ const EXPECTED_YARD = {
   mechanic: ['today', 'jobs', 'store', 'me'],
   store: ['today', 'store', 'jobs', 'fuel', 'me'],
   crewmanager: ['today', 'duty', 'people', 'fuel', 'reviews', 'me'],
-  office: ['today', 'people', 'reviews', 'me'],
+  office: ['today', 'policies', 'people', 'reviews', 'me'],   // CHANGED ON PURPOSE, insurance-tracker owner answers (15 Dec 2026)
   driver: [],
   conductor: [],
 };
 const EXPECTED_MORE = {
-  owner: ['jobs', 'store', 'people', 'duty', 'gate', 'fuel', 'reviews'],
-  supervisor: ['store', 'money', 'people', 'duty', 'gate', 'fuel', 'reviews'],
+  // CHANGED ON PURPOSE, insurance-tracker (14 Dec 2026), insurance-tracker-ui.md section 1: Policies and Claims are two new screens, so the pinned counts move 13 -> 15 (14 destinations).
+  owner: ['jobs', 'policies', 'claims', 'store', 'people', 'duty', 'gate', 'fuel', 'reviews'],
+  supervisor: ['policies', 'claims', 'store', 'money', 'people', 'duty', 'gate', 'fuel', 'reviews'],
 };
 
 function ids(list) { return list.map(function (x) { return x.id; }); }
@@ -197,11 +200,11 @@ function main() {
           const r = Caps.SCREENS[id].openReason;
           return typeof r === 'string' && r.trim().length > 0;
         }));
-  /* Thirteen screens, twelve destinations: `jobcard` has nav:false and is
-   * reached from Jobs (DECISIONS.md §15). */
-  check('thirteen screens', SCREEN_IDS.length === 13);
-  check('…twelve destinations, and jobcard is the one that is not one',
-        SCREEN_IDS.filter(function (id) { return Caps.SCREENS[id].nav; }).length === 12
+  /* Fifteen screens, fourteen destinations: `jobcard` has nav:false and is
+   * reached from Jobs (DECISIONS.md §15). CHANGED ON PURPOSE, insurance-tracker (14 Dec 2026), insurance-tracker-ui.md section 1: Policies and Claims are two new screens, so the pinned counts move 13 -> 15 (14 destinations). */
+  check('fifteen screens', SCREEN_IDS.length === 15);
+  check('…fourteen destinations, and jobcard is the one that is not one',
+        SCREEN_IDS.filter(function (id) { return Caps.SCREENS[id].nav; }).length === 14
         && Caps.SCREENS.jobcard.nav === false
         && Caps.SCREENS.jobcard.parent === 'jobs');
   // One name, three places (screens-shell.md §1.6): no two screens share a
@@ -213,7 +216,7 @@ function main() {
   check('"More" is never a screen id', !Caps.SCREENS.more);
 
   /* ================================================================== *
-   * 3. 8 roles x 13 screens, both directions, against the specs' own
+   * 3. 8 roles x 15 screens, both directions, against the specs' own
    *    table: Router.go(id) false <=> screensFor omits id <=> navFor
    *    omits it.
    *
@@ -258,7 +261,7 @@ function main() {
       if (inNav !== wantNav) navMismatch.push(role + ' x ' + id + ' nav');
     });
   });
-  check('8 roles x 13 screens: the declaration and the route agree'
+  check('8 roles x 15 screens: the declaration and the route agree'
         + (mismatch.length ? ' — ' + mismatch.slice(0, 6).join('; ') : ''),
         mismatch.length === 0);
   check('…and the nav agrees with both, jobcard and the no-nav roles aside'
@@ -341,13 +344,13 @@ function main() {
         + (unknown.length ? ' — ' + unknown.join(', ') : ''), unknown.length === 0);
 
   /* ================================================================== *
-   * 5. Owner and supervisor: 5 yard slots + 7 More rows = 12
+   * 5. Owner and supervisor: 5 yard slots + 9 More rows = 14
    *    destinations, no duplicate, no aria-current on More.
    *
    *    At a desk the two roles differ, and that is the owner's decision
-   *    of 9 Nov 2026 (DECISIONS.md §22): the owner's rail carries all 12
-   *    screens, the supervisor's carries nine and puts Money, People and
-   *    Reviews behind More. He still HOLDS all three — this narrows what
+   *    of 9 Nov 2026 (DECISIONS.md §22): the owner's rail carries all 14
+   *    destinations, the supervisor's carries eight and puts Policies, Claims, Money, People
+   *    and Reviews behind More (CHANGED ON PURPOSE, insurance-tracker (14 Dec 2026), insurance-tracker-ui.md section 1: Policies and Claims are two new screens, so the pinned counts move 13 -> 15 (14 destinations).). He still HOLDS all five — this narrows what
    *    he is shown, not what he may open.
    *
    *    Red when you: add a thirteenth destination, leave More in the
@@ -360,36 +363,36 @@ function main() {
     const desk = Caps.navFor(role, 'desk');
     check(role + ' yard: the slot order the specs give',
           same(ids(yard.items), EXPECTED_YARD[role]));
-    check(role + ' yard: the seven More rows, in rail order',
+    check(role + ' yard: the nine More rows, in rail order',
           same(ids(yard.more), EXPECTED_MORE[role]));
     const dests = ids(yard.items).filter(function (i) { return i !== 'more'; })
       .concat(ids(yard.more));
-    check(role + ' yard: 5 slots + 7 More = 12 destinations, no duplicate',
-          dests.length === 12 && new Set(dests).size === 12);
+    check(role + ' yard: 5 slots + 9 More = 14 destinations, no duplicate',
+          dests.length === 14 && new Set(dests).size === 14);
     if (role === 'owner') {
-      check('owner desk: all 12 items in rail order and no More at all',
-            desk.more.length === 0 && desk.items.length === 12
+      check('owner desk: all 14 items in rail order and no More at all',
+            desk.more.length === 0 && desk.items.length === 14
             && ids(desk.items).indexOf('more') === -1
-            && same(ids(desk.items), ['today', 'attention', 'jobs', 'buses', 'store',
+            && same(ids(desk.items), ['today', 'attention', 'jobs', 'buses', 'policies', 'claims', 'store',
                                       'money', 'people', 'duty', 'gate', 'fuel',
                                       'reviews', 'me']));
     } else {
       check('supervisor desk: nine screens on the rail, More before Me',
             same(ids(desk.items), ['today', 'attention', 'jobs', 'buses', 'store',
                                    'duty', 'gate', 'fuel', 'more', 'me']));
-      check('supervisor desk: Money, People and Reviews sit behind More',
-            same(ids(desk.more), ['money', 'people', 'reviews']));
-      check('supervisor desk: the 12 destinations are all still there, once each',
+      check('supervisor desk: Policies, Claims, Money, People and Reviews sit behind More',
+            same(ids(desk.more), ['policies', 'claims', 'money', 'people', 'reviews']));
+      check('supervisor desk: the 14 destinations are all still there, once each',
             (function () {
               const d = ids(desk.items).filter(function (i) { return i !== 'more'; })
                 .concat(ids(desk.more));
-              return d.length === 12 && new Set(d).size === 12;
+              return d.length === 14 && new Set(d).size === 14;
             }()));
       /* The narrowing is a drawing decision. Holding is what decides whether
        * he may open the screen at all, and the owner left that alone — so the
        * three behind More must still answer true to Caps.holds. */
-      check('supervisor still HOLDS Money, People and Reviews — hidden, not taken away',
-            ['money', 'people', 'reviews'].every(function (id) {
+      check('supervisor still HOLDS Policies, Claims, Money, People and Reviews — hidden, not taken away',
+            ['policies', 'claims', 'money', 'people', 'reviews'].every(function (id) {
               return Caps.holds('supervisor', id);
             }));
     }
@@ -521,10 +524,31 @@ function main() {
    *
    * 47 until bus timing added the 48th, `busTiming`: reading the On time
    * figures and correcting a trip's bus (docs/v2/plan/bus-timing-ux.md, owner's
-   * question b). Checked below against the server's BUS_TIMING_ROLES. */
-  check('48 capabilities: v1\'s 37, four v2 names, the four minted from the '
+   * question b). Checked below against the server's BUS_TIMING_ROLES.
+   *
+   * 48 until the small rules added two (owner's answers of 22 Dec,
+   * docs/v2/plan/saathi-next-small-rules-ui.md): `markPaid`, a supplier's bill
+   * marked as paid, and `correctOdometer`, a bus's own reading put right. Both
+   * are checked below against the server's list.
+   *
+   * 50 until the insurance tracker (its UI spec section 0, and the owner's answers 3 and 7 of 15 Dec 2026) added
+   * three: `insurance` (owner, supervisor, office), which Policies declares, `notClaim`, the owner's alone, and
+   * `suggestNotClaim`, the owner's and the supervisor's. Their role lists are held in test_v2_caps_insurance.js. */
+  check('53 capabilities: v1\'s 37, four v2 names, the four minted from the '
         + 'server\'s own rules -- closeJob, moveJobBus, editFuelFill, '
-        + 'writeBusOdometer -- gatePass, sendClaim and busTiming (got ' + caps.length + ')', caps.length === 48);
+        + 'writeBusOdometer -- gatePass, sendClaim, busTiming, markPaid, correctOdometer, insurance, notClaim '
+        + 'and suggestNotClaim (got ' + caps.length + ')', caps.length === 53);
+  {
+    const srv = require('fs').readFileSync(require('path').join(__dirname, 'sync_server.py'), 'utf8');
+    [['markPaid', 'MARK_PAID_ROLES'], ['correctOdometer', 'ODOMETER_ROLES']].forEach(function (pair) {
+      const m = new RegExp('^' + pair[1] + ' = \\(([^)]*)\\)', 'm').exec(srv);
+      const server = m ? m[1].split(',').map(function (x) { return x.trim().replace(/"/g, ''); })
+        .filter(Boolean).sort().join(',') : '';
+      check(pair[0] + ' has the roles of the server\'s ' + pair[1] + ' (' + server + ')',
+            Array.isArray(Caps.PERMS[pair[0]]) && server !== ''
+            && Caps.PERMS[pair[0]].slice().sort().join(',') === server);
+    });
+  }
   {
     const srv = require('fs').readFileSync(require('path').join(__dirname, 'sync_server.py'), 'utf8');
     const m = /^BUS_TIMING_ROLES = \(([^)]*)\)/m.exec(srv);

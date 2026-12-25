@@ -408,8 +408,9 @@ test('0.8 the screen contains no emoji, no px outside a border, and no new icon 
   const icons = {}; const ctx = vm.createContext({ window: icons }); vm.runInContext(read(V2('ui/icons.js')), ctx);
   const used = (src.match(/draw\('([a-z-]+)'/g) || []).map((m) => m.slice(6, -1))
     .concat((src.match(/(?:icon|mark):\s*'([a-z-]+)'/g) || []).map((m) => m.replace(/.*'([a-z-]+)'/, '$1')));
-  used.forEach((n) => assert(n in icons.ICONS, 'icon("' + n + '") is not in the set of 34'));
-  assert.strictEqual(Object.keys(icons.ICONS).length, 34, 'the icon set is at its cap and this slice may not grow it');
+  used.forEach((n) => assert(n in icons.ICONS, 'icon("' + n + '") is not in the set of 35'));
+  // CHANGED ON PURPOSE, insurance-tracker (14 Dec 2026): the 35th mark `shield` was approved for Policies and Attention's insurance rows (insurance-tracker-ui.md section 0 "Icons"); two `doc` marks side by side on the owner's rail is the tyre/battery problem icons.js records.
+  assert.strictEqual(Object.keys(icons.ICONS).length, 35, 'the icon set is 35 (shield added for the insurance tracker, UI spec section 0); this slice may not grow it further');
   const css = read(V2('ui/fuel.css'));
   assert(!/#[0-9a-f]{3,8}\b|rgb\(|rgba\(|oklch|color-mix/.test(css.replace(/\/\*[\s\S]*?\*\//g, '')), 'a colour literal in fuel.css');
 });

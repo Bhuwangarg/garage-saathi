@@ -51,6 +51,9 @@ SCHEMA = (
         rb_id TEXT PRIMARY KEY, its_id TEXT NOT NULL, confirmed INTEGER NOT NULL DEFAULT 0, at BIGINT NOT NULL)""",
 )
 
+TABLES = ("bt_services", "bt_stops", "bt_assignments", "bt_pings", "bt_stop_events", "bt_trip_state", "bt_reports_sent",
+          "bt_service_map")
+
 EVENT_COLS = ("date", "service_id", "seq", "name", "reg", "sched_ms", "arrived_ms", "departed_ms",
               "delay_min", "status", "left_early", "projected_delay_min", "updated")
 STOP_KEYS = ("seq", "name", "lat", "lng", "sched", "day", "kind", "point_id")

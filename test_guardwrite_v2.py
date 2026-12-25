@@ -246,15 +246,20 @@ check("receive stock and a supplier bill  ->  allowed",
                                    "lines": [{"partId": "p-1", "qty": 5}]}) == "allowed")
 check("  …a vendor record  ->  allowed",
       verdict(STORE, "vendors", {"id": "v-1", "name": "Shree Motors"}) == "allowed")
-check("  …marking that bill paid afterwards  ->  allowed",
+check("  …marking that bill paid afterwards is not theirs (owner, 22 Dec)  ->  refused",
       verdict(STORE, "purchases", {"id": "pu-1", "vendorId": "v-1", "amount": 5000,
                                    "paymentStatus": "paid", "paidAt": now, "paidBy": "u-st",
-                                   "lines": [{"partId": "p-1", "qty": 5}]}) == "allowed")
+                                   "lines": [{"partId": "p-1", "qty": 5}]})
+      == "only the owner or a supervisor marks a bill as paid")
+check("  …a supervisor's is  ->  allowed",
+      verdict(SUP, "purchases", {"id": "pu-1", "vendorId": "v-1", "amount": 5000,
+                                 "paymentStatus": "paid", "paidAt": now, "paidBy": "u-sup",
+                                 "lines": [{"partId": "p-1", "qty": 5}]}) == "allowed")
 check("  …but changing its amount afterwards  ->  refused",
       verdict(STORE, "purchases", {"id": "pu-1", "vendorId": "v-1", "amount": 1,
                                    "paymentStatus": "paid",
                                    "lines": [{"partId": "p-1", "qty": 5}]})
-      == "a bill cannot be changed after it is entered, only marked paid")
+      == "a bill cannot be changed after it is entered")
 check("a shelf count  ->  allowed",
       verdict(STORE, "audits", {"id": "au-1", "at": now,
                                 "lines": [{"partId": "p-1", "counted": 8}]}) == "allowed")

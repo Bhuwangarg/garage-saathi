@@ -113,6 +113,7 @@ var NextCounter = (function (root) {
     ctShelfName: { en: '{0} · {1}', hi: '{0} · {1}' },
 
     ctBillPhoto: { en: 'Bill photo', hi: 'बिल की फ़ोटो' },
+    ctPhotoBad: { en: 'This picture could not be opened. Take it again.', hi: 'यह फ़ोटो खुल नहीं सकी। फिर से लीजिए।' },
     ctTakeAgain: { en: 'Take it again', hi: 'फिर से लीजिए' },
     ctSupplier: { en: 'Supplier', hi: 'सप्लायर' },
     ctNewSupplier: { en: 'Or a new supplier', hi: 'या नया सप्लायर' },
@@ -188,6 +189,7 @@ var NextCounter = (function (root) {
   }
   function trim(s) { return String(s === null || s === undefined ? '' : s).replace(/^\s+|\s+$/g, ''); }
   function esc(s) { return root.Kit.esc(s); }
+  function pic(s) { return root.Kit.pic(s); }                  // the address a record's picture is asked at
   function group(n) { return root.fmt.groupIndian(Number(n)); }
   function rupees(n) { return root.fmt.rupees(Number(n)); }
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
@@ -496,7 +498,8 @@ var NextCounter = (function (root) {
       moves.push({
         id: 'l-' + now.toString(36) + '-' + i.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
         partId: p.id, type: variance < 0 ? 'out' : 'in', qty: Math.abs(variance), jobId: null,
-        reason: variance < 0 ? 'Audit shortfall (shrinkage)' : 'Audit surplus', by: by, at: now
+        reason: variance < 0 ? 'Audit shortfall (shrinkage)' : 'Audit surplus', by: by, at: now,
+        counted: counted        // what was on the shelf: the server sets the book by it, whenever the line arrives
       });
     }
     void k;
@@ -1322,7 +1325,7 @@ var NextCounter = (function (root) {
     var K = root.Kit, B = root.NextBillRead, slot, byKey = Object.create(null), i;
     o = o || {};
     slot = '<label class="ct-slot' + (st.photo ? ' ct-slot-has' : '') + '">' +
-      (st.photo ? '<img class="ct-slot-img" alt="" src="' + esc(st.photo) + '">' : Icon('camera', 28) + '<span class="ct-slot-t">' + esc(W.t('photographBill')) + '</span>') +
+      (st.photo ? '<img class="ct-slot-img" alt="" src="' + pic(st.photo) + '">' : Icon('camera', 28) + '<span class="ct-slot-t">' + esc(W.t('photographBill')) + '</span>') +
       '<input class="k-vh" id="ct-bill-photo" type="file" accept="image/*" capture="environment"></label>';
     var again = '<label class="k-row k-row-tap ct-tint-row" for="ct-bill-photo"><span class="k-row-main"><span class="k-row-title ct-tint">' + esc(W.t('ctTakeAgain')) + '</span></span></label>';
     if (st.items.length) for (i = 0; i < arr(cache.parts).length; i++) if (cache.parts[i]) byKey[cache.parts[i].id] = cache.parts[i];
@@ -1342,7 +1345,8 @@ var NextCounter = (function (root) {
     if (st.gstin) supplier.push(K.row({ title: W.t('brGstin'), right: { text: st.gstin } }));
     /* each group in its own box, for the fade of what a reading filled in */
     var part = function (name, html) { return '<div class="ct-gap"></div><div data-ct-part="' + name + '">' + html + '</div>'; };
-    return '<div class="ct-slot-wrap">' + slot + '</div>' + (st.photo ? '<div class="k-group ct-again">' + again + '</div>' : '') +
+    return '<div class="ct-slot-wrap">' + slot + '</div>' + (st.photoBad ? '<p class="sh-err" role="alert">' + esc(W.t('ctPhotoBad')) + '</p>' : '') +
+      (st.photo ? '<div class="k-group ct-again">' + again + '</div>' : '') +
       '<div id="br-read">' + (o.failed ? '' : B.blockHtml(st, Date.now(), o.coming)) + '</div>' +
       (o.failed ? '<p class="sh-err">' + esc(W.t('shCouldNot', [W.t('ctWhatStock')])) + '</p><div class="ct-more">' + K.button({ label: W.t('kitTapRetry'), kind: 'secondary', act: 'ctStockRetry' }) + '</div>' : '') +
       part('supplier', K.group({ head: W.t('ctSupplier'), rows: supplier }) + '<div id="ct-new-sup">' + newSupplierNote(st, cache, o) + '</div>') +
@@ -1672,13 +1676,19 @@ var NextCounter = (function (root) {
           el.querySelector('.k-sheet-body').scrollTop = top;
         }
         el.addEventListener('change', function (ev) {
-          var file, mine;
-          if (!ev.target || ev.target.id !== 'ct-bill-photo') return;
-          file = ev.target.files && ev.target.files[0];
+          var file, mine, input = ev.target;
+          if (!input || input.id !== 'ct-bill-photo') return;
+          file = input.files && input.files[0];
           if (!file) return;
           mine = ++shots;
           shrink(file, 900).then(function (data) {
-            if (!data || gone || mine !== shots) return;
+            if (gone || mine !== shots) return;
+            st.photoBad = !data;
+            if (!data) {               // said, and the box emptied so that the same file can be chosen again
+              input.value = '';
+              K.afterPress(redraw);
+              return;
+            }
             st.photo = data;
             asked++;                   // an answer on its way is about the photo before this one
             if (st.rd.state !== 'limit') st.rd = { state: 'idle', since: 0 };
@@ -1794,9 +1804,9 @@ var NextCounter = (function (root) {
     rows.push(r(W.t('ctDate'), dateName(b.at) || '–'));
     rows.push(r(W.t('ctTotal'), billSum(b)));
     rows.push(K.row({ title: paid ? W.t('ctPaid') : W.t('ctUnpaid'), right: { html: K.badge(W.t(paid ? 'ctPaid' : 'ctUnpaid'), paid ? 'green' : 'orange') } }));
-    return (b.billPhoto ? '<div class="ct-bill-photo"><img class="ct-bill-img" alt="" src="' + esc(b.billPhoto) + '"></div>' : '') +
+    return (b.billPhoto ? '<div class="ct-bill-photo"><img class="ct-bill-img" alt="" src="' + pic(b.billPhoto) + '"></div>' : '') +
       K.group({ rows: rows }) +
-      (!paid && ctx.can('bills') ? '<div class="ct-more">' + K.button({ label: W.t('ctMarkPaid'), kind: 'secondary', act: 'ctMarkPaid' }) + '</div>' : '');
+      (!paid && ctx.can('markPaid') ? '<div class="ct-more">' + K.button({ label: W.t('ctMarkPaid'), kind: 'secondary', act: 'ctMarkPaid', control: 'bill-markpaid' }) + '</div>' : '');
   }
 
   /* v2 markPaid(): one question first, naming the supplier and the amount; the only three fields a non-manager may
@@ -1823,7 +1833,11 @@ var NextCounter = (function (root) {
       name: 'ctBill', title: word(b.supplier) || W.t('ctNoSupplier'), detent: 'large', body: billBody(b, cache, ctx),
       onOpen: function (h) {
         K.on(h.el, 'ctMarkPaid', function () {
-          markPaid(b, ctx).then(function (r) { if (r.ok) h.close(); });
+          markPaid(b, ctx).then(function (r) {
+            if (!r.ok) return;
+            if (!r.was && away()) K.toast(W.t('shSavedPhone'));
+            h.close();
+          });
         });
         /* the supplier the bill was entered against, else the name written on it (parity UI 12.3): both are handed on, for
            a supplier who has been taken off the list since */
@@ -1858,7 +1872,7 @@ var NextCounter = (function (root) {
     App.defineSheet('stockIn', stockSpec, { receiveStock: { id: 'stockin-save', where: 'sheet:stockIn' }, addPurchase: { id: 'stockin-save', where: 'sheet:stockIn' } });
     App.defineSheet('countShelf', countSpec);
     App.defineSheet('bills', billsSpec, { bills: { id: 'bills-list', where: 'sheet:bills' }, addPurchase: { id: 'bills-list', where: 'sheet:bills' } });
-    App.defineSheet('ctBill', billSpec);
+    App.defineSheet('ctBill', billSpec, { markPaid: { id: 'bill-markpaid', where: 'sheet:ctBill' } });
     App.defineSheet('ctItem', itemSpec);
     App.defineSheet('ctLow', lowSpec);
   }

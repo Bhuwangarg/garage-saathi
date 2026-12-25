@@ -17,6 +17,17 @@
  *   L6  the same for a bus's crew, at the desk: what to do is said, and the pane has the rows to do it with
  *   L7  the signal gone and back while a name, or a new login's PIN, is being typed: the box holds what was typed, the
  *       cursor is where it was, and what is typed on goes in there and is what is saved
+ *   L8  a part and a stock line go to the server saying that this phone's counts go by its stock lines
+ *   L9  your own PIN changed and the answer lost: it is found out by signing in with the new one, the person stays
+ *       signed in, the phone keeps the new PIN, and without a signal the new one lets them in and the old one does not
+ *   L10 the answer lost and the sign-in too: nobody can say, and that is what is said; the person signs in again with
+ *       the new PIN. Nothing done at the server: "Not saved", and they stay signed in
+ *   L11 the form: what is said before anything is sent; a wrong PIN, a PIN that is refused, too many tries, no signal
+ *   L12 a send under way on the old session while the PIN is changed is answered 401: that is no sign-out
+ *   L13 another tab of the same person open meanwhile: it waits, takes the new session, and stays signed in
+ *   L14 the sheet closed while asking: the answer is still taken and said. Signed out meanwhile: no session is made
+ *   L15 a renewal of the old session that arrives after the change is not written over the new one
+ *
  *
  * Run: node test_next_login_line_browser.js        (exits non-zero on any failure)
  * Env: NEXTLOGIN_PORT  port for the server (default 8799; scripts/run-tests.py hands each browser suite one of its own)
@@ -54,7 +65,29 @@ real = S.Handler.do_POST
 def do_POST(self):
     who = (self.headers.get("Authorization") or "").replace("Bearer ", "").split(".")[0]
     told = lambda: T.get(who + " " + self.path) or T.get(who + " *")
-    how = told() if self.path.startswith("/auth/") else None
+    how = told() if self.path.startswith("/auth/") else T.get(who + " /push") if self.path.startswith("/push") else None
+    if how == "held":
+        while not T.get(who + " go"): time.sleep(0.05)
+        how = None
+    if how and how.startswith("after"):
+        line, self.wfile = self.wfile, io.BytesIO()
+        try: real(self)
+        finally: said, self.wfile = self.wfile, line
+        time.sleep(float(how.split()[1]))
+        line.write(said.getvalue())
+        return
+    if how == "resent":
+        # done, the answer lost, and the same call made again (a browser does that by itself on a kept connection that
+        # closed): the second carries the session the first one ended
+        was, line = self.rfile, self.wfile
+        body = was.read(int(self.headers.get("Content-Length") or 0))
+        self.rfile, self.wfile = io.BytesIO(body), io.BytesIO()
+        try:
+            real(self)
+            self.rfile, self.wfile = io.BytesIO(body), line
+            real(self)
+        finally: self.rfile, self.wfile = was, line
+        return
     if how == "hang":
         while told() == "hang": time.sleep(0.05)
         return self._drop()
@@ -129,6 +162,31 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   /* a record the server has from before; a person's or a bus's sheet */
   const record = (store, rec) => s.py('c = S.db(); S._upsert_record(c, ' + JSON.stringify(store) + ', ' + JSON.stringify(rec.id) + ', json.loads(' + JSON.stringify(JSON.stringify(rec)) + '), S.now_ms(), S._base_rev(c)); c.commit(); c.close()');
   const crew = async (p, name, id) => { await p.evaluate((a) => { App.sheet(a.name, { id: a.id }); return true; }, { name, id }); await p.waitForSelector(sheet(name)); };
+
+  /* Change your PIN, pressed as a person presses it */
+  const DONE = 'PIN changed. Your other phones will ask for the new one.';
+  const UNSURE = 'No answer came. The PIN may have changed. When asked to sign in, try the new PIN first, then the old one.';
+  const change = sheet('pfPin') + ' [data-act="pfPinGo"]';
+  const another = (...not) => { let v = aPin(); while (not.indexOf(v) >= 0 || v === '0000') v = aPin(); return v; };
+  const pinSheet = async (p) => { await p.evaluate(() => { App.sheet('pfPin'); return true; }); await p.waitForSelector(sheet('pfPin')); };
+  const typePins = async (p, now, pin) => { await write(p, '#pf-pin-now', now); await write(p, '#pf-pin-new', pin); await write(p, '#pf-pin-again', pin); };
+  const errLine = (p) => text(p, sheet('pfPin') + ' #pf-pin-err');
+  const inside = (p) => p.evaluate(() => !!Session.S.user && !document.querySelector('.si-pad'));
+  const stored = (p) => p.evaluate(() => localStorage.getItem('v2Token') || '');
+  const keptIs = (p, id, pin) => p.evaluate((a) => JSON.parse(localStorage.getItem('creds') || '{}')[a.id] === a.pin, { id, pin });
+  const keys = async (p, pin) => { for (const d of pin) await p.click('.si-pad [data-act="key"][data-args="' + d + '"]'); };
+  /* a report written on the phone reaches the server: the session it has is good */
+  const works = async (p, me, tag) => {
+    await p.evaluate((a) => DB.put('driverreports', { id: 'seam-' + a.tag, by: a.me, problem: 'Line', status: 'open', at: Date.now() }).then(() => Sync.tick()).then(() => true), { me, tag });
+    return !!(await until(() => s.rec('driverreports', 'seam-' + tag), 15000));
+  };
+  /* every address the page asks, from now on */
+  const spy = (p) => p.evaluate(() => {
+    const real = window.fetch;
+    window.__asked = [];
+    window.fetch = function (url) { window.__asked.push(String(url)); return real.apply(window, arguments); };
+    return true;
+  });
 
   /* a roster that makes nobody a login. An empty one would: the server then takes everybody whose record it has, and the
      PINs of the scenes beside this one would go to the wrong page. */
@@ -272,8 +330,9 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       await line(me, set, 'late');
       await crew(p, 'person', 'seam-d1');
       await press(p, go);
-      await hurried(p, async () => { await asks(p, 'Give ' + named + ' a new PIN?'); await yes(p); await until(() => dead(p, go), 2000); });
-      check('L4 a PIN is being made, and the row says so', /Working/.test(await text(p, go)) && await dead(p, go), await text(p, go));
+      /* looked at in one moment: the call is hurried, and on a slow machine it had given up between one look and the next */
+      const busy = await hurried(p, async () => { await asks(p, 'Give ' + named + ' a new PIN?'); await yes(p); return until(() => p.evaluate((q) => { const e = document.querySelector(q); return !!e && e.getAttribute('aria-disabled') === 'true' && /Working/.test(e.innerText); }, go), 2000); });
+      check('L4 a PIN is being made, and the row says so', busy, await text(p, go));
       const w1 = await asks(p, 'No answer came');
       check('L4 the server hangs: it is said that no answer came, that the PIN may be working and what to do', w1.startsWith(MAY), { w1, said: await said(p) });
       check('L4 ...no PIN is shown, and the row is there to be pressed again', !(await p.$(sheet('pinOnce'))) && await free(p, go) && await isPin(his, old), await top(p));
@@ -426,6 +485,248 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       const b3 = await box('lg-name');
       check('L7 whoever has gone somewhere else meanwhile stays there', b3 && b3.join() === 'Line Else,', b3);
       check('L7 nothing went wrong on the page', !quiet(p), quiet(p));
+    }),
+
+    /* What a part and a stock line go with (saathi-next-small-rules-ui.md, R6a): the server moves the count by the line
+       for a record that says `lines`, and takes the number as before from one that does not. */
+    scene('L8', async () => {
+      const [me, pin] = await person('store'), p = await phone(me, pin);
+      await p.evaluate(() => {
+        const real = window.fetch;
+        window.__pushed = [];
+        window.fetch = function (url, o) {
+          if (/\/push$/.test(String(url))) JSON.parse(o.body).records.forEach((r) => window.__pushed.push([r.store, r.id, r.lines === undefined ? null : r.lines, r.data.lines === undefined]));
+          return real.apply(window, arguments);
+        };
+        return true;
+      });
+      await p.evaluate((me) => DB.put('parts', { id: 'seam-p1', name: 'Line Part', qty: 2, unit: 'pcs' })
+        .then(() => DB.put('ledger', { id: 'seam-l1', partId: 'seam-p1', delta: 2, type: 'in', at: Date.now() }))
+        .then(() => DB.put('driverreports', { id: 'seam-r1', userId: me, problem: 'Line', status: 'open', createdAt: Date.now() })), me);
+      await p.evaluate(() => Sync.tick());
+      await K.sent(p);
+      const got = await p.evaluate(() => window.__pushed);
+      const mark = (store, id) => got.filter((r) => r[0] === store && r[1] === id).map((r) => r[2]);
+      check('L8 a part and a stock line go with the mark, beside the record and not in it',
+        mark('parts', 'seam-p1')[0] === 1 && mark('ledger', 'seam-l1')[0] === 1 && got.every((r) => r[3]), got);
+      check('L8 ...and no other record has it', mark('driverreports', 'seam-r1').length > 0 && mark('driverreports', 'seam-r1').every((v) => v === null), got);
+      check('L8 nothing went wrong on the page', !quiet(p), quiet(p));
+    }),
+
+    scene('L9', async () => {
+      const [me, old] = await person('driver'), pin = another(old), p = await phone(me, old);
+      await press(p, '.ct-screen [data-act="profile"]');
+      await press(p, sheet('profile') + ' [data-control="profile-pin"]');
+      await p.waitForSelector(sheet('pfPin'));
+      await typePins(p, old, pin);
+      await line(me, '/auth/setpin', 'mute');
+      await press(p, change);
+      const w = await hears(p, 20000);
+      check('L9 the server changed the PIN and its answer is lost: the person is told that it is changed, and the sheet closes', w === DONE && await isPin("id = '" + me + "'", pin) && !!(await until(async () => !(await p.$(sheet('pfPin'))), 3000)), { w, line: await errLine(p) });
+      await line(me, '/auth/setpin');
+      check('L9 ...they are still signed in', await inside(p), await top(p));
+      check('L9 ...what they write goes, on the new session', await works(p, me, 'l9'), await p.evaluate(() => Sync.info()));
+      check('L9 ...and the PIN the phone keeps is the new one', await keptIs(p, me, pin));
+      await p.setOffline(true);
+      await p.evaluate(() => { Session.expire(); return true; });
+      await p.waitForSelector('.si-pad', { timeout: 10000 });
+      await keys(p, old);
+      await sleep(1500);
+      check('L9 without a signal the old PIN lets nobody in', !(await inside(p)) && !!(await p.$('.si-pad')));
+      await keys(p, pin);
+      check('L9 ...and the new one does', !!(await until(() => inside(p), 8000)), await text(p, '.si'));
+      await p.setOffline(false);
+      check('L9 nothing went wrong on the page', !quiet(p), quiet(p));
+    }),
+
+    scene('L10', async () => {
+      const [me, old] = await person('driver'), pin = another(old), p = await phone(me, old);
+      await pinSheet(p); await typePins(p, old, pin);
+      await line(me, '/auth/setpin', 'mute'); await line(me, '/auth/login', 'hang');
+      const w = await hurried(p, async () => { await press(p, change); return until(() => errLine(p), 30000); });
+      check('L10 no answer, and none to signing in with the new PIN: it is said that it may have changed, and which to try', w === UNSURE, { w, said: await said(p) });
+      check('L10 ...the sheet stays, and the person is not thrown out under it', !!(await p.$(sheet('pfPin'))) && !(await p.$('.si-pad')));
+      check('L10 ...the phone keeps the PIN it had', await keptIs(p, me, old));
+      await line(me, '/auth/setpin'); await line(me, '/auth/login');
+      await p.evaluate(() => { Kit.sheet.top().close(); return true; });
+      await p.evaluate((me) => DB.put('driverreports', { id: 'seam-l10', by: me, problem: 'Line', status: 'open', at: Date.now() }).then(() => Sync.tick()).then(() => true), me);
+      check('L10 the change was made, so the server asks them to sign in again', !!(await until(() => p.$('.si-pad'), 15000)));
+      await keys(p, pin);
+      check('L10 ...the new PIN lets them in, and what waited on the phone is sent', !!(await until(() => inside(p), 15000)) && await K.sent(p) && !!(await s.rec('driverreports', 'seam-l10')));
+
+      const two = another(pin);
+      await pinSheet(p); await typePins(p, pin, two);
+      await line(me, '/auth/setpin', 'cut');
+      await press(p, change);
+      const w2 = await until(() => errLine(p), 20000);
+      check('L10 the line lost before anything was done: the new PIN is refused, so it is said that nothing is saved', w2 === 'Not saved. Try again.' && await isPin("id = '" + me + "'", pin), w2);
+      await line(me, '/auth/setpin');
+      check('L10 ...they stay signed in, with the PIN they had', await inside(p) && await works(p, me, 'l10b') && await keptIs(p, me, pin));
+
+      await p.evaluate(() => { Kit.sheet.top().close(); return true; });
+      await until(async () => !(await p.$(sheet('pfPin'))), 3000);
+      await said(p);
+      await pinSheet(p); await typePins(p, pin, two);
+      await line(me, '/auth/setpin', 'resent');
+      await press(p, change);
+      const w3 = await hears(p, 20000);
+      await line(me, '/auth/setpin');
+      check('L10 the call sent twice, the second answered 401: the change is found and said, and they stay signed in', w3 === DONE && await isPin("id = '" + me + "'", two) && await inside(p) && await works(p, me, 'l10c') && await keptIs(p, me, two), { w3, line: await errLine(p) });
+      check('L10 nothing went wrong on the page', !quiet(p), quiet(p));
+    }),
+
+    scene('L11', async () => {
+      const [me, old] = await person('driver'), pin = another(old), wrong = another(old, pin), p = await phone(me, old);
+      await spy(p);
+      const asked = () => p.evaluate(() => window.__asked.filter((u) => /\/auth\//.test(u)).length);
+      const hint = () => text(p, sheet('pfPin') + ' .k-hint');
+      const same = () => isPin("id = '" + me + "'", old);
+      await pinSheet(p);
+      check('L11 nothing typed: the button is off, and says what it wants', await dead(p, change) && (await hint()) === 'Type all three, four digits each.', await hint());
+      await write(p, '#pf-pin-now', old); await write(p, '#pf-pin-new', pin);
+      check('L11 two of the three: still off', await dead(p, change));
+      await write(p, '#pf-pin-again', wrong); await press(p, change);
+      check('L11 two new PINs that are not the same are said on the phone', (await errLine(p)) === 'The two new PINs are not the same.' && (await asked()) === 0, await errLine(p));
+      await typePins(p, old, old); await press(p, change);
+      check('L11 ...and so is the PIN they have now', (await errLine(p)) === 'That is the PIN you have now.' && (await asked()) === 0, await errLine(p));
+      await typePins(p, old, pin);
+      check('L11 a line said is taken away when typing goes on', !(await errLine(p)), await errLine(p));
+
+      await p.setOffline(true);
+      check('L11 no signal: the button is off and says why', !!(await until(async () => (await dead(p, change)) && (await hint()) === 'Needs a connection', 3000)), await hint());
+      await p.setOffline(false);
+      check('L11 ...and on again with the signal', !!(await free(p, change, 3000)), await hint());
+
+      const wrongNow = () => errLine(p).then((w) => w === 'The PIN you use now is not right.');
+      await typePins(p, wrong, pin); await press(p, change);
+      check('L11 a wrong PIN in use: it is said, the box is emptied and has the cursor', !!(await until(wrongNow, 8000)) &&
+        (await p.evaluate(() => { const b = document.querySelector('#pf-pin-now'); return [b.value, document.activeElement === b]; })).join() === ',true' && await same() && await inside(p), await errLine(p));
+      check('L11 ...and the button waits for it to be typed again', await dead(p, change));
+
+      await typePins(p, old, '0000'); await press(p, change);
+      check('L11 a PIN that may not be had', !!(await until(async () => (await errLine(p)) === 'This PIN cannot be used. Choose another.', 8000)) && await same(), await errLine(p));
+
+      await line(me, '/auth/setpin', 'slow 1.5');
+      await typePins(p, wrong, pin); await press(p, change);
+      const busy = await until(async () => /Changing/.test(await text(p, change)) && (await dead(p, change)), 3000), sofar = await asked();
+      await press(p, change);
+      check('L11 while it is asked the button says so, and a second press sends nothing', !!busy && (await asked()) === sofar, { busy, sofar, now: await asked() });
+      await until(wrongNow, 8000);
+      await line(me, '/auth/setpin');
+      for (let i = 0; i < 3; i++) { await typePins(p, wrong, pin); await press(p, change); await until(wrongNow, 8000); }
+      await typePins(p, old, pin); await press(p, change);
+      check('L11 five wrong ones and the sixth waits, the right one too', !!(await until(async () => (await errLine(p)) === 'Too many wrong PINs. Try again in 5 min.', 8000)) && await same() && await inside(p), await errLine(p));
+      check('L11 nothing went wrong on the page', !quiet(p), quiet(p));
+    }),
+
+    scene('L12', async () => {
+      const [me, old] = await person('driver'), pin = another(old), p = await phone(me, old);
+      await spy(p);
+      const sends = () => p.evaluate(() => window.__asked.filter((u) => /\/push$/.test(u)).length);
+      await line(me, '/push', 'held');
+      await p.evaluate((me) => DB.put('driverreports', { id: 'seam-l12', by: me, problem: 'Line', status: 'open', at: Date.now() }).then(() => { Sync.tick(); return true; }), me);
+      check('L12 a send is under way (the check runs what it names)', !!(await until(sends, 8000)));
+      await pinSheet(p); await typePins(p, old, pin);
+      await line(me, '/auth/setpin', 'after 3');
+      await press(p, change);
+      await until(() => isPin("id = '" + me + "'", pin), 8000);
+      const before = await sends();
+      await s.py('S.TOLD[' + JSON.stringify(me + ' go') + '] = "yes"');
+      await sleep(800);
+      await line(me, '/push');
+      await p.evaluate(() => { Sync.tick(); return true; });
+      await sleep(300);
+      check('L12 the send under way is answered 401 before the new session has come: the session is left as it was', !!(await stored(p)) && await inside(p) && (await said(p)) === '', await top(p));
+      check('L12 ...and nothing new is started meanwhile', (await sends()) === before, { before, now: await sends() });
+      const w = await hears(p, 10000);
+      check('L12 then the answer comes: changed, signed in, and what waited is sent', w === DONE && await inside(p) && await K.sent(p) && !!(await s.rec('driverreports', 'seam-l12')), { w });
+      check('L12 nothing went wrong on the page', !quiet(p), quiet(p));
+    }),
+
+    scene('L13', async () => {
+      const [me, old] = await person('driver'), pin = another(old);
+      /* two tabs of one phone. The one in front changes the PIN (a tab behind draws no frames, so nothing is pressed in it) */
+      const other = await phone(me, old), p = await K.pageOn(other.context());
+      await p.goto(ORIGIN + '/next/'); await p.waitForSelector('#frame:not([hidden])', { timeout: 30000 }); await K.synced(p);
+      await spy(other);
+      const sends = () => other.evaluate(() => window.__asked.filter((u) => /\/push$/.test(u)).length);
+      await line(me, '/push', 'held');
+      await other.evaluate((me) => DB.put('driverreports', { id: 'seam-l13', by: me, problem: 'Line', status: 'open', at: Date.now() }).then(() => { Sync.tick(); return true; }), me);
+      check('L13 the other tab has a send under way (the check runs what it names)', !!(await until(sends, 8000)));
+      await pinSheet(p); await typePins(p, old, pin);
+      await line(me, '/auth/setpin', 'after 3');
+      await press(p, change);
+      await until(() => isPin("id = '" + me + "'", pin), 8000);
+      await s.py('S.TOLD[' + JSON.stringify(me + ' go') + '] = "yes"');
+      await sleep(800);
+      await line(me, '/push');
+      const before = await sends();
+      await other.evaluate(() => { Sync.tick(); return true; });
+      await sleep(300);
+      check('L13 the other tab is answered 401 before the new session has come: it is not signed out', !!(await stored(other)) && await inside(other), await top(other));
+      check('L13 ...and it starts nothing meanwhile', (await sends()) === before, { before, now: await sends() });
+      const w = await hears(p, 10000);
+      await other.evaluate(() => Sync.tick().then(() => Sync.tick()).then(() => true));
+      check('L13 after it, both tabs are signed in and the other one sends on the new session', w === DONE && await works(other, me, 'l13b') && await inside(other) && await inside(p) && !!(await s.rec('driverreports', 'seam-l13')), { w, other: await other.evaluate(() => Sync.info()) });
+      check('L13 nothing went wrong on either page', !quiet(p) && !quiet(other), [quiet(p), quiet(other)]);
+    }),
+
+    scene('L14', async () => {
+      const [me, old] = await person('driver'), pin = another(old), p = await phone(me, old);
+      await pinSheet(p); await typePins(p, old, pin);
+      await line(me, '/auth/setpin', 'after 2');
+      await press(p, change);
+      await p.evaluate(() => { Kit.sheet.top().close(); return true; });
+      await until(async () => !(await p.$(sheet('pfPin'))), 3000);
+      const early = await said(p), w = await hears(p, 10000);
+      check('L14 the sheet closed while asking: the answer is still taken, and said', early === '' && w === DONE && await keptIs(p, me, pin) && await works(p, me, 'l14'), { early, w });
+      check('L14 nothing went wrong on the page', !quiet(p), quiet(p));
+
+      const [you, was] = await person('driver'), next = another(was), q = await phone(you, was);
+      await pinSheet(q); await typePins(q, was, next);
+      await line(you, '/auth/setpin', 'after 2');
+      await press(q, change);
+      await until(() => isPin("id = '" + you + "'", next), 8000);
+      await q.evaluate(() => { App.signOut(); return true; });
+      await q.waitForSelector('.si-pad, .si [data-act="start"], .si [data-act="face"]', { timeout: 8000 });
+      const w2 = await hears(q, 10000);
+      await sleep(500);
+      const left = await q.evaluate((id) => ({ session: !!localStorage.getItem('v2Token') || !!Sync.tokenUser(), kept: Object.prototype.hasOwnProperty.call(JSON.parse(localStorage.getItem('creds') || '{}'), id), inside: !!Session.S.user }), you);
+      check('L14 signed out while asking: no session is made for them, and no PIN is kept again', w2 === DONE && !left.session && !left.kept && !left.inside, { w2, left });
+      check('L14 nothing went wrong on the second page', !quiet(q), quiet(q));
+    }),
+
+    scene('L15', async () => {
+      const [me, old] = await person('driver'), pin = another(old), p = await phone(me, old);
+      /* the next pull is held, and answered with a renewal of the session it was asked on: what the server sends for one
+         that is close to its end, when it reads the request before the PIN is changed */
+      await p.evaluate(() => {
+        const real = window.fetch;
+        window.__held = 0; window.__go = false;
+        window.fetch = function (url, o) {
+          if (window.__held || !/\/pull\?/.test(String(url))) return real.apply(window, arguments);
+          window.__held = 1;
+          const mine = o.headers.Authorization.slice(7);
+          return real.apply(window, arguments).then(async (res) => {
+            const j = await res.json();
+            while (!window.__go) await new Promise((r) => setTimeout(r, 50));
+            j.token = mine;
+            window.__held = 2;
+            return new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          });
+        };
+        Sync.tick();
+        return true;
+      });
+      check('L15 a pull is under way (the check runs what it names)', !!(await until(() => p.evaluate(() => window.__held === 1), 8000)));
+      await pinSheet(p); await typePins(p, old, pin); await press(p, change);
+      const w = await hears(p, 10000);
+      const fresh = await stored(p);
+      await p.evaluate(() => { window.__go = true; return true; });
+      await until(() => p.evaluate(() => window.__held === 2), 8000);
+      await sleep(800);
+      check('L15 a renewal of the old session that comes after the change is not written over the new one', w === DONE && fresh === await stored(p) && await works(p, me, 'l15') && await inside(p), { w, same: fresh === await stored(p) });
+      check('L15 nothing went wrong on the page', !quiet(p), quiet(p));
     }),
   ]);
 });

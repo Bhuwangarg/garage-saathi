@@ -499,7 +499,8 @@ srv.serve_forever()
      * press lands is the caller's). Otherwise, as in round 3, wait for whatever sits over it to move, and say so. */
     /* AIMED WHERE IT IS WHEN IT IS PRESSED (round 7's branch, the audit's point 12 of 30 Nov). The element's middle once
      * it has stopped moving, and what a press THERE would land on ('' for the element itself): its box is read, then read
-     * again two animation frames later, until two reads agree (1.5 s at most; then the last read, said in WAITS).
+     * again two animation frames later, until two reads agree (1.5 s at most; then the last read, said in WAITS). Two
+     * reads with no frame between them say nothing: a sheet stands where its slide begins until the first one is drawn.
      * Why: a sheet slides 48 px up over 250 ms as it opens (ui/components.css, .ov-sheet .ov-panel), and the hours
      * sheet's Close was aimed at as the sheet appeared and pressed up to 400 ms later under the suite's load (one run of
      * phone_photos in three): the press then landed below the button, on the sheet's own body or the dimmed page, and
@@ -509,11 +510,11 @@ srv.serve_forever()
      * is when they press, so the check does the same; nothing is pressed twice. */
     t.aimed = (expr) => t.eval('(async function(){ var e = (' + expr + '); if (!e) return null;'
       + ' var box = function(){ var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? [r.left, r.top, r.width, r.height] : null; };'
-      + ' var frames = function(){ return new Promise(function(ok){ var d = false;'
-      + '   requestAnimationFrame(function(){ requestAnimationFrame(function(){ d = true; ok(); }); }); setTimeout(function(){ if (!d) ok(); }, 150); }); };'
-      + ' var t0 = performance.now(), a = box(), b = null, moving = false;'
-      + ' for (;;) { await frames(); b = box(); if (!b) return null;'
-      + '   if (a && Math.abs(a[0] - b[0]) < 0.5 && Math.abs(a[1] - b[1]) < 0.5 && Math.abs(a[2] - b[2]) < 0.5 && Math.abs(a[3] - b[3]) < 0.5) break;'
+      + ' var frames = function(){ return new Promise(function(ok){'
+      + '   requestAnimationFrame(function(){ requestAnimationFrame(function(){ ok(true); }); }); setTimeout(function(){ ok(false); }, 1600); }); };'
+      + ' var t0 = performance.now(), a = box(), b = null, moving = false, drawn = false;'
+      + ' for (;;) { drawn = await frames(); b = box(); if (!b) return null;'
+      + '   if (drawn && a && Math.abs(a[0] - b[0]) < 0.5 && Math.abs(a[1] - b[1]) < 0.5 && Math.abs(a[2] - b[2]) < 0.5 && Math.abs(a[3] - b[3]) < 0.5) break;'
       + '   if (performance.now() - t0 > 1500) { moving = true; break; } a = b; }'
       + ' var x = b[0] + b[2] / 2, y = b[1] + b[3] / 2, h = document.elementFromPoint(x, y);'
       + ' var over = (!h || h === e || e.contains(h) || (h.contains && h.contains(e) && h.tagName === "LABEL")) ? "" : (h.tagName || "") + "." + String(h.className || "").split(" ")[0];'

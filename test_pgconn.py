@@ -232,6 +232,26 @@ gone = raised(pg.commit)
 check("a connection that broke there fails the commit: the phone hears it and sends again",
       isinstance(err, OperationalError) and isinstance(gone, OperationalError))
 
+# The two statements round the log's lines can fail as well. Set with execute(), a savepoint that failed ended the
+# transaction, and the commit after it stored nothing and said nothing (review of 22 Dec).
+pg = fresh()
+conn = FakeConn.opened[0]
+pg.execute("INSERT INTO records VALUES ('bus-V')")
+FakeConn.fail = once("SAVEPOINT aside", lambda: Exception("out of shared memory"))
+err = raised(lambda: pg.aside([("INSERT INTO changelog VALUES ('5')", ())]))
+gone = raised(pg.commit)
+check("a savepoint that cannot be set fails the commit: nothing is called stored that is not", err is not None and gone is not None
+      and "COMMIT" not in conn.log and conn.log[-1] == "ROLLBACK")
+check("and the connection serves the next transaction", raised(lambda: (pg.execute("SELECT 1"), pg.commit())) is None)
+pg = fresh()
+conn = FakeConn.opened[0]
+pg.execute("INSERT INTO records VALUES ('bus-W')")
+FakeConn.fail = once("RELEASE SAVEPOINT aside", lambda: Exception("out of shared memory"))
+err = raised(lambda: pg.aside([("INSERT INTO changelog VALUES ('6')", ())]))
+check("one that cannot be let go is gone back to, and what the log is about is committed", err is not None
+      and raised(pg.commit) is None and conn.log[-2:] == ["ROLLBACK TO SAVEPOINT aside", "COMMIT"] and "ROLLBACK" not in conn.log)
+FakeConn.fail = None
+
 print("\nA statement that fails on its own, with no transaction open, is reported, not re-run")
 pg = fresh()
 conn = FakeConn.opened[0]

@@ -375,9 +375,11 @@ var NextToday = (function (root) {
      node test of one file. The owner's screens ask here. */
   function arriving(ctx, redraw) { return ctx && ctx.arriving ? ctx.arriving(redraw) : ''; }
 
-  function waitingHtml(rows, coming) {
+  /* An empty list says "nothing waiting" only when all of it is known: not while the first copy is arriving, and not with
+     a kind not yet read (insurance spec 2.4). Rows that are there are drawn. */
+  function waitingHtml(rows, waiting) {
     var K = Kt(), N = root.NextInbox;
-    if (!rows.length && coming) return '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('n4Waiting')) + '</h2></div>' + K.skeleton(1);
+    if (!rows.length && waiting) return '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('n4Waiting')) + '</h2></div>' + K.skeleton(1);
     if (!rows.length) {
       return K.group({ head: { title: W.t('n4Waiting') }, rows: [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4NothingWaiting')) + '</span>' } })] });
     }
@@ -417,13 +419,30 @@ var NextToday = (function (root) {
     ctx.load(names).then(function () { ctx.redraw(); }, function () { asked[key] = false; });
   }
 
+  /* The same ask with its outcome kept, for a screen that draws a failure (spec 2.7): 'loading', 'ok', or 'fail' when the load was
+     refused. The answer is redrawn when it comes. retry() forgets the outcome and asks again. */
+  var tracked = {};
+  function loadTracked(ctx, names) {
+    var key = ctx.role + '|' + names.join(',');
+    var t = tracked[key];
+    if (!t) {
+      t = tracked[key] = { state: 'loading' };
+      Promise.resolve(ctx.load(names)).then(function () { t.state = 'ok'; ctx.redraw(); }, function () { t.state = 'fail'; ctx.redraw(); });
+    }
+    return t.state;
+  }
+  function retry(ctx, names) {
+    delete tracked[ctx.role + '|' + names.join(',')];
+    ctx.redraw();
+  }
+
   function cacheNow() { return (typeof S !== 'undefined' && S && S.cache) || {}; }
 
   function render(el, ctx) {
     var K = Kt(), N = root.NextInbox;
     var want = STORES.slice();
     if (N) N.stores(ctx.role).forEach(function (n) { if (want.indexOf(n) < 0) want.push(n); });
-    ensureLoaded(ctx, want);
+    var loadState = loadTracked(ctx, want);
     var cache = cacheNow(), now = ctx.now();
     var u = ctx.user || {};
     /* no figure while the first copy is arriving: over half the records it is a smaller number drawn as the whole one */
@@ -432,12 +451,16 @@ var NextToday = (function (root) {
 
     var html = '<div class="n4 n4-today">' +
       K.header({ title: W.t('today'), sub: dateLine(now), avatar: { id: u.id, name: avatarName(u) } });
+    /* a load the device refused, with something still unread, is an error with a retry (spec 2.7), not a skeleton for ever */
+    var whole = !N || N.whole(cache, ctx.role, now, u.id, coming), refused = !coming && loadState === 'fail';
+    var errHtml = function () { return K.error({ title: W.t('n4ILoadFail'), act: 'inRetry' }); };
     if (coming) html += K.skeleton(3) + '<p class="k-foot">' + esc(coming) + '</p>';
-    else if (f.missing.length) html += K.skeleton(3);
+    else if (f.missing.length) html += refused ? errHtml() : K.skeleton(3);
     else html += (ctx.can('money') ? heroHtml(f, ctx) : '') + tilesHtml(f, ctx);
-    html += waitingHtml(rows, coming) + (ctx.can('dashboard') ? summaryBlock(cache, now, coming) : '') + '</div>';
+    html += (!rows.length && !whole && refused && !f.missing.length ? errHtml() : waitingHtml(rows, coming || !whole)) + (ctx.can('dashboard') ? summaryBlock(cache, now, coming) : '') + '</div>';
     el.innerHTML = html;
 
+    K.on(el, 'inRetry', function () { retry(ctx, want); });
     K.on(el, 'n4Money', function () { var M = root.NextMoney; if (M) M.show({ period: 'this' }); ctx.go('money'); });
     K.on(el, 'n4Go', function (b) { ctx.go(String(b.args)); });
     K.on(el, 'n4Tile', function (b) {
@@ -450,7 +473,12 @@ var NextToday = (function (root) {
       else if (a === 'diesel') { if (F) F.show({ seg: 'fuel' }); ctx.go('fleet'); }
       else { if (M) M.show({ period: 'this', focus: 'owed' }); ctx.go('money'); }
     });
-    K.on(el, 'n4Item', function (b) { ctx.open('inboxItem', { id: String(b.args) }, b); });
+    /* a row opens what its kind opens: the four insurance kinds their own sheet, every other kind `inboxItem` (NextInbox.openItem) */
+    K.on(el, 'n4Item', function (b) {
+      var id = String(b.args), r = null;
+      for (var i = 0; i < rows.length; i++) if (rows[i].id === id) { r = rows[i]; break; }
+      if (N && r) N.openItem(ctx, r, b); else ctx.open('inboxItem', { id: id }, b);
+    });
   }
 
   if (typeof App !== 'undefined') {
@@ -469,7 +497,7 @@ var NextToday = (function (root) {
     util: {
       isNum: isNum, live: live, list: list, lakh: lakh, rupees: rupees, group: group, dayKey: dayKey, weekKey: weekKey,
       sigOf: sigOf, unread: unread, bucketByBus: bucketByBus, rowsFor: rowsFor, fleetOver: fleetOver, standing: standing,
-      dues: dues, billAmount: billAmount, garageOf: garageOf, avatarName: avatarName, ensureLoaded: ensureLoaded, cacheNow: cacheNow, lastSyncAt: lastSyncAt, updatedLine: updatedLine, arriving: arriving, dateLine: dateLine,
+      dues: dues, billAmount: billAmount, garageOf: garageOf, avatarName: avatarName, ensureLoaded: ensureLoaded, loadTracked: loadTracked, retry: retry, cacheNow: cacheNow, lastSyncAt: lastSyncAt, updatedLine: updatedLine, arriving: arriving, dateLine: dateLine,
       COST_STORES: COST_STORES, DAY: DAY, PART_IDS: PART_IDS
     }
   };

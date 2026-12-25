@@ -144,7 +144,7 @@ function load(store, o) {
         const only = /[?&]store=([^&]+)/.exec(u), defer = /[?&]defer=([^&]+)/.exec(u);
         const inStores = only ? decodeURIComponent(only[1]).split(',') : null;
         const outStores = defer ? decodeURIComponent(defer[1]).split(',') : [];
-        server.pulls.push({ since, who: who(opts), only: !!only, defer: decodeURIComponent((/[?&]defer=([^&]*)/.exec(u) || [])[1] || '') });
+        server.pulls.push({ since, who: who(opts), only: !!only, stores: inStores ? inStores.join(',') : '', defer: decodeURIComponent((/[?&]defer=([^&]*)/.exec(u) || [])[1] || '') });
         const all = server.rows.filter((r) => r.rev > since && (!inStores || inStores.indexOf(r.store) >= 0)
           && outStores.indexOf(r.store) < 0).sort((a, b) => a.rev - b.rev);
         const page = all.slice(0, server.page);
@@ -288,8 +288,9 @@ function oldAppState() {
       && /pads changed/.test(r.data.problem))), 'pushes ' + JSON.stringify(sent));
     check('...the shared names are left exactly as they were, though this app ran on them', sharedOf(s) === before && !v1Writes(h).length,
       'wrote ' + JSON.stringify(v1Writes(h)) + '\n        after ' + sharedOf(s));
+    /* The stores this build has and the one that filled this copy did not are read from their beginning, each by its own name (8). */
     check('...and where the old app never ran there is nothing to fetch again: no second read from the start',
-      !h.server.pulls.some((p) => p.since === 0) && !s.v2Reread, 'pulls ' + JSON.stringify(h.server.pulls) + ', v2Reread ' + s.v2Reread);
+      !h.server.pulls.some((p) => p.since === 0 && !p.only) && !s.v2Reread, 'pulls ' + JSON.stringify(h.server.pulls) + ', v2Reread ' + s.v2Reread);
     h.stopTimers();
 
     /* 4. Once per device. This app's own list has moved on since; opened again, nothing is copied over it. */
@@ -475,7 +476,11 @@ function oldAppState() {
     const [one, two] = days;
     check('8. a copy an earlier build left wrong: both records are right at the first opening of this one', one.v5 && one.v20 === 'Renamed by the office', JSON.stringify(one));
     check('...a page a tick, without the GPS events, and nothing on the screen went back to "loading"',
-      JSON.stringify(one.again.map((p) => [p.since, p.defer])) === '[[0,"gpsevents"],[5,"gpsevents"]]' && !one.fell && one.lastRev === 30 && !one.left, JSON.stringify(one));
+      JSON.stringify(one.again.filter((p) => !p.only).map((p) => [p.since, p.defer])) === '[[0,"gpsevents"],[5,"gpsevents"]]' && !one.fell && one.lastRev === 30 && !one.left, JSON.stringify(one));
+    /* This copy keeps no list of the stores it was filled with: it was filled before insurance, by a build that went past these two. */
+    check('...the two stores new since that build are each read once from their beginning, and no other',
+      JSON.stringify(one.again.filter((p) => p.only).map((p) => [p.stores, p.since]).sort()) === '[["claimnotes",0],["policies",0]]'
+        && ['policies', 'claimnotes'].every((n) => parse(s, 'v2Stores', []).indexOf(n) >= 0), JSON.stringify({ again: one.again, stores: s.v2Stores }));
     check('...and never again', two.again.length === 0, JSON.stringify(two.again));
   }
 

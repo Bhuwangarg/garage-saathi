@@ -5,15 +5,18 @@
  * in to THE OLD APP at /index.html on the same server and reads that screen.
  * Run: node test_v2_round9_browser.js     Exits non-zero on any failure.
  *
- *   1. Item 1, as the owner: a paper that ran out is renewed on the bus's page; the bus's page, Attention's Papers
- *      tab and the old app's bus page show the new date, and Attention's Papers count falls by one.
+ *   1. Item 1, as the owner: an insurance that ran out three days ago is renewed from the bus's page; the bus's page and
+ *      the old app's bus page show the new date, the bus is off Attention, and Attention's count falls by one.
+ *      CHANGED ON PURPOSE, insurance-tracker (15 Dec 2026): the bus page's Insurance row opens the policy sheet, where
+ *      round 9 opened the paper's, and a lapse of 60 days or less is on Attention under Safety, where every paper was
+ *      under Papers. What is proved is what round 9 proved, the old app's page with it.
  *   2. Item 3, as the owner: a person on a seat is archived and brought back (his seat and his login as before); a
  *      licence is given a number and an expiry ten days off: his page says it expires in ten days, and the old app's
  *      document sheet shows the same number and day.
  *   3. Item 10, as the supervisor and then the owner: a check the supervisor ran and sent offers him no decision;
  *      the owner holds it with a reason from Attention's row; the server holds the decision (who, when, why); the old
  *      app shows the bus held, with the reason.
- *   4. Item 9, as the store: "Mark paid" asks first, naming the supplier and the amount; Cancel writes nothing; Mark
+ *   4. Item 9, as the supervisor (the storekeeper marks no bill since the small rules, R1): "Mark paid" asks first, naming the supplier and the amount; Cancel writes nothing; Mark
  *      paid writes it; the old app's bills list shows it paid.
  *   5. Item 8, as the supervisor: at the fuel form and at Jobs -> New job card, a reading 2,00,000 km above the last
  *      is asked about with both readings and the day of the last; "Change it" writes nothing; "Save it" writes it; a
@@ -57,7 +60,7 @@ const { R, DAY } = RR;
 
 /* ---------- the records each check needs, beside round 6's ---------- */
 const P9 = {
-  paperBus: 'b-r9-01', paperReg: 'XX00 RR 0901', paperNo: 'TEST-INS-0901',
+  paperBus: 'b-r9-01', paperReg: 'XX00 RR 0901', paperNo: 'TEST-INS-0901', paperNext: 'TEST-INS-0902',
   seatCrew: 'c-r9-seat', seatName: 'Test Crew Seated', seatBus: R.buses.b2,
   docCrew: 'c-r9-doc', docName: 'Test Crew No Licence', licNo: 'TEST-DL-0909',
   gateCheck: 'gc-r9-01', gateBus: 'b-r9-01',
@@ -67,7 +70,10 @@ const P9 = {
 };
 const MORE = `
 # ======== test_v2_round9_browser.js ========
-# item 1: a bus whose insurance ran out three days ago, as the old app keeps a paper (saveDoc: type, number, expiry, photo)
+# item 1: a bus whose insurance ran out three days ago, as the old app keeps a paper (saveDoc: type, number, expiry, photo).
+# It took diesel two days ago: only a bus seen in the last 30 days is warned about (insurance-tracker-owner-answers.md 1).
+rec("fuel", "fu-r9-paper", {"busId": "${P9.paperBus}", "litres": 80, "cost": 7360, "odometer": 120000, "full": True,
+    "pump": "Test Highway", "at": now - 2 * DAY, "by": "u-sup"}, at=now - 2 * DAY)
 rec("buses", "${P9.paperBus}", {"regNo": "${P9.paperReg}", "routeLabel": "Test Route Nine", "status": "active",
     "odometer": 120000, "serviceIntervalKm": 10000,
     "docs": [{"type": "Insurance", "number": "${P9.paperNo}", "expiry": now - 3 * DAY, "photo": PHOTO("${R.photos[2]}")}]})
@@ -243,21 +249,24 @@ async function oldText(t) { return squash(await t.eval('document.body.innerText'
 /* =====================================================================================================
  * 1. ITEM 1: a paper renewed
  * ===================================================================================================== */
-async function papersCount(t) {
+async function safetyCount(t) {
   await go(t, 'attention');
-  await t.waitFor(present('[data-act="filter"][data-f="papers"]'), 15000, 'Attention');
-  await t.waitFor('/\\d/.test(document.querySelector(\'[data-act="filter"][data-f="papers"]\').innerText)', 20000, 'the Papers count');
-  await t.press('[data-act="filter"][data-f="papers"]', 'Papers');
+  await t.waitFor(present('[data-act="filter"][data-f="safety"]'), 15000, 'Attention');
+  await t.waitFor('/\\d/.test(document.querySelector(\'[data-act="filter"][data-f="safety"]\').innerText)', 20000, 'the Safety count');
+  await t.press('[data-act="filter"][data-f="safety"]', 'Safety');
   await sleep(800);
-  const tab = squash(await t.eval('document.querySelector(\'[data-act="filter"][data-f="papers"]\').innerText'));
+  const tab = squash(await t.eval('document.querySelector(\'[data-act="filter"][data-f="safety"]\').innerText'));
   const rows = squash(await t.eval('Array.prototype.map.call(document.querySelectorAll(\'[data-act="go"]\'), function(r){ return r.innerText; }).join(" | ")'));
   return { n: Number((tab.match(/\d+/) || ['NaN'])[0]), rows: rows };
 }
-check('1. item 1: a paper that ran out is renewed; the bus, Attention\'s Papers and the old app show the new date, and the count falls by one', async () => {
+check('1. item 1: an insurance that ran out is renewed from the bus\'s page; the bus and the old app show the new date, it is off Attention, and the count falls by one', async () => {
   const own = await dev('own');
-  const before = await papersCount(own);
-  assert(before.rows.indexOf(P9.paperReg) >= 0, 'Attention\'s Papers does not list the paper that ran out: ' + before.rows.slice(0, 300));
-  const next = dayAhead(365);
+  const before = await safetyCount(own);
+  assert(before.rows.indexOf(P9.paperReg + ' — Insurance') >= 0 && /Insurance expired 3 days ago/.test(before.rows), 'Attention\'s Safety does not list the insurance that ran out: ' + before.rows.slice(0, 300));
+  // A year on from the day it ran out, which is what Renew works out: the day after it, to a year less a day later.
+  const ran = new Date((K.srvRec('buses', P9.paperBus).docs[0] || {}).expiry), d = new Date(ran.getFullYear() + 1, ran.getMonth(), ran.getDate());
+  const two = (n) => String(n).padStart(2, '0');
+  const next = { d: d, iso: d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()), utc: Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) };
   await go(own, 'buses');
   await searchBus(own, P9.paperReg.slice(-4));
   await own.pressFor('a.bs-row[data-bs-open="' + P9.paperBus + '"]', onBus(P9.paperBus), 'the bus');
@@ -265,21 +274,25 @@ check('1. item 1: a paper that ran out is renewed; the bus, Attention\'s Papers 
   await own.waitFor(onBus(P9.paperBus) + ' && /papers/i.test(document.getElementById("app").innerText)', 10000, 'the bus\'s page');
   assert(await own.eval(present('[data-act="busPaper"][data-bs-type="bsPaperIns"]')), 'the bus\'s page offers no way to change its Insurance');
   await own.press('[data-act="busPaper"][data-bs-type="bsPaperIns"]', 'Insurance');
-  await own.waitFor(sheetOpen('[data-field="expiry"]'), 6000, 'the paper sheet');
-  await own.pressEl('document.querySelector("dialog.ov-sheet[open] [data-field=\\"expiry\\"]")', 'the expiry');
-  await own.type(next.keys, 80);
-  await sleep(400);
-  await own.press('dialog.ov-sheet[open] [data-act="busPaperSave"]', 'Save');
+  await own.waitFor(sheetOpen('[data-sheet="policy"][data-bus="' + P9.paperBus + '"] [data-po="poRenew"]'), 6000, 'the policy sheet, with Renew');
+  await own.press('dialog.ov-sheet[open] [data-po="poRenew"]', 'Renew');
+  await own.waitFor(sheetOpen('form[data-po-form="renew"] [data-po-f="number"]'), 6000, 'the Renew sheet');
+  await own.pressEl('document.querySelector("dialog.ov-sheet[open] form[data-po-form=\\"renew\\"] [data-po-f=\\"number\\"]")', 'the new policy number');
+  await own.type(P9.paperNext, 40);
+  eq(await own.eval('document.querySelector("dialog.ov-sheet[open] [data-po-f=\\"expiry\\"]").value'), next.iso, 'Renew did not work out the day it runs to');
+  await own.press('dialog.ov-sheet[open] [data-po="poRenewSave"]', 'Save the new policy');
   await K.srvWait('the paper renewed on the server', () => {
     const b = K.srvRec('buses', P9.paperBus);
-    return b && (b.docs || []).some((p) => p.type === 'Insurance' && !p.removedAt && Math.abs(Number(p.expiry) - next.utc) < DAY);
+    return b && (b.docs || []).some((p) => p.type === 'Insurance' && p.number === P9.paperNext && !p.removedAt && Math.abs(Number(p.expiry) - next.utc) < DAY);
   }, 30000);
+  const pol = await K.srvWait('the policy on the server', () => K.srvRec('policies', 'po-' + P9.paperBus + '-' + next.iso), 30000);
+  eq(pol.number, P9.paperNext, 'the policy record has another number');
   await closeAll(own);
   const words = next.d.getDate() + ' ' + next.d.toLocaleDateString('en-IN', { month: 'long' }) + ' ' + next.d.getFullYear();
   await own.waitFor('document.getElementById("app").innerText.indexOf(' + J(words) + ') >= 0', 10000, 'the bus\'s page with ' + words);
-  const after = await papersCount(own);
-  eq(after.n, before.n - 1, 'Attention\'s Papers count did not fall by one: ' + before.n + ' then ' + after.n);
-  assert(after.rows.indexOf(P9.paperReg) < 0, 'the renewed paper is still on Attention: ' + after.rows.slice(0, 300));
+  const after = await safetyCount(own);
+  eq(after.n, before.n - 1, 'Attention\'s Safety count did not fall by one: ' + before.n + ' then ' + after.n);
+  assert(after.rows.indexOf(P9.paperReg + ' — Insurance') < 0, 'the renewed insurance is still on Attention: ' + after.rows.slice(0, 300));
   // The old app's bus page: its Fleet, the bus, the paper with its new date (fmtDate: two-digit day, short month, two-digit year).
   const o = await oldApp('own', 'owner', 'u-owner');
   await oldHas(o, '(S.cache.buses || []).some(function(b){ return b.id === ' + J(P9.paperBus) + ' && (b.docs || []).some(function(p){ return p.type === "Insurance" && Math.abs(Number(p.expiry) - ' + next.utc + ') < 86400000; }); })', 'the old app holds the new date');
@@ -391,7 +404,7 @@ check('3. item 10: a check the supervisor ran and sent offers him no decision; t
  * ===================================================================================================== */
 check('4. item 9: "Mark paid" asks first, naming the supplier and the amount; Cancel writes nothing; Mark paid writes it; the old app shows it paid', async () => {
   const id = R.bill;
-  const st = await dev('st');
+  const st = await dev('sup');
   await go(st, 'store');
   await st.pressFor('[data-tab="bills"]', present('[data-act="stOpenBill"][data-bill="' + id + '"]'), 'Bills, with the bill');
   await st.press('[data-act="stOpenBill"][data-bill="' + id + '"]', 'the bill');

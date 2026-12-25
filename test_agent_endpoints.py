@@ -113,7 +113,7 @@ def storage_last_first():
     """Inside the block every store hands its rows back last-first, so an answer cannot lean on storage order
     (SQLite here happens to return rows by id; Postgres returns them in whatever order the heap holds them)."""
     real = S._store_rows
-    S._store_rows = lambda c, store: dict(reversed(list(real(c, store).items())))
+    S._store_rows = lambda c, store, *which, **how: dict(reversed(list(real(c, store, *which, **how).items())))
     try:
         yield
     finally:

@@ -281,7 +281,7 @@ function load(o) {
       now: function () { return Date.now(); },
       myReviews: function () { return Promise.resolve(null); },
       myCoaching: function () { return Promise.resolve(null); },
-      setPin: function () { return Promise.resolve(true); },
+      changePin: function () { return Promise.resolve({ here: true }); },
       uploadPhoto: function () { return Promise.resolve(null); }
     },
     DB: { put: function (store, rec) { written.push({ store: store, rec: rec }); return Promise.resolve(rec); } },
@@ -300,7 +300,7 @@ function load(o) {
    * assert about that file rather than about this one. */
   let base = 0;
   // `o.claims` loads v2/ui/claims.js before the screen, as index.html does (insurance-claim-mail).
-  const list = o.claims ? SRC.slice(0, -1).concat(['ui/claims.js', 'screens/me.js']) : SRC;
+  const list = o.claims ? SRC.slice(0, -1).concat(['claimrules.js', 'ui/claims.js', 'screens/me.js']) : SRC;
   for (const f of list) {
     if (f === 'screens/me.js') base = clicks.length;
     const src = (o.src && f === 'screens/me.js') ? o.src : read(V2(f));
@@ -1474,28 +1474,39 @@ test('MUTANT must fail: no position, saved without asking (round 9, item 6)', as
 });
 
 /* ---- ROUND 9, item 7 (D10): "Change my PIN" asks it twice. The PINs here are throw-away digits made for the run,
- * never printed. ---- */
+ * never printed. CHANGED ON PURPOSE (small rules, R2): the server asks for the PIN in use too, so the sheet has a box
+ * for it and the call is Sync.changePin(now, new). ---- */
 function r9Digits(not) { let p = ''; while (p.length !== 4 || p === not) p = String(Math.floor(1000 + Math.random() * 9000)); return p; }
-async function r9Pin(src, same) {
+/* `o.fails` what changePin throws; `o.kept` whether this device keeps a PIN for this person; `o.gone` signed out meanwhile */
+async function r9Pin(src, same, o) {
+  o = o || {};
   const l = load({ role: 'driver', cache: fullCache('driver'), src: src || undefined });
   const sent = [];
-  l.win.Sync.setPin = function (id, pin) { sent.push({ id: id, four: /^\d{4}$/.test(pin) }); return Promise.resolve(true); };
-  const a = r9Digits(), b = same ? a : r9Digits(a);
-  const boxes = { 'me-pin': { value: a, setAttribute: function () {} }, 'me-pin2': { value: b, attrs: {}, setAttribute: function (k, v) { this.attrs[k] = v; } } };
+  const now = r9Digits(), a = r9Digits(now), b = same ? a : r9Digits(a);
+  l.win.Sync.changePin = function (old, pin) {
+    sent.push({ old: old === now, pin: pin === a });
+    return o.fails ? Promise.reject(Object.assign(new Error('changePin'), o.fails)) : Promise.resolve({ here: !o.gone });
+  };
+  const store = o.kept === false ? {} : { creds: JSON.stringify({ u1: now }) };
+  l.win.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+  const boxes = { 'me-pin-now': { value: now, setAttribute: function () {} }, 'me-pin': { value: a, setAttribute: function () {} },
+    'me-pin2': { value: b, attrs: {}, setAttribute: function (k, v) { this.attrs[k] = v; } } };
   l.win.document.getElementById = (id) => boxes[id] || null;
   l.Me.mount();
   clickAct(l, 'mePin');
   clickAct(l, 'mePinSave');
   await new Promise((res) => setTimeout(res, 10));
-  return { l: l, sent: sent, second: boxes['me-pin2'] };
+  const kept = JSON.parse(store.creds || '{}').u1;
+  return { l: l, sent: sent, second: boxes['me-pin2'], kept: kept === undefined ? 'none' : kept === a ? 'new' : kept === now ? 'old' : '?' };
 }
-test('R9.7a "Change my PIN" has two four-digit boxes, New PIN and Confirm PIN, the second with its refusal line', () => {
+test('R9.7a "Change my PIN" has three four-digit boxes, the one in use, New PIN and Confirm PIN, the last with its refusal line', () => {
   const l = load({ role: 'driver', cache: fullCache('driver') });
   l.Me.mount();
   clickAct(l, 'mePin');
   const s = l.sheets[l.sheets.length - 1];
-  assert(/New PIN/.test(s.body) && /Confirm PIN/.test(s.body), 'the two boxes are not named');
-  assert.strictEqual((s.body.match(/maxlength="4"/g) || []).length, 2, 'not two four-digit boxes');
+  assert(/The PIN you use now[\s\S]*New PIN[\s\S]*Confirm PIN/.test(s.body), 'the three boxes are not named');
+  assert.strictEqual((s.body.match(/maxlength="4"/g) || []).length, 3, 'not three four-digit boxes');
+  assert(/id="me-pin-now"/.test(s.body), 'no box for the PIN in use');
   assert(/id="me-pin2"/.test(s.body) && /data-err="me-pin2"/.test(s.body), 'the second box has no refusal line');
 });
 test('R9.7b two PINs that are not the same send nothing and say so under the second; the same PIN twice is sent once', async () => {
@@ -1503,8 +1514,22 @@ test('R9.7b two PINs that are not the same send nothing and say so under the sec
   assert.deepEqual(bad.sent, [], 'a PIN was sent although the two were not the same');
   assert.strictEqual(bad.second.attrs['aria-invalid'], 'true', 'the second box is not marked');
   const good = await r9Pin(null, true);
-  assert.deepEqual(good.sent, [{ id: 'u1', four: true }], 'the same PIN twice was not sent once');
+  assert.deepEqual(good.sent, [{ old: true, pin: true }], 'the same PIN twice was not sent once, with the one in use');
   assert(good.l.toasts.some((t) => t.kind === 'ok'), 'nothing said after the PIN was sent');
+});
+test('small rules R2: the PIN this device keeps is replaced once the change is made, and only then', async () => {
+  assert.strictEqual((await r9Pin(null, true)).kept, 'new', 'changed: the new one is kept');
+  assert.strictEqual((await r9Pin(null, true, { kept: false })).kept, 'none', 'none was kept: none is made');
+  assert.strictEqual((await r9Pin(null, true, { gone: true })).kept, 'old', 'signed out meanwhile: not written again');
+  assert.strictEqual((await r9Pin(null, true, { fails: { status: 403 } })).kept, 'old', 'refused: the old one stands');
+});
+test('small rules R2: a change that was not made says which way, and nobody is told to try a wrong PIN again', async () => {
+  for (const [fails, words] of [[{ status: 403 }, 'The PIN you use now is not right.'], [{ status: 429, retryAfterSec: 290 }, 'Too many wrong PINs. Try again in 5 min.'],
+    [{ status: 400 }, 'This PIN cannot be used. Choose another.'], [{ status: 0, unsure: true }, 'No answer came. The PIN may have changed. When asked to sign in, try the new PIN first, then the old one.'],
+    [{ status: 0 }, 'Not saved. Try again.']]) {
+    const r = await r9Pin(null, true, { fails: fails });
+    assert.deepEqual(r.l.toasts.map((t) => [t.text, t.kind]), [[words, 'bad']]);
+  }
 });
 test('MUTANT must fail: two different PINs sent anyway (round 9, item 7)', async () => {
   const from = "    if (field('me-pin2') !== pin) { pinMismatch(true); return; }   // nothing sent\n";

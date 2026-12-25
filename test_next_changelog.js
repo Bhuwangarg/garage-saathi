@@ -29,6 +29,7 @@ const C = S.cache = {
   users: [{ id: 'u-vajid', name: 'Test Vajid' }, { id: 'u-owner', name: 'Test Owner' }, { id: 'u-zed', name: 'Test Zed' },
     { id: 'u-gone', name: 'Test Removed', _deleted: true }, { id: 'u-asha', name: 'Test Asha' }],
   buses: [{ id: 'bus-1', regNo: 'XX00 LK 0001' }, { id: 'bus-2', regNo: 'XX00 LK 0002' }],
+  incidents: [{ id: 'i-zz7', busId: 'bus-1' }],
   drivers: [{ id: 'd-1', name: 'Test Arun' }],
   parts: [{ id: 'p-1', name: 'Test brake pads' }],
   vendors: [{ id: 'v-1', name: 'Test Traders' }]
@@ -172,7 +173,7 @@ const GIVEN = { busId: ['bus-1', 'XX00 LK 0001'], driverId: ['d-1', 'Test Arun']
   partId: ['p-1', 'Test brake pads'], at: [DAYTIME, '3 Dec'], startedAt: [DAYTIME, '3 Dec'], date: ['2026-12-04', '4 Dec'], day: ['2026-12-05', '5 Dec'],
   label: ['Test front left', 'Test front left'], kind: ['tyre', 'tyre'], problem: ['Test brake noise', 'Test brake noise'], crewName: ['Test Bhanu', 'Test Bhanu'],
   regNo: ['XX00 LK 0009', 'XX00 LK 0009'], name: ['Test Chetan', 'Test Chetan'], billNo: ['TB-44', 'TB-44'], supplier: ['Test Stores', 'Test Stores'],
-  no: ['GP-7', 'GP-7'], unitName: ['Test turbo', 'Test turbo'] };
+  no: ['GP-7', 'GP-7'], unitName: ['Test turbo', 'Test turbo'], number: ['TEST/0001', 'TEST/0001'], incidentId: ['i-zz7', 'XX00 LK 0001'] };
 
 test('the server\'s stores were read', () => {
   assert.ok(LOGGED.length >= 25 && LOGGED.indexOf('fuel') >= 0 && LOGGED.indexOf('users') >= 0 && LOGGED.indexOf('usage') < 0, LOGGED.join());
@@ -203,7 +204,7 @@ test('a line shows everything it is about, by name, and never the record\'s id',
       const about = {}; some.forEach((k) => { assert.ok(GIVEN[k], 'the test has no value for ' + k + ' of ' + s); about[k] = GIVEN[k][0]; });
       const t = row({ store: s, about: about });
       some.forEach((k) => { if (!dropped(k, some) && t.indexOf(GIVEN[k][1]) < 0) bad.push(s + ' ' + k + ': ' + t); });
-      if (/rec-zz9|bus-1|d-1|p-1|u-asha|2026-|undefined/.test(t)) bad.push(s + ' says an id or a raw value: ' + t);
+      if (/rec-zz9|bus-1|d-1|p-1|u-asha|i-zz7|2026-|undefined/.test(t)) bad.push(s + ' says an id or a raw value: ' + t);
     });
   });
   assert.deepStrictEqual(bad, []);
@@ -243,6 +244,10 @@ test('no odd value or key reads as program text', () => {
     see(pair(k, 'u-unknown1', 'bus-unknown1'), k + ' unknown id');
     see(row({ action: 'add', about: {}, fields: { [k]: [null, 'u-unknown1'] } }, true), k + ' unknown id added');
   });
+  /* what a line is about can be odd as well: one such line kept the owner's whole list on "Loading" (review of 22 Dec) */
+  ['https://x', '', 0, null, true].forEach((v) => ['kind', 'label', 'name', 'busId', 'at', 'type', 'cat', 'no'].forEach((k) => {
+    try { see(row({ store: 'components', about: { [k]: v }, fields: { serial: ['a', 'b'] } }), 'about ' + k + ' ' + v); } catch (e) { bad.push('about ' + k + ' ' + v + ' threw ' + e.message); }
+  }));
   assert.deepStrictEqual(bad, []);
   assert.doesNotThrow(() => CL.rowFor({ id: 'cl-bare', at: AT, store: 'constructor' }, {}, true));
   see(row({ store: 'some_new_store', about: undefined, fields: undefined, action: undefined, by: undefined, byName: undefined }), 'a bare line');
@@ -340,7 +345,7 @@ test('entry points: Me has the row for the owner, the fill sheet slot is the own
 
 test('Sync.changelog asks /v2/data/changelog, and the server answers that path', () => {
   const sync = fs.readFileSync(path.join(ROOT, 'v2', 'sync.js'), 'utf8');
-  assert.ok(/ownAnswer\('\/changelog'/.test(sync) && /crewReviews, changelog,/.test(sync));
+  assert.ok(/ownAnswer\('\/changelog'/.test(sync) && /return \{ start,[^}]*[ ,]changelog,/.test(sync));
   assert.ok(/"\/changelog",/.test(SERVER));
 });
 

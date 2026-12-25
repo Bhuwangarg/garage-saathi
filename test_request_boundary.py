@@ -197,6 +197,12 @@ def main():
         ("POST /auth/login, a body that is not JSON", 400, lambda: req("POST", "/auth/login", raw=b"userId=u-1")),
         ("POST /auth/setpin, userId {}", 400, lambda: req("POST", "/auth/setpin",
                                                          {"userId": {"x": 1}, "pin": S.random_pin()}, token=OWNER)),
+        ("POST /auth/setpin for oneself, old {}", 403, lambda: req("POST", "/auth/setpin",
+                                                                  {"old": {"x": 1}, "pin": S.random_pin()}, token=STORE)),
+        ("POST /auth/setpin for oneself, old null", 400, lambda: req("POST", "/auth/setpin",
+                                                                    {"old": None, "pin": S.random_pin()}, token=STORE)),
+        ('POST /auth/setpin for oneself, old "\\ud83d\\u0000"', 403, lambda: req(
+            "POST", "/auth/setpin", raw=json.dumps({"old": "\ud83d\u0000", "pin": S.random_pin()}).encode(), token=STORE)),
         ("POST /upload, data 123", 400, lambda: req("POST", "/upload", {"data": 123}, token=OWNER)),
         ("POST /auth/users/rename, a JSON array for a body", 400,
          lambda: req("POST", "/auth/users/rename", raw=b"[1]", token=OWNER)),

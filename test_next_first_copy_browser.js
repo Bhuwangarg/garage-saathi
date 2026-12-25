@@ -61,6 +61,7 @@ const SAYS = {
   fuel: [['n4FlFuelNone']],
   stock: [['skNoneLow']],
   counter: [['ctNobody'], ['ctNoCountYet']],
+  insurance: [['poEmpty']],
   me: [['meNoBus'], ['meDaysOf', 0]]
 };
 const SAME = { diesel: 'fuel', fmoney: 'money' }, NOT_ASKED = ['reviews', 'ontime', 'tonight'];
@@ -104,7 +105,14 @@ const SHEETS = {
     ['bus', { id: 'gone' }, () => [W.t('n4FlNoBuses')]],
     ['person', { id: 'fc-d' }, () => [W.t('lgNone'), W.t('lgMakeOne', ['Crew One']), W.t('n4FlNoNotes'), W.t('n4FlNoReviewsOf')]],
     ['part', { id: 'fc-p' }, () => [W.t('ctNoHistory')]],
-    ['job', { id: 'gone' }, () => [W.t('flJNotFound')]]
+    ['job', { id: 'gone' }, () => [W.t('flJNotFound')]],
+    ['insuranceList', undefined, () => [InsureWords.say('poCountBuses', { n: 3 }, 3)]],
+    ['insuranceList', undefined, () => [InsureWords.say('poCountBuses', { n: 3 }, 3)], 'policies'],
+    ['policy', { busId: 'fc-c' }, () => [W.t('poBNone'), W.t('poSubNone')]],
+    ['claims', undefined, () => [W.t('csNoOpen'), W.t('csEmpty')]],
+    ['claim', { incidentId: 'gone' }, () => [W.t('pcGone')]],
+    ['insurers', undefined, () => [W.t('meInsNone')]],
+    ['insurer', { id: null }, () => [W.t('meInsName')]]
   ],
   'u-sup': [
     ['passes', undefined, () => [W.t('gpAtVendorN', [0]), W.t('gpNone')]],
@@ -220,7 +228,7 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   check('F2 a mechanic: with the copy whole, nothing else and nothing done yet', !w && (await words(mech, '#screen')).indexOf(rest[0]) < 0, w);
 
   const sup = await arrive('supervisor', {}), badge = () => words(sup, '.k-tab[data-args="inbox"] .k-tab-n'), inYard = await said(sup, [['flYSubOne']]);
-  const often = await said(sup, [['n4IBreakWhy', '3', 'engine', '1.3'], ['n4IWaitingN', 2], ['n4IWaitingN', 1]]);
+  const often = await said(sup, [['n4IBreakWhy', '3', 'engine', '1.3'], ['n4IWaitingN', 3], ['n4IWaitingN', 1]]);   /* the third: no bus has a policy */
   await letGo(sup, 'first');
   await K.until(async () => (await words(sup, '#screen')).indexOf('XX00 FC 0001') >= 0, 15000);
   await K.sleep(700);
@@ -234,7 +242,7 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   /* F5 all of it is here but the GPS events */
   await letGo(sup, 'most');
   w = await whole(sup, '#screen', often.slice(0, 2));
-  check('F2 a supervisor\'s Inbox: with the copy whole it is, and there are two on the tab', !w && await K.until(async () => (await badge()) === '2', 5000), w || await badge());
+  check('F2 a supervisor\'s Inbox: with the copy whole it is, and there are three on the tab', !w && await K.until(async () => (await badge()) === '3', 5000), w || await badge());
   await sup.click('.k-tab[data-args="yard"]');
   w = await whole(sup, '#screen', inYard);
   const behind = await sup.evaluate(() => { const i = Sync.info(); return [i.lastRevDeferred, i.tableMax]; });

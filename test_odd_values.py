@@ -104,7 +104,19 @@ REAL = {
     "incidents": dict(busId="b1", driverId="d1", type="accident", at=T, cost=10, note="n", photo=PHOTO, photos=[PHOTO], by="u-sup"),
     "claims": dict(incidentId="i1", busId="b1", driverId="d1", accidentAt=T, place="Agra", note="n", photos=[PHOTO],
                    attach=dict(licence=True), claimNo="C1", claimNoBy="u-sup", claimNoAt=T, toldHow="phone", toldRef="R",
-                   toldOtherWayAt=T, toldOtherWayBy="u-sup"),
+                   toldOtherWayAt=T, toldOtherWayBy="u-sup", survey=dict(name="S", phone="98290", date="2026-01-02", by="u-sup", at=T),
+                   estimate=dict(amount=95000, date="2026-01-03", by="u-sup", at=T), approved=dict(amount=90000, date="2026-01-04", note="n"),
+                   paid=dict(how="us", amount=90000, date="2026-01-05", ref="R"), closed=dict(how="settled", date="2026-01-06", by="u-sup", at=T),
+                   closeLog=[dict(what="close", how="settled", date="2026-01-06", by="u-sup", at=T)], notClaimSuggest=dict(why="small", by="u-sup", at=T),
+                   suggestLog=[dict(what="suggest", why="small", by="u-sup", at=T)]),
+    # The insurance tracker's: a policy of a bus, the two marks a bus can have, and a follow-up on a claim. Each has the id
+    # its own fields give it (named() below).
+    "policies": dict(kind="policy", busId="b1", number="P 1", numberKey="P1", start="2026-01-01", expiry="2026-12-31", premium=40000, idv=900000,
+                     cover="comp", pdf=["/uploads/" + "0" * 32 + ".pdf"], how="typed", renews="po-b1-2025-12-31", correctedFrom="po-b1-2026-12-30",
+                     enteredBy="u-sup", enteredAt=T, changedBy="u-owner", changedAt=T),
+    "policies off": dict(kind="off", busId="b1", on=True, reason="other", otherWhy="lent", by="u-owner", at=T),
+    "policies hand": dict(kind="hand", busId="b1", on=True, note="with the agent", by="u-owner", at=T),
+    "claimnotes": dict(claimId="cl-i1", incidentId="i1", text="surveyor called", lookAgain="2027-01-01", by="u-sup", at=T),
     "breakdowns": dict(busId="b1", at=T, place="Agra", system="Brakes", note="n", hoursOff=2, jobId="j1", by="u-sup"),
     "driverreports": dict(busId="b1", driverId="d1", category="Brakes", problem="n", at=T, status="open", jobId=None, resolvedAt=None,
                           photo=PHOTO),
@@ -130,6 +142,8 @@ ALSO = {
     "drivers": (CREW,), "attendance": (DRIVER,), "usage": (DRIVER,), "driverreports": (DRIVER, MECH), "fuel": (CREW,), "def": (CREW,),
     "crewnotes": (OFFICE,), "rbalias": (CREW,), "gatepasses": (STORE,), "parts": (STORE,), "ledger": (STORE,),
     "purchases": (STORE,), "nightlist": (CREW,), "dutylog": (CREW,), "incidents": (CREW,),
+    # The office writes policies whole, and of a bus and the garage's settings only the insurance part (marked so).
+    "policies": (OFFICE,), "policies off": (OFFICE,), "policies hand": (OFFICE,), "buses": (OFFICE,), "meta": (OFFICE,),
 }
 ODD = [True, 7, 1.5, "x", {"a": 1}, [[1]], None]
 # What stands where a list of things should: each of them has a key that cannot be looked up in a set.
@@ -168,6 +182,33 @@ def at_path(record, path):
 _n = [0]
 
 
+def named(name, data):
+    """The store, the id and the record of the next case. A policy's id says what it is, its bus and its last day, a claim's
+    its accident, and one whose id does not fit is turned down before any rule reads it."""
+    _n[0] += 1
+    store = name.split(" ")[0]
+    rid = "%s-%d" % (store, _n[0])
+    if store == "policies":
+        rid = {"policies": "po-%s-2026-12-31", "policies off": "off-%s", "policies hand": "hand-%s"}[name] % rid
+    elif store == "claims":
+        rid = "cl-" + rid
+    elif store == "claimnotes":
+        rid = "cn-%s" % rid.replace("-", "")
+    elif store == "meta":
+        rid = "garage"                        # the one row of it that is shared
+    return store, rid, mine(store, rid, data)
+
+
+def mine(store, rid, data):
+    """`data` as the record of that id: a policy's bus and a claim's accident are the ones its id names, unless the wrong
+    value stands there."""
+    if store == "policies" and data.get("busId") == "b1":
+        data = dict(data, busId=rid[rid.index("-") + 1:].replace("-2026-12-31", ""))
+    if store == "claims" and data.get("incidentId") == "i1":
+        data = dict(data, incidentId=rid[3:])
+    return dict(data, id=rid)
+
+
 def cases(store):
     """(what it is called, the good record, the one with a wrong value in it, the top field that holds it)."""
     good = REAL[store]
@@ -192,6 +233,14 @@ def store_rows(rows):
     c.commit()
     c.close()
     return rev
+
+
+def forget(store):
+    """Every case of a store off the table; what the others hang on stays."""
+    c = sqlite3.connect(S.DB)
+    c.execute("DELETE FROM records WHERE store=? AND id NOT IN ('b1','d1','j1','i1','p1','cl-i1')", (store,))
+    c.commit()
+    c.close()
 
 
 def raised(fn):
@@ -234,58 +283,68 @@ def main():
     with contextlib.redirect_stdout(io.StringIO()):
         S.db().close()
     known = set(S.WRITE_ROLES) - {s for s, roles in S.WRITE_ROLES.items() if not roles}
-    check("a real record stands here for every store a phone may write", known <= set(REAL), str(sorted(known - set(REAL))))
+    check("a real record stands here for every store a phone may write", known <= {n.split(" ")[0] for n in REAL}, str(sorted(known - set(REAL))))
     store_rows([("buses", "b1", REAL["buses"]), ("drivers", "d1", REAL["drivers"]), ("jobcards", "j1", REAL["jobcards"]),
-                ("incidents", "i1", REAL["incidents"]), ("parts", "p1", REAL["parts"])])
+                ("incidents", "i1", REAL["incidents"]), ("parts", "p1", REAL["parts"]), ("claims", "cl-i1", REAL["claims"])])
 
     ways = ("new", "whole", "change", "put right", "put right by a change")
     bad = {w: [] for w in ways}
-    bad["read"] = []
+    bad["read"], bad["reminders"] = [], []
+    S.insurance_wa_set, S.INSURANCE_WA_TO, S.insurance_jobs.in_send_window = (lambda: True), "9829000000", (lambda now: True)
     sent = {w: 0 for w in bad}
-    for store in sorted(REAL):
-        mine = list(cases(store))
-        for actor in (OWNER, SUP) + ALSO.get(store, ()):
+    for kind in sorted(REAL):
+        all_cases = list(cases(kind))
+        for actor in (OWNER, SUP) + ALSO.get(kind, ()):
             for way in ways:
-                if "change" in way and store not in S._PAIRED_STORES:
+                if "change" in way and kind.split(" ")[0] not in S._PAIRED_STORES:
                     continue
                 rows, up = [], []
-                for name, good, odd, field in mine:
-                    _n[0] += 1
-                    rid = "%s-%d" % (store, _n[0])
+                for name, good, odd, field in all_cases:
+                    store, rid, data = named(kind, good if way.startswith("put right") else odd)
                     if way != "new":
-                        rows.append((store, rid, dict(odd if way.startswith("put right") else good, id=rid)))
-                    rec = dict(store=store, id=rid, updatedAt=T + 1000, data=dict(good if way.startswith("put right") else odd, id=rid))
+                        rows.append((store, rid, mine(store, rid, odd if way.startswith("put right") else good)))
+                    if actor is OFFICE and store in ("buses", "meta"):
+                        data = dict(data, _insurancePart=True)
+                    rec = dict(store=store, id=rid, updatedAt=T + 1000, data=data)
                     if "change" in way:
                         rec.update(base=T, touched=[field], sending=dict(id=["odd-%d" % _n[0]], before=[]))
                     up.append(("%s, sent by the %s" % (name, actor["role"]), rec))
-                store_rows(rows)
                 sent[way] += len(up)
+                if kind == "meta":            # one row, so each case on its own over a row put back
+                    for i, one in enumerate(up):
+                        forget("meta")
+                        store_rows(rows[i:i + 1])
+                        bad[way] += send([one], actor)
+                    continue
+                store_rows(rows)
                 for batch in in_batches(up):
                     bad[way] += send(batch, actor)
         # Read: what is stored wrong is asked for by everybody, in one page and then, if that raises, one at a time.
         rows = []
-        for name, good, odd, field in mine:
-            _n[0] += 1
-            rows.append((name, (store, "%s-%d" % (store, _n[0]), dict(odd, id="%s-%d" % (store, _n[0])))))
+        for name, good, odd, field in all_cases:
+            rows.append((name, named(kind, odd)))
         first = store_rows([r for _, r in rows]) - len(rows)
         for actor in EVERYBODY:
             sent["read"] += len(rows)
-            if raised(lambda: S.pull(first, actor=actor)) is not None:
+            if kind == "meta" or raised(lambda: S.pull(first, actor=actor)) is not None:
                 for name, row in rows:
                     rev = store_rows([row])
                     w = raised(lambda: S.pull(rev - 1, actor=actor))
                     if w:
                         bad["read"].append(("%s, asked for by the %s" % (name, actor["role"]), w))
-        c = sqlite3.connect(S.DB)
-        c.execute("DELETE FROM records WHERE store=? AND id LIKE ?", (store, store + "-%"))
-        c.commit()
-        c.close()
+        # And read by the server itself: which buses run, and whose policy is running out (POST /ai/insurance).
+        if kind != "meta":
+            w = raised(lambda: S.insurance_tick(T, send=lambda *a, **k: None))
+            if w:
+                bad["reminders"].append((kind, w))
+        forget(kind.split(" ")[0])
 
     said = {"new": "a new record", "whole": "a record sent whole over a good one", "change": "a change to a good one",
             "put right": "a good record sent over a wrong one", "put right by a change": "a change that puts a wrong one right",
             "read": "a wrong one read by every role"}
     for w in ways + ("read",):
         tell("%s: %d tried, none raises" % (said[w], sent[w]), bad[w])
+    tell("the insurance reminders, over the wrong ones of every store: none raises", bad["reminders"])
 
     # What the phone wraps a record in is as open to a wrong value as the record is.
     good = dict(REAL["jobcards"], id="env")

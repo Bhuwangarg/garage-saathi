@@ -9,10 +9,17 @@
  *          it covers neither the form's buttons, nor the field, nor the desk's list; the form and the cursor stay as they
  *          were; a tap opens Not sent, which names the check in words and shows the whole reason.
  *          F1 waits: it is still up after 4 s.
- *   F5     a mechanic starts a card the supervisor has taken them off: their screen has no bar at the foot. Fix, refused
- *          again, is said again, and signing out takes it down.
+ *   F5     a mechanic starts a card the supervisor has taken them off: their screen has no bar at the foot. Send again,
+ *          refused again, is said again; dropped in another tab, the step goes back to the list; and signing out takes it
+ *          down.
  *   F6     where the note sits and how long it stays, asked of the kit itself: over the tab bar, beside a toast, clear of
  *          the field and of the phone's keyboard; its X; its time, which does not run while the page is hidden.
+ *   K1-K3  the step of a refused change: each kind of record opens in its own sheet with its id, from a phone that has
+ *          read none of that sheet's stores; dropping asks first; a record with no sheet, or gone from the phone, is not
+ *          offered to be opened; the server's sentences of the small rules in Hindi; and at the desk. Here the refused
+ *          list itself is the test's own (Sync.refused is replaced): the records are real ones on the phone.
+ *   K4     what was refused of a bus's insurance because somebody else was first: one row for all of that bus, the whole
+ *          sentence, no Send again, the policy to look at; and dropping it lets go of every part of it.
  *
  * Run: node test_next_refused.js
  * Env: NEXTREF_PORT   the server's port (8981 unless said; scripts/run-tests.py hands it one of its own; never 8766 or
@@ -44,7 +51,15 @@ const FIXTURE = '\n# ---- test_next_refused.js: a bus and its driver per check, 
   '    rec("drivers", cid, {"name": "Test Driver " + reg[-4:], "phone": "00000 00000", "crewRole": "driver", "status": "active",\n' +
   '        "busId": bid, "driverSlot": 1, "docs": {}, "userId": None})\n' +
   'card("' + CARD + '", "' + busOf('mechanic') + '", "Test fault: horn is weak", "open", 0.1, assignees=[{"userId": "u-m3", "task": "Electrical"}], assignedTo="u-m3")\n' +
-  'make_user("sup2", "Test Second Supervisor", "supervisor")\n';
+  'make_user("sup2", "Test Second Supervisor", "supervisor")\n' +
+  'rec("incidents", "inc-ref", {"crewId": "c-r-lic", "busId": "b-r-01", "at": now - DAY, "type": "other", "note": "Test incident"})\n' +
+  'rec("crewnotes", "cn-ref", {"crewId": "c-r-lic", "at": now - DAY, "text": "Test note", "by": "u-owner"})\n' +
+  'rec("def", "def-ref", {"busId": "b-r-03", "litres": 20, "cost": 1200, "odometer": 400800, "at": now - DAY, "by": "u-sup"})\n' +
+  'rec("trips", "trip-ref", {"busId": "b-r-01", "driverId": "c-r-lic", "allowance": 5000, "startedAt": now - DAY, "status": "active", "by": "u-sup", "expenses": []})\n' +
+  'rec("breakdowns", "bd-ref", {"busId": "b-r-01", "system": "engine", "description": "Test breakdown", "at": now - DAY, "place": "Test Place", "odometer": 0, "downtimeHours": 1, "towed": False, "jobId": None, "reportedBy": "u-sup"})\n' +
+  'rec("incidents", "inc-ref-acc", {"driverId": "c-r-lic", "busId": "b-r-01", "at": now - DAY, "type": "accident", "note": "Test accident", "by": "u-sup"})\n' +
+  'rec("claims", "cl-inc-ref-acc", {"incidentId": "inc-ref-acc", "driverId": "c-r-lic"})\n' +
+  'rec("ledger", "l-ref-nopart", {"partId": "p-none", "type": "out", "qty": 1, "at": now - DAY, "by": "u-store"})\n';
 const K = kit({ prefix: 'NEXTREF', tag: 'ref', root: __dirname, pinUsers: ['u-owner', 'u-sup', 'u-m3'], fixture: RR.FIXTURE + FIXTURE, after: RR.AFTER });
 const ORIGIN = 'http://127.0.0.1:' + process.env.NEXTREF_PORT;
 const PHONE = { width: 360, height: 640 }, DESK = { width: 1366, height: 768 };
@@ -177,24 +192,30 @@ async function shot(p, name) {
 const keys = (p, text) => p.evaluate((x) => document.execCommand('insertText', false, x), text);
 const field = (p) => p.evaluate(() => { const a = document.activeElement; return { id: a && a.id, value: a && a.value }; });
 
+const textOf = (p, s) => p.evaluate((q) => { const e = document.querySelector(q); return e ? e.innerText : ''; }, s);
+/* every button at the foot of the step is on the screen, with its words whole */
+const whole = (p) => p.evaluate(() => Array.from(document.querySelectorAll('.k-sheet-act .k-btn, .dk-detail .k-btn')).every((b) => {
+  const r = b.getBoundingClientRect(), w = b.querySelector('span');
+  return r.bottom <= innerHeight && r.right <= innerWidth && w.scrollWidth <= b.clientWidth;
+}));
+
 /* ================================================================= F1-F4: Allow out, refused while they type */
 
 const LIST = { phone: '.k-sheet[data-sheet="pfRefused"]', desk: '.dk-detail .dk-d[data-sheet="pfRefused"]' };
 const FORM = { phone: '.k-sheet[data-sheet="newJob"]', desk: '.dk-detail .dk-d[data-sheet="newJob"]' };
 
-/* Not sent, open: this one row says the record and the whole reason, its two buttons under it on the phone and beside it at
-   the desk, and nothing on it is an id. */
+/* Not sent, open: this one row says the record and the whole reason, is pressed as a whole, and nothing on it is an id. */
 async function listNames(t, at, id, record, why) {
   await t.p.waitForSelector(LIST[at]);
   await waitFor(t.p, (a) => { const e = document.querySelector(a.s); return !!e && e.innerText.indexOf(a.w) >= 0; }, { s: LIST[at], w: record }, 5000,
     async () => 'Not sent does not name the record: ' + json(await t.p.evaluate((s) => document.querySelector(s).innerText, LIST[at])));
   const row = await t.p.evaluate((s) => {
-    const e = document.querySelector(s), r = e.querySelector('.k-row'), sub = r.querySelector('.k-row-sub'), b = sub.getBoundingClientRect(), pills = r.querySelector('.k-row-r').getBoundingClientRect();
+    const e = document.querySelector(s), r = e.querySelector('.k-row'), sub = r.querySelector('.k-row-sub'), b = sub.getBoundingClientRect();
     return { all: e.innerText, title: r.querySelector('.k-row-title').innerText, sub: sub.innerText, cut: sub.scrollWidth > sub.clientWidth || sub.scrollHeight > sub.clientHeight,
-      beside: b.right <= pills.left, under: b.bottom <= pills.top, inView: pills.right <= innerWidth && b.right <= innerWidth };
+      pressed: r.tagName === 'BUTTON' && !e.querySelector('.pf-pill'), inView: b.right <= innerWidth };
   }, LIST[at]);
   must(row.title === record && row.sub === why, 'the row reads ' + json([row.title, row.sub]) + ', not ' + json([record, why]));
-  must(!row.cut && row.inView && row[at === 'phone' ? 'under' : 'beside'], 'the reason and its buttons are not in their places: ' + json(row));
+  must(!row.cut && row.inView && row.pressed, 'the reason is cut, or the row is not one to press: ' + json(row));
   must(row.all.indexOf(id) < 0 && !/gatechecks|jobcards/.test(row.all), 'the list shows an id or a table\'s name: ' + json(row.all));
 }
 
@@ -254,7 +275,7 @@ async function listNames(t, at, id, record, why) {
 
 /* ================================================================= F5: a mechanic, whose screen has no bar */
 
-check('F5, mechanic, phone 360x640: a card started after the supervisor took them off it is said to be refused, with its bus and fault; refused again after Fix it is said again, and signing out takes it down', 'u-m3', PHONE, 'en', async (t) => {
+check('F5, mechanic, phone 360x640: a card started after the supervisor took them off it is said to be refused, with its bus and fault; refused again after Send again it is said again; dropped in another tab, its step goes back to the list; and signing out takes the note down', 'u-m3', PHONE, 'en', async (t) => {
   const p = t.p, start = '#screen [data-act="flStart"][data-args="' + CARD + '"]', record = SAY.en.job + REG.mechanic + ' · Test fault: horn is weak';
   await p.waitForSelector(start);
   await signal(p, false);
@@ -269,15 +290,34 @@ check('F5, mechanic, phone 360x640: a card started after the supervisor took the
   await p.click('.k-note-b');
   const why = await refusedNow(p, 'jobcards|' + CARD);
   await listNames(t, 'phone', CARD, record, why);
-  /* Fix sends it as it is, so the server refuses it again: said again, and the list, open all the while, has it back */
+  /* Its step says why and when, and offers the card, which is still on this phone as they started it */
   await p.click(LIST.phone + ' [data-act="pfFix"]');
-  await waitFor(p, () => !Sync.refused().length, null, 2000, 'Fix did not take it off the list');
+  await p.waitForSelector(LIST.phone + ' [data-act="pfAgain"]');
+  const step = await textOf(p, LIST.phone);
+  must([record, 'Why', why, 'When', 'It opens with your change in it. Put it right and save, or drop it.'].every((x) => step.indexOf(x) >= 0), 'the step reads ' + json(step));
+  must(await p.$(LIST.phone + ' [data-act="pfOpenIt"]') && await p.$(LIST.phone + ' [data-act="pfDropMine"]'), 'the step lacks a button');
+  must(await whole(p), 'a button of the step is off the screen or its words are cut');
+  await shot(p, 'mechanic-step');
+  /* Send again sends it as it is, so the server refuses it again: said again, and the list, open all the while, has it back */
+  await p.click(LIST.phone + ' [data-act="pfAgain"]');
+  await waitFor(p, () => !Sync.refused().length, null, 2000, 'Send again did not take it off the list');
   await saysRefused(t, 'jobcards|' + CARD, record);
   await listNames(t, 'phone', CARD, record, why);
   await rests(p);
   const w = await place(p);
   must(w.seen, 'the note cannot be seen over the list: ' + json(w));
   await shot(p, 'mechanic-again');
+  /* a second tab of the same phone drops it while its step is open in the first */
+  await p.click('.k-note-x');
+  await p.click(LIST.phone + ' [data-act="pfFix"]');
+  await p.waitForSelector(LIST.phone + ' [data-act="pfDropMine"]');
+  const other = await t.ctx.newPage();
+  await other.goto(ORIGIN + '/next/');
+  await other.waitForSelector('#frame:not([hidden])', { timeout: 60000 });
+  await waitFor(other, () => Sync.refused().length === 1, null, 10000, 'the second tab does not have the refused change');
+  await other.evaluate(() => Promise.resolve(Sync.discard(Sync.refused()[0].key)).then(() => true));
+  await waitFor(p, (s) => { const e = document.querySelector(s); return !!e && !e.querySelector('[data-act="pfDropMine"]') && !e.querySelector('[data-act="pfFix"]') && e.innerText.indexOf('Not sent') >= 0; }, LIST.phone, 5000,
+    async () => 'dropped in another tab, and this one still shows: ' + json(await textOf(p, LIST.phone)));
   await p.evaluate(() => { App.signOut(); return true; });
   await p.waitForSelector('.si-pad');
   await waitFor(p, () => !document.querySelector('.k-note'), null, 2000, 'signed out, and the note is left up for the next person');
@@ -351,6 +391,172 @@ check('F6, phone 360x640: the note keeps off the tab bar, a toast, the field and
   await put();                                       // the next one takes its place, with a time of its own
   must(await pass(10), 'the next one had only what was left of the time of the one before');
   must(!(await pass(10)), 'it is still up after 20 s of being looked at');
+  noErrors(t);
+});
+
+/* ================================================================= K1-K3: what can be done about a refused change */
+
+/* The refused list is the test's own from here: what the server refused is F1-F5's business. */
+const ownList = (p) => p.evaluate(() => {
+  window.__refused = []; window.__done = [];
+  Sync.refused = () => window.__refused.slice();
+  const off = (what, key) => { window.__done.push(what + ' ' + key); window.__refused = window.__refused.filter((r) => r.key !== key); };
+  Sync.retry = (key) => { off('sent', key); return true; };
+  Sync.discard = (key) => { off('dropped', key); return Promise.resolve(true); };
+  window.__opened = [];
+  const sheet = App.sheet;
+  App.sheet = (name, args, el) => { window.__opened.push([name, args]); return sheet(name, args, el); };
+  return true;
+});
+const refuse = (p, list) => p.evaluate((l) => {
+  window.__refused = l.map((r, i) => ({ key: r[0] + '|' + r[1], store: r[0], id: r[1], reason: r[2] || 'test: refused', status: 403, at: Date.now() - i * 1000, by: '' }));
+  return true;
+}, list);
+const row = (at, store, id) => LIST[at] + ' [data-act="pfFix"][data-args="' + store + '|' + id + '"]';
+/* a phone that has shown no screen of these kinds has read none of their stores */
+const unread = (p) => p.evaluate(() => { Object.keys(S.cache).forEach((k) => { delete S.cache[k]; }); return true; });
+const shutAll = async (p) => {
+  for (let i = 0; i < 4; i++) {
+    const open = await p.evaluate(() => { const all = document.querySelectorAll('.k-sheet .k-close'); if (!all.length) return false; all[all.length - 1].click(); return true; });
+    if (!open) break;
+    await p.waitForTimeout(450);
+  }
+  await waitFor(p, () => !document.querySelector('.k-sheet'), null, 3000, 'a sheet stays open');
+};
+
+/* store, id, the sheet it opens in, what that is opened with, and what of the record it then shows */
+const KINDS = [
+  ['jobcards', RR.R.cards.open, 'job', { id: RR.R.cards.open }, RR.R.regs.b1],
+  ['buses', RR.R.buses.b2, 'bus', { id: RR.R.buses.b2 }, RR.R.regs.b2],
+  ['drivers', RR.R.crew.lic, 'person', { id: RR.R.crew.lic }, 'Test Driver Licence'],
+  ['incidents', 'inc-ref', 'person', { id: RR.R.crew.lic }, 'Test Driver Licence'],
+  ['crewnotes', 'cn-ref', 'person', { id: RR.R.crew.lic }, 'Test Driver Licence'],
+  ['parts', RR.R.parts.pad, 'part', { id: RR.R.parts.pad }, 'Test Brake Pad'],
+  ['ledger', 'l-r-1', 'part', { id: RR.R.parts.pad }, 'Test Brake Pad'],
+  ['fuel', 'fu-r-3', 'fuelFill', { key: 'fuel:fu-r-3' }, RR.R.regs.b3],
+  ['def', 'def-ref', 'fuelFill', { key: 'def:def-ref' }, RR.R.regs.b3],
+  ['purchases', RR.R.bill, 'ctBill', { id: RR.R.bill }, 'Test Motors'],
+  ['vendors', 'vend-r-1', 'supplier', { id: 'vend-r-1', name: 'Test Motors' }, 'Test Motors'],
+  ['trips', 'trip-ref', 'trip', { id: 'trip-ref' }, RR.R.regs.b1],
+  ['breakdowns', 'bd-ref', 'breakdown', { id: 'bd-ref' }, RR.R.regs.b1],
+  ['claims', 'cl-inc-ref-acc', 'claim', { incidentId: 'inc-ref-acc' }, RR.R.regs.b1],
+  ['policies', 'po-' + RR.R.buses.b2 + '-2027-01-01', 'policy', { busId: RR.R.buses.b2 }, RR.R.regs.b2]
+];
+
+check('K1, owner, phone 360x640: each kind of record opens from its step in its own sheet with its id, and Not sent and Profile are left', 'u-owner', PHONE, 'en', async (t) => {
+  const p = t.p, wrong = [];
+  await ownList(p);
+  for (const [store, id, sheet, args, text] of KINDS) {
+    try {
+      await refuse(p, [[store, id]]);
+      await p.evaluate(() => { App.sheet('profile'); return true; });
+      await p.click('.k-sheet[data-sheet="profile"] [data-act="pfRefusedOpen"]');
+      await p.click(row('phone', store, id));
+      await p.waitForSelector(LIST.phone + ' [data-act="pfOpenIt"]', { timeout: 5000 });
+      await unread(p);
+      await p.evaluate(() => { window.__opened.length = 0; return true; });
+      await p.click(LIST.phone + ' [data-act="pfOpenIt"]');
+      await waitFor(p, (a) => { const e = document.querySelector('.k-sheet[data-sheet="' + a[0] + '"]'); return !!e && e.innerText.indexOf(a[1]) >= 0; }, [sheet, text], 6000,
+        async () => 'no sheet ' + sheet + ' showing ' + text + '; on the screen: ' + json((await p.evaluate(() => Array.from(document.querySelectorAll('.k-sheet')).map((e) => e.getAttribute('data-sheet') + ': ' + e.innerText.slice(0, 120))))));
+      const got = await p.evaluate(() => window.__opened);
+      must(json(got) === json([[sheet, args]]), 'opened as ' + json(got) + ', not ' + json([[sheet, args]]));
+      must(!(await p.$(LIST.phone)) && !(await p.$('.k-sheet[data-sheet="profile"]')), 'Not sent or Profile is left open under it');
+    } catch (e) { wrong.push(store + ': ' + e.message); }
+    await shutAll(p);
+  }
+  must(!wrong.length, wrong.join('\n'));
+  noErrors(t);
+});
+
+check('K2, owner, phone 360x640, Hindi: dropping asks first; a record with no sheet, or gone from the phone, is not offered to be opened; Back and Send again go to the list', 'u-owner', PHONE, 'hi', async (t) => {
+  const p = t.p, job = 'jobcards|' + RR.R.cards.open, MINE = 'यह आपके बदलाव के साथ खुलेगा। ठीक करके दर्ज कीजिए, या बदलाव हटाइए।';
+  const step = async (store, id) => { await p.click(row('phone', store, id)); await p.waitForSelector(LIST.phone + ' [data-act="pfDropMine"]', { timeout: 5000 }); return textOf(p, LIST.phone); };
+  const listed = () => p.evaluate((s) => Array.from(document.querySelectorAll(s + ' [data-act="pfFix"]')).map((e) => e.getAttribute('data-args')), LIST.phone);
+  const none = [['meta', 'garage'], ['jobcards', 'no-such-card'], ['ledger', 'l-ref-nopart'], ['crewnotes', 'cn-ref']];
+  await ownList(p);
+  await p.evaluate(() => DB.patch('crewnotes', 'cn-ref', (r) => { r._deleted = true; return r; }).then(() => true));
+  await refuse(p, [['jobcards', RR.R.cards.open, 'a bill cannot be changed after it is entered']].concat(none));
+  await p.evaluate(() => { App.sheet('pfRefused'); return true; });
+  await p.waitForSelector(row('phone', 'jobcards', RR.R.cards.open));
+  for (const [store, id] of none) {
+    const text = await step(store, id);
+    must(!(await p.$(LIST.phone + ' [data-act="pfOpenIt"]')) && text.indexOf(MINE) < 0, store + ' ' + id + ' is offered to be opened: ' + json(text));
+    await p.click(LIST.phone + ' [data-act="stepBack"]');
+    await p.waitForSelector(row('phone', store, id));
+  }
+  const text = await step('jobcards', RR.R.cards.open);
+  must(['वजह', 'दर्ज होने के बाद बिल नहीं बदला जा सकता।', 'कब', MINE, 'खोलें', 'फिर भेजें', 'मेरा बदलाव हटाएं'].every((x) => text.indexOf(x) >= 0), 'the step reads ' + json(text));
+  must(await whole(p), 'a button of the step is off the screen or its words are cut');
+  /* the note about what the server itself refused meanwhile lies over the step */
+  await p.evaluate(() => { const x = document.querySelector('.k-note-x'); if (x) x.click(); return true; });
+  await waitFor(p, () => !document.querySelector('.k-note'), null, 2000, 'the note stays');
+  await shot(p, 'refused-step-hi');
+  await p.click(LIST.phone + ' [data-act="pfDropMine"]');
+  await p.waitForSelector('.k-dialog [data-v="0"]');
+  must((await textOf(p, '.k-dialog')).indexOf('यह बदलाव हटा दें?') >= 0, 'the question is not asked');
+  await p.click('.k-dialog [data-v="0"]');
+  await waitFor(p, () => !document.querySelector('.k-dialog'), null, 3000, 'the question stays');
+  must(!(await p.evaluate(() => window.__done.length)) && await p.$(LIST.phone + ' [data-act="pfDropMine"]'), 'said no, and it was dropped or the step left');
+  await p.click(LIST.phone + ' [data-act="pfDropMine"]');
+  await p.click('.k-dialog [data-v="1"]');
+  await p.waitForSelector(row('phone', 'meta', 'garage'), { timeout: 5000 });
+  must(json(await p.evaluate(() => window.__done)) === json(['dropped ' + job]), 'done: ' + json(await p.evaluate(() => window.__done)));
+  must(json(await listed()) === json(none.map((n) => n.join('|'))), 'the list after dropping: ' + json(await listed()));
+  await step('meta', 'garage');
+  await p.click(LIST.phone + ' [data-act="pfAgain"]');
+  await p.waitForSelector(row('phone', 'ledger', 'l-ref-nopart'), { timeout: 5000 });
+  must(json(await listed()) === json(none.slice(1).map((n) => n.join('|'))) && (await p.evaluate(() => window.__done))[1] === 'sent meta|garage', 'Send again: ' + json(await listed()));
+  noErrors(t);
+});
+
+check('K3, owner, desk 1366x768: the step stands in the pane, and Open it puts the job card there in its place', 'u-owner', DESK, 'en', async (t) => {
+  const p = t.p;
+  await ownList(p);
+  await refuse(p, [['jobcards', RR.R.cards.open]]);
+  await p.evaluate(() => { App.sheet('profile'); return true; });
+  await p.click('.dk-detail [data-act="pfRefusedOpen"]');
+  await p.click(row('desk', 'jobcards', RR.R.cards.open));
+  await p.waitForSelector(LIST.desk + ' [data-act="pfOpenIt"]');
+  must(await whole(p), 'a button of the step is off the screen or its words are cut');
+  await shot(p, 'refused-step-desk');
+  await unread(p);
+  await p.click(LIST.desk + ' [data-act="pfOpenIt"]');
+  await waitFor(p, (r) => { const e = document.querySelector('.dk-detail .dk-d[data-sheet="job"]'); return !!e && e.innerText.indexOf(r) >= 0; }, RR.R.regs.b1, 6000, 'the job card is not in the pane');
+  must(!(await p.$(LIST.desk)) && !(await p.$('.dk-detail .dk-d[data-sheet="profile"]')), 'Not sent or Profile is still in the pane');
+  noErrors(t);
+});
+
+check('K4, owner, phone 360x640: what was refused of a bus\'s insurance is one row; its step says the whole sentence, has no Send again and opens the policy; dropping lets go of all of it', 'u-owner', PHONE, 'en', async (t) => {
+  const p = t.p, bus = RR.R.buses.b1, reg = RR.R.regs.b1, keys = ['buses|' + bus, 'policies|po-' + bus + '-2027-01-01'];
+  const open = async () => {
+    await refuse(p, keys.map((k) => k.split('|').concat('stale-unresolved')));
+    await p.evaluate(() => { App.sheet('profile'); return true; });
+    await p.click('.k-sheet[data-sheet="profile"] [data-act="pfRefusedOpen"]');
+    await p.waitForSelector(row('phone', 'buses', bus));
+    const list = await p.evaluate((s) => Array.from(document.querySelectorAll(s + ' [data-act="pfFix"]')).map((e) => e.innerText), LIST.phone);
+    must(list.length === 1 && list[0].indexOf(reg + '\'s policy') >= 0 && list[0].indexOf('Somebody else changed it first') >= 0, 'the list: ' + json(list));
+    await p.click(row('phone', 'buses', bus));
+    await p.waitForSelector(LIST.phone + ' [data-act="pfDropMine"]', { timeout: 5000 });
+  };
+  await ownList(p);
+  await open();
+  const text = await textOf(p, LIST.phone);
+  must(text.indexOf('Not saved: somebody else changed ' + reg + '\'s policy first. This device still shows what you entered.') >= 0, 'the step says ' + json(text));
+  must(!(await p.$(LIST.phone + ' [data-act="pfAgain"]')), 'Send again is offered, which means nothing here');
+  must(await whole(p), 'a button of the step is off the screen or its words are cut');
+  await shot(p, 'refused-step-policy');
+  await unread(p);
+  await p.evaluate(() => { window.__opened.length = 0; return true; });
+  await p.click(LIST.phone + ' [data-act="pfOpenIt"]');
+  await waitFor(p, (r) => { const e = document.querySelector('.k-sheet[data-sheet="policy"]'); return !!e && e.innerText.indexOf(r) >= 0; }, reg, 6000, 'the policy is not open');
+  must(json(await p.evaluate(() => window.__opened)) === json([['policy', { busId: bus }]]), 'opened as ' + json(await p.evaluate(() => window.__opened)));
+  await shutAll(p);
+  await open();
+  await p.click(LIST.phone + ' [data-act="pfDropMine"]');
+  await p.waitForSelector('.k-dialog [data-v="1"]');
+  await p.click('.k-dialog [data-v="1"]');
+  await waitFor(p, (s) => { const e = document.querySelector(s); return !!e && !e.querySelector('[data-act="pfFix"]') && !e.querySelector('[data-act="pfDropMine"]'); }, LIST.phone, 5000, 'the row is still there');
+  must(json(await p.evaluate(() => window.__done)) === json(keys.map((k) => 'dropped ' + k)), 'dropped: ' + json(await p.evaluate(() => window.__done)));
   noErrors(t);
 });
 
