@@ -809,7 +809,8 @@ async function inbox(say, { person, s }) {
   await fetch('r-long');
   const long = await took();
   await stopped();
-  say('R6c on a page scrolled without a stop, what arrives is drawn within 3 seconds all the same', long >= 2000 && long < 4000, { ms: long });
+  say('R6c on a page scrolled without a stop, what arrives is drawn within 3 seconds all the same', long >= 2000 && long < 4000,
+    { ms: long, there: await p.evaluate(() => ({ came: !!window.__t.came, sync: Sync.info().status, why: Sync.info().lastError })) });
   return p;
 }
 

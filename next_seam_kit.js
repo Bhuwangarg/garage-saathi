@@ -113,7 +113,12 @@ srv.serve_forever()
 const NEVER = ['DATABASE_URL', 'TURSO_URL', 'TURSO_DATABASE_URL', 'TURSO_AUTH_TOKEN', 'VERCEL', 'VERCEL_GIT_COMMIT_SHA', 'SESSION_TTL_SEC',
   'ALLOWED_ORIGIN', 'ANTHROPIC_API_KEY', 'ECHALLAN_API_KEY', 'NEXT_AT_ROOT', 'DEMO_FLEET', 'FEATURE_FLAGS', 'BUS_REPORT_TO', 'GPS_INGEST_TOKEN', 'AI_CRON_TOKEN'];
 
-/* o: { tree, app, port, dir, build, env }. `dir` holds the database, so a server started again on it has what the one before had. */
+/* o: { tree, app, port, dir, build, env }. `dir` holds the database, so a server started again on it has what the one before had.
+   It counts nobody's requests (RATE_LIMIT_OFF). One login may ask 120 times a minute; a phone asks 15 times by itself and
+   twice with each save. A suite signs one login in on five pages at once, and that came to 119 in one minute (measured).
+   With the limit reached every page of the login is told to wait for the rest of the minute, and a check that waits 20
+   seconds gives up before that: so the press suite failed on GitHub (25 Dec 2026), and so it fails when the minute is used
+   up on purpose. The limit has a suite of its own, test_ratelimit.py. */
 class Server {
   constructor(o) { this.o = o; this.proc = null; this.waiting = []; }
   async start(over) {
@@ -121,7 +126,7 @@ class Server {
     const o = this.o;
     const env = Object.assign({}, process.env);
     NEVER.forEach((k) => { delete env[k]; });
-    Object.assign(env, { DB_PATH: path.join(o.dir, 'g.db'), UPLOADS_DIR: path.join(o.dir, 'uploads'), ENABLE_DEMO_SEED: '1', PYTHONDONTWRITEBYTECODE: '1' },
+    Object.assign(env, { DB_PATH: path.join(o.dir, 'g.db'), UPLOADS_DIR: path.join(o.dir, 'uploads'), ENABLE_DEMO_SEED: '1', RATE_LIMIT_OFF: '1', PYTHONDONTWRITEBYTECODE: '1' },
       o.build ? { VERCEL_GIT_COMMIT_SHA: o.build } : {}, o.env || {});
     const proc = this.proc = spawn('python3', ['-c', LAUNCHER, o.tree, o.app || '', String(o.port)], { cwd: o.tree, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let err = '', buf = '';
