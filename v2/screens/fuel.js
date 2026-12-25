@@ -2184,11 +2184,11 @@
     return c.load(STORES).then(function () {
       loading = false;
       failed = false;
-      redraw();
+      if (c.landed) c.landed(redraw); else redraw();
     }, function () {
       loading = false;
       failed = true;
-      redraw();
+      if (c.landed) c.landed(redraw); else redraw();
     });
   }
 

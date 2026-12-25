@@ -192,8 +192,12 @@ function load(net) {
     constructor(...a) { if (a.length) super(...a); else super(clock.now()); }
     static now() { return clock.now(); }
   };
+  /* No luck in it: a wait after a failure is one fifth shorter or longer by Math.random (backoffMs), and with it moved
+   * the moment at which the case of L12 began. One time in some it began where its mutant is no slower, and none went red
+   * (GitHub, 25 Dec 2026; with the middle each time it is, and with every other part tried from 0 to 0.999). */
+  const calm = Object.create(Math, { random: { value: () => 0.5 } });
   const w = {
-    console: { log() {}, info() {}, warn() {}, error() {} }, JSON, Math, Date: SandboxDate, Promise, Set, Map, Object, Array, Number, String, Error,
+    console: { log() {}, info() {}, warn() {}, error() {} }, JSON, Math: calm, Date: SandboxDate, Promise, Set, Map, Object, Array, Number, String, Error,
     indexedDB: newIDB(), AbortController, TextDecoder, Uint8Array,
     setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, setInterval: clock.setInterval, clearInterval: clock.clearTimeout,
     location: { hostname: 'localhost', protocol: 'http:', origin: 'http://localhost' },

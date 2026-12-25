@@ -378,6 +378,42 @@ frameRule('the frame\'s redraw waits for a press: drawn after its click, after a
   assert.deepEqual(f.mounts, drawn, 'a press held on kept the screen from being drawn for more than 2 s: ' + JSON.stringify(f.mounts));
 });
 
+/* What a screen has read of itself is drawn by itself (Cache.landed): on a slow PC that came after the press on the search
+ * box of a screen just opened, and took the box with the cursor (25 Dec 2026). */
+frameRule('a screen draws what it has read at once, and under a press or a field with the cursor only when the frame does', async (src) => {
+  const f = frame(src);
+  let own = 0;
+  const read = () => f.w.Boot.drawRead(() => { own++; });
+  f.w.Boot._watchPress();
+  read();
+  assert.deepEqual([own, f.mounts.length], [1, 0], 'nobody was pressing or typing, and the screen did not draw what it had read');
+  f.fire('pointerdown');
+  read();
+  await sleep(200);
+  assert.deepEqual([own, f.mounts.length], [1, 0], 'what was read was drawn under a press');
+  f.fire('pointerup'); f.fire('click');
+  await sleep(250);
+  assert.deepEqual([own, f.mounts.length], [1, 1], 'what was read was not drawn once after the press');
+  f.mounts.length = 0;
+  f.doc.activeElement = f.field;
+  read();
+  await sleep(300);
+  assert.deepEqual([own, f.mounts.length], [1, 0], 'what was read was drawn under a field that has the cursor');
+});
+/* And every screen asks: one that draws straight from its read is that fault again. */
+test('no screen draws what it has read without asking the frame', () => {
+  const dir = path.join(__dirname, 'v2', 'screens');
+  let reads = 0;
+  for (const f of fs.readdirSync(dir).filter((x) => /\.js$/.test(x))) {
+    const src = fs.readFileSync(path.join(dir, f), 'utf8');
+    for (const m of src.matchAll(/return c\.load\([^;]*?\)\.then\(function \(\) \{([^}]*)\}/g)) {
+      reads++;
+      assert(/\bc\.landed\((reread|redraw)\)/.test(m[1]), f + ' draws straight from its read: ' + m[1].trim());
+    }
+  }
+  assert(reads >= 14, 'only ' + reads + ' screens that read their own stores were found: this check looks at nothing');
+});
+
 /* ---------- each rule, broken once ---------- */
 const MUTANTS = [
   [CHECKS, CREWRV_JS, 'two questions at once', '    if (st.busy) return st.busy;\n    if (!force', '    if (!force', 'one question at a time'],
@@ -406,6 +442,10 @@ const MUTANTS = [
   [FRAME_CHECKS, BOOT_JS, 'the answer\'s redraw is a route redraw, which never waits', '    redraw: function () { redraw(); },', '    redraw: function () { redraw({ route: true }); },',
    'the frame\'s redraw the answer goes through'],
   [FRAME_CHECKS, BOOT_JS, 'the frame offers the answer no redraw', '    redraw: function () { redraw(); },', '', 'the frame\'s redraw the answer goes through'],
+  [FRAME_CHECKS, BOOT_JS, 'what was read is drawn whoever is typing', 'if (pressing() || (S.user && editing())) redraw(); else draw(); }', 'if (pressing()) redraw(); else draw(); }',
+   'a screen draws what it has read at once'],
+  [FRAME_CHECKS, BOOT_JS, 'what was read is drawn under a press', 'if (pressing() || (S.user && editing())) redraw(); else draw(); }', 'if (S.user && editing()) redraw(); else draw(); }',
+   'a screen draws what it has read at once'],
   [FRAME_CHECKS, BOOT_JS, 'a redraw under a press', '      if (!moved && pressing()) { redraw(); return; }\n', '', 'the frame\'s redraw waits for a press'],
   [FRAME_CHECKS, BOOT_JS, 'a lift that brings no click is not the end of a press', '      if (press && ev.pointerId === press.id) press.until = Math.min(press.until, Date.now() + CLICK_MS);', '',
    'the frame\'s redraw waits for a press'],

@@ -1956,7 +1956,7 @@
     var c = root.Cache;
     if (loading || !c || typeof c.load !== 'function') return null;
     loading = true;
-    return c.load(storesNow()).then(function () { loading = false; reread(); },
+    return c.load(storesNow()).then(function () { loading = false; if (c.landed) c.landed(reread); else reread(); },
                                function () { loading = false; });
   }
 

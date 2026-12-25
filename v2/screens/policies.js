@@ -912,8 +912,8 @@
     var c = root.Cache, list = storesList();
     if (loading || !c || typeof c.load !== 'function' || !list) return null;
     loading = true;
-    return c.load(list).then(function () { loading = false; failed = false; reread(); },
-                             function () { loading = false; failed = true; reread(); });
+    return c.load(list).then(function () { loading = false; failed = false; if (c.landed) c.landed(reread); else reread(); },
+                             function () { loading = false; failed = true; if (c.landed) c.landed(reread); else reread(); });
   }
 
   // The error state's Retry asks the device again; redrawing the same cache would print the same sentence.

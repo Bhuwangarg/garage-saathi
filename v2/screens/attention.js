@@ -1495,7 +1495,7 @@
     loading = true;
     return c.load(want).then(function () {
       loading = false;
-      redraw();
+      if (c.landed) c.landed(redraw); else redraw();
     }, function () { loading = false; });
   }
 

@@ -1104,7 +1104,7 @@
     var c = root.Cache;
     if (loading || !c || typeof c.load !== 'function') return null;
     loading = true;
-    return c.load(READS).then(function () { loading = false; redraw(); },
+    return c.load(READS).then(function () { loading = false; if (c.landed) c.landed(redraw); else redraw(); },
                               function () { loading = false; });
   }
 
