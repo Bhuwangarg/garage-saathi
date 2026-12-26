@@ -1,4 +1,5 @@
 /* Garage Saathi: the rules of an insurance claim, and its writes. A data module: plain script, ES5, draws nothing.
+ * Old claims: docs/v2/plan/old-claims-in-app-contract.md (4.3, 7.3, 9e); tests test_v2_oldclaims_rules.js, test_v2_oldclaim_rules.js.
  * Spec: docs/v2/plan/insurance-claim-mail-contract.md, insurance-tracker-contract.md (4.2, 4.3, 6.3) and
  * insurance-tracker-owner-answers.md (6). Tests: test_v2_claimrules.js; through the sheets, test_v2_claims.js and
  * test_v2_claim_since.js.
@@ -350,6 +351,340 @@
     return { total: total, cards: n, since: since, complete: complete && total !== null, left: left };
   }
 
+  /* ====================================================================== *
+   * OLD CLAIMS (old-claims-in-app-contract.md 2.1, 2.2, 4.3, 7.3, 9e; UI 2.1, 2.3, 2.5, 7)
+   *
+   * A claim brought in from the old tracker is an ordinary told claim with no incident, `toldHow: 'before'` (not in
+   * TOLD_HOW, so no device can choose it) and the tracker's own facts in `cl.before`. The server's old_claims.py says
+   * the same rules in the same order, and test_old_claims_terms.json holds the two to the same cases.
+   * ====================================================================== */
+  var OLD_PREFIX = 'cl-old-';
+  var DRIVE_ID = /^[A-Za-z0-9_-]{10,100}$/;
+  var TRACKER_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{1,59}$/;
+  var CLOSED_STAGES = ['settled', 'closed', 'repudiated'];   // the stages that are not brought in (owner's decision, 26 Dec)
+  var OLD_MAX = 2000;                                        // UI 2.1: more records than this is a wrong file
+  var PHONE_RUN = /[0-9 +-]+$/;
+
+  function trim(v) { return typeof v === 'string' ? v.replace(/^\s+|\s+$/g, '') : v; }
+  function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+  function isOld(cl) { return !!cl && typeof cl.id === 'string' && cl.id.indexOf(OLD_PREFIX) === 0; }
+  function trackerIdOk(s) { return typeof s === 'string' && TRACKER_ID.test(trim(s)); }
+  function oldIdOf(trackerId) { return trackerIdOk(trackerId) ? OLD_PREFIX + trim(trackerId) : null; }
+  function driveIdOk(id) { return typeof id === 'string' && DRIVE_ID.test(id); }
+  /* The id out of what a person pastes: a bare id, or a link on drive.google.com or docs.google.com (https only; the host
+   * must end there, so `drive.google.com.example.com` and `drive.google.com@example.com` are not Drive). A `/d/<id>` or
+   * `/folders/<id>` segment, else `?id=<id>`. Any other value is null, and so is an id that fails driveIdOk. */
+  function driveIdFrom(v) {
+    if (typeof v !== 'string') return null;
+    var s = trim(v);
+    if (driveIdOk(s)) return s;
+    var h = /^https:\/\/(?:drive|docs)\.google\.com(?:[\/?#]|$)/i.exec(s);
+    if (!h) return null;
+    var rest = s.slice(h[0].length - (/[\/?#]$/.test(h[0]) ? 1 : 0));
+    var path = rest.split(/[?#]/)[0], q = /\?([^#]*)/.exec(rest);
+    var m = /(?:^|\/)d\/([A-Za-z0-9_-]+)(?:\/|$)/.exec(path) || /(?:^|\/)folders\/([A-Za-z0-9_-]+)(?:\/|$)/.exec(path) ||
+            (q ? /(?:^|&)id=([A-Za-z0-9_-]+)(?:&|$)/.exec(q[1]) : null);
+    return m && driveIdOk(m[1]) ? m[1] : null;
+  }
+  // The only place a Drive link is built (UI 6): a link is made of a checked id and nothing else.
+  function driveLink(id, kind) {
+    if (!driveIdOk(id)) return null;
+    if (kind === 'file') return 'https://drive.google.com/file/d/' + id + '/view';
+    if (kind === 'folder') return 'https://drive.google.com/drive/folders/' + id;
+    return null;
+  }
+  function openStage(stage) { return typeof stage === 'string' && CLOSED_STAGES.indexOf(trim(stage).toLowerCase()) < 0; }
+  function claimNoKey(no) { return typeof no === 'string' ? trim(no).toUpperCase() : ''; }
+
+  function realDay(v) {
+    if (typeof v !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(v)) return false;
+    var y = +v.slice(0, 4), m = +v.slice(5, 7), d = +v.slice(8), t = new Date(0);
+    t.setUTCFullYear(y, m - 1, d);
+    return y >= 1 && t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+  }
+  // The day a tracker date holds: 'YYYY-MM-DD', alone or at the head of a date-time. Null when it is not a real day.
+  function dayOfTracker(v) {
+    var m = typeof v === 'string' ? /^\s*([0-9]{4}-[0-9]{2}-[0-9]{2})(?:[T ].*)?$/.exec(v) : null;
+    return m && realDay(m[1]) ? m[1] : null;
+  }
+  // The registration as the server's insurance_jobs.canon_reg reads it: 'mp 44 zd 471' -> 'MP44ZD0471', else null.
+  function canonReg(s) {
+    var m = typeof s === 'string' ? /^\s*([A-Za-z]{2})[\W_]*([0-9]{1,2})[\W_]*([A-Za-z]{1,3})[\W_]*([0-9]{1,4})(?![0-9])/.exec(s) : null;
+    return m ? (m[1] + ('0' + m[2]).slice(-2) + m[3] + ('000' + m[4]).slice(-4)).toUpperCase() : null;
+  }
+  // The live bus a tracker's vehicle text names: one hit is that bus; several, the one whose regNo is already written canonically, else the lowest id.
+  function busFor(vehicle, buses) {
+    var reg = canonReg(trim(vehicle)), hit = null, i;
+    for (i = 0; reg && i < (buses || []).length; i++) {
+      var b = buses[i];
+      if (!b || b._deleted || typeof b.id !== 'string' || canonReg(b.regNo) !== reg) continue;
+      if (!hit || (b.regNo === reg) > (hit.regNo === reg) || ((b.regNo === reg) === (hit.regNo === reg) && b.id < hit.id)) hit = b;
+    }
+    return hit;
+  }
+
+  /* THE TRACKER'S FIELD NAMES, the only ones this file reads (contract 9e). They are assumed from UX 3.1 and are the
+   * owner's to confirm against a real file: a different real name is a change to one line of this table.
+   * `ownId` the claim's id; `told` the dates the told day is chosen from, in order, then `timeline`; `survey` is the
+   * surveyor as the tracker wrote it, one string; `next` and `due` its next action and the day it is due. */
+  var TRACKER = {
+    id: 'id', stage: 'stage', told: ['intimatedOn', 'registeredOn'], timeline: 'timeline', registered: 'registeredOn',
+    accident: 'accidentDate', vehicle: 'vehicle', place: 'place', claimNo: 'claimNo', insurer: 'insurer', office: 'office',
+    workshop: 'workshop', policyNo: 'policyNo', driver: 'driver', mode: 'mode', docsPending: 'docsPending', lastMail: 'lastMail',
+    surveyor: 'surveyor', amount: 'amountClaimed', next: 'nextAction', due: 'nextDue', grievance: 'grievance',
+    file: 'fileLink', folder: 'folderLink'
+  };
+
+  // A text as the item carries it: trimmed; a number as its digits (a claim number is often typed as one); anything else as it is, for oldJudge to refuse.
+  function keepText(v) { return v == null ? '' : (typeof v === 'string' ? trim(v) : (num(v) ? String(v) : v)); }
+  // A day as the item carries it: the real day it holds; null when blank; as it is when it is something else, for oldJudge to refuse.
+  function keepDay(v) { return v == null || trim(v) === '' ? null : (dayOfTracker(v) || v); }
+  function keepList(v) {
+    if (v == null) return [];
+    var a = Array.isArray(v) ? v : (typeof v === 'string' ? [v] : v), i, out = [];
+    if (!Array.isArray(a)) return a;
+    for (i = 0; i < a.length; i++) out.push(typeof a[i] === 'string' ? trim(a[i]) : a[i]);
+    return out;
+  }
+  function toldDay(r) {
+    var i, d, best = null, tl = r[TRACKER.timeline];
+    for (i = 0; i < TRACKER.told.length; i++) { d = dayOfTracker(r[TRACKER.told[i]]); if (d) return d; }
+    for (i = 0; Array.isArray(tl) && i < tl.length; i++) {
+      d = dayOfTracker(isObj(tl[i]) ? tl[i].date : tl[i]);
+      if (d && (!best || d < best)) best = d;
+    }
+    return best;
+  }
+  /* The surveyor: the tracker holds one string. A trailing run of 10 to 15 characters of digits, spaces, + and - holding
+   * at least 10 digits is the phone; what is before it is the name. A phone with no name is its own name, so the number is
+   * kept and the contract's "name 1..80" holds. */
+  function surveyorOf(v) {
+    if (v == null || (typeof v === 'string' && !trim(v))) return null;
+    if (isObj(v)) return { name: keepText(v.name), phone: keepText(v.phone) };
+    if (typeof v !== 'string') return v;
+    var s = trim(v), m = PHONE_RUN.exec(s), run = m ? m[0] : '', phone = '';
+    if (run.length > 15) run = run.slice(-15);
+    run = run.replace(/^[ -]+/, '');
+    if (run.length >= 10 && run.replace(/[^0-9]/g, '').length >= 10) phone = run;
+    var name = phone ? trim(s.slice(0, s.length - phone.length)).replace(/[\s:,-]+$/, '') : s;
+    return { name: name || phone, phone: phone };
+  }
+  function grievanceOf(g) {
+    if (g == null) return null;
+    if (!isObj(g)) return g;
+    var tok = keepText(g.token);
+    return { token: tok, filed: keepDay(g.filed), replyDue: keepDay(g.replyDue) };
+  }
+  /* One tracker record as the contract's OldClaimIn (2.1), or { ok: false, code: 'not_record', index } for a thing that is
+   * not an object or has no id to name it. Values are kept as the tracker had them when they are not what the server
+   * takes, so oldJudge refuses the claim and says why; nothing is guessed into shape but the told day, the surveyor and
+   * a Drive link. `linksOff`: 'file' / 'folder' for a link that is there and is not a Drive id. */
+  function oldIn(rec, index) {
+    var id = isObj(rec) ? (typeof rec[TRACKER.id] === 'string' ? trim(rec[TRACKER.id]) : (num(rec[TRACKER.id]) ? String(rec[TRACKER.id]) : '')) : '';
+    if (!id) return { ok: false, code: 'not_record', index: index };
+    var r = rec, off = [], t = TRACKER;
+    function link(key, which) {
+      var raw = r[t[key]];
+      if (raw == null || (typeof raw === 'string' && !trim(raw))) return null;
+      var d = driveIdFrom(raw);
+      if (!d) off.push(which);
+      return d;
+    }
+    var stage = r[t.stage], no = keepText(r[t.claimNo]), next = r[t.next], item;
+    item = {
+      trackerId: id,
+      stage: typeof stage === 'string' ? trim(stage).toLowerCase() : (stage == null ? null : stage),
+      toldOn: toldDay(r),
+      registeredOn: keepDay(r[t.registered]),
+      accidentDay: keepDay(r[t.accident]),
+      vehicle: keepText(r[t.vehicle]),
+      place: keepText(r[t.place]),
+      claimNo: no === '' ? null : no,
+      insurer: keepText(r[t.insurer]), office: keepText(r[t.office]), workshop: keepText(r[t.workshop]),
+      policyNo: keepText(r[t.policyNo]), driver: keepText(r[t.driver]),
+      mode: keepList(r[t.mode]).map(function (c) { return typeof c === 'string' ? c.toLowerCase() : c; }),
+      docsPending: keepList(r[t.docsPending]),
+      lastMailOn: keepDay(r[t.lastMail]),
+      fileId: link('file', 'file'), folderId: link('folder', 'folder'),
+      surveyor: surveyorOf(r[t.surveyor]),
+      amountClaimed: r[t.amount] == null || r[t.amount] === '' ? null : r[t.amount],
+      nextAction: null
+    };
+    if (typeof next === 'string') { if (trim(next)) item.nextAction = { text: trim(next), due: keepDay(r[t.due]), grievance: grievanceOf(r[t.grievance]) }; }
+    else if (next != null) item.nextAction = next;
+    return { ok: true, item: item, linksOff: off };
+  }
+
+  /* The file as text: { ok: true, records } or { ok: false, code, n }. `bad_file`: not JSON. `not_claims`: JSON that is
+   * neither a list nor an object holding a `claims` list, or a list in which nothing is a record. `empty`; `too_many`
+   * at more than OLD_MAX, with `n` the count. */
+  function oldRead(src) {
+    var data, list, i, any = false;
+    try { data = JSON.parse(src); } catch (e) { return { ok: false, code: 'bad_file', n: 0 }; }
+    list = Array.isArray(data) ? data : (isObj(data) && Array.isArray(data.claims) ? data.claims : null);
+    if (!list) return { ok: false, code: 'not_claims', n: 0 };
+    if (!list.length) return { ok: false, code: 'empty', n: 0 };
+    if (list.length > OLD_MAX) return { ok: false, code: 'too_many', n: list.length };
+    for (i = 0; i < list.length && !any; i++) any = oldIn(list[i], i).ok;
+    return any ? { ok: true, records: list } : { ok: false, code: 'not_claims', n: list.length };
+  }
+
+  /* The first key of an OldClaimIn that is wrong, in the contract's table order (old_claims._KEYS), or null. */
+  function fits(v, lo, hi) { if (typeof v !== 'string') return false; var n = trim(v).length; return n >= lo && n <= hi; }
+  function dayOrNone(v) { return v == null || realDay(trim(v)); }
+  function textBad(hi) { return function (v) { return v != null && !fits(v, 0, hi); }; }
+  function listBad(most, hi) {
+    return function (v) {
+      if (v == null) return false;
+      if (!Array.isArray(v) || v.length > most) return true;
+      for (var i = 0; i < v.length; i++) if (!fits(v[i], 1, hi)) return true;
+      return false;
+    };
+  }
+  function dayBad(v) { return !dayOrNone(v); }
+  function surveyorBad(v) {
+    if (v == null) return false;
+    if (!isObj(v)) return true;
+    var phone = has(v, 'phone') ? trim(v.phone) : '';
+    if (v.name != null && !fits(v.name, 0, 80)) return true;
+    if (phone != null && !(typeof phone === 'string' && /^[0-9 +-]{0,15}$/.test(phone))) return true;
+    return !(typeof v.name === 'string' && trim(v.name));
+  }
+  function amountBad(v) { return v != null && !(num(v) && Math.floor(v) === v && v >= 0 && v <= RUPEES_MAX); }
+  function nextBad(v) {
+    if (v == null) return false;
+    if (!isObj(v) || !fits(v.text, 1, 500) || !dayOrNone(v.due)) return true;
+    var g = v.grievance;
+    if (g == null) return false;
+    return !isObj(g) || (g.token != null && !fits(g.token, 0, 60)) || !dayOrNone(g.filed) || !dayOrNone(g.replyDue);
+  }
+  var OLD_KEYS = [
+    ['stage', function (v) { return !fits(v, 1, 40); }], ['toldOn', function (v) { return v != null && !realDay(trim(v)); }],
+    ['registeredOn', dayBad], ['accidentDay', dayBad], ['vehicle', textBad(40)], ['place', textBad(200)],
+    ['claimNo', textBad(60)], ['insurer', textBad(120)], ['office', textBad(120)], ['workshop', textBad(120)],
+    ['policyNo', textBad(60)], ['driver', textBad(80)], ['mode', listBad(5, 20)], ['docsPending', listBad(30, 200)],
+    ['lastMailOn', dayBad], ['fileId', function (v) { return v != null && typeof v !== 'string'; }],
+    ['folderId', function (v) { return v != null && typeof v !== 'string'; }], ['surveyor', surveyorBad],
+    ['amountClaimed', amountBad], ['nextAction', nextBad]
+  ];
+  function oldProblem(item) {
+    if (!isObj(item) || !trackerIdOk(item.trackerId)) return 'trackerId';
+    for (var i = 0; i < OLD_KEYS.length; i++) if (OLD_KEYS[i][1](item[OLD_KEYS[i][0]])) return OLD_KEYS[i][0];
+    return null;
+  }
+
+  /* The device's preview of the server's nine rows (contract 2.2), the first that holds answering:
+   * { outcome: 'bring' | 'already' | 'left', code, field, match }. ctx: { claims: every claims row on the device, deleted
+   * ones included, buses, now, seen }. `seen` is a map of the ids already brought in this file: a second record with one
+   * id is already, as the server's batch says; oldPlan owns it. */
+  function oldJudge(item, ctx) {
+    ctx = ctx || {};
+    var today = ymd(num(ctx.now) ? ctx.now : Date.now()), claims = ctx.claims || [], i;
+    function left(code, field, match) { return { outcome: 'left', code: code, field: field || null, match: match || null }; }
+    var bad = oldProblem(item);
+    if (bad === 'trackerId') return left('bad_record', 'trackerId');                                  // 1
+    var cid = oldIdOf(item.trackerId);
+    var here = !!(ctx.seen && has(ctx.seen, cid));
+    for (i = 0; i < claims.length && !here; i++) here = !!claims[i] && claims[i].id === cid;      // in any state, deleted too
+    if (here) return { outcome: 'already', code: null, field: null, match: null };                  // 2
+    if (bad) return left('bad_record', bad);                                                          // 3
+    var stage = trim(item.stage).toLowerCase();
+    if (!openStage(stage)) return left('not_open', 'stage');                                          // 4
+    var told = trim(item.toldOn);
+    if (told == null) return left('no_told_date');                                                    // 5
+    if (told > today) return left('told_later');                                                      // 6
+    var acc = trim(item.accidentDay);
+    if (acc != null && acc > today) return left('accident_later');                                    // 7
+    var key = claimNoKey(item.claimNo), hit = null;
+    for (i = 0; key && i < claims.length; i++) {
+      var c = claims[i];
+      if (!c || c._deleted || typeof c.id !== 'string' || isOld(c) || claimNoKey(c.claimNo) !== key) continue;
+      if (!hit || c.id < hit.id) hit = c;
+    }
+    if (hit) {                                                                                        // 8
+      var bus = null, at = hit.accidentAt;
+      for (i = 0; i < (ctx.buses || []).length; i++) if (ctx.buses[i] && !ctx.buses[i]._deleted && ctx.buses[i].id === hit.busId) { bus = ctx.buses[i]; break; }
+      return left('same_claim_no', null, { claimId: hit.id, reg: bus && typeof bus.regNo === 'string' ? bus.regNo : null, accidentDay: num(at) ? ymd(at) : null });
+    }
+    if (ctx.seen) ctx.seen[cid] = true;                                                               // 9
+    return { outcome: 'bring', code: null, field: null, match: null };
+  }
+
+  /* A whole file against this device, in the groups UI 2.1 draws: { inFile, toBring, already, leftOut, linksOff }. Each is a
+   * list of { index, item, code, stage, match, which, view: { reg, vehicle, accidentDay, claimNo, insurer } }; `inFile` is
+   * every record in the file's order, the rest are by accident day newest first, no day last, then tracker id. `which` is
+   * 'file', 'folder' or 'both' in linksOff, else null. `reg` is the bus the vehicle names, else null. The sheet draws this and counts nothing. */
+  function oldPlan(records, ctx) {
+    ctx = ctx || {};
+    var out = { inFile: [], toBring: [], already: [], leftOut: [], linksOff: [] }, seen = {}, i;
+    var c2 = { claims: ctx.claims, buses: ctx.buses, now: ctx.now, seen: seen };
+    for (i = 0; i < (records || []).length; i++) {
+      var r = oldIn(records[i], i), e;
+      if (!r.ok) {
+        e = { index: i, item: null, code: 'bad_record', stage: '', match: null, which: null,
+              view: { reg: null, vehicle: '', accidentDay: null, claimNo: '', insurer: '' } };
+        out.inFile.push(e); out.leftOut.push(e);
+        continue;
+      }
+      var it = r.item, j = oldJudge(it, c2), bus = typeof it.vehicle === 'string' ? busFor(it.vehicle, ctx.buses) : null;
+      e = { index: i, item: it, code: j.code, stage: typeof it.stage === 'string' ? it.stage : '', match: j.match, which: null,
+            view: { reg: bus ? bus.regNo || null : null, vehicle: typeof it.vehicle === 'string' ? it.vehicle : '',
+                    accidentDay: realDay(it.accidentDay) ? it.accidentDay : null, claimNo: typeof it.claimNo === 'string' ? it.claimNo : '',
+                    insurer: typeof it.insurer === 'string' ? it.insurer : '' } };
+      out.inFile.push(e);
+      if (j.outcome === 'already') out.already.push(e);
+      else if (j.outcome === 'left') out.leftOut.push(e);
+      else {
+        out.toBring.push(e);
+        if (r.linksOff.length) {
+          var off = copy(e);
+          off.which = r.linksOff.length > 1 ? 'both' : r.linksOff[0];
+          out.linksOff.push(off);
+        }
+      }
+    }
+    function order(a, b) {
+      var da = a.view.accidentDay, db2 = b.view.accidentDay;
+      if (da !== db2) { if (!da) return 1; if (!db2) return -1; return da < db2 ? 1 : -1; }
+      var ia = a.item ? a.item.trackerId : '', ib = b.item ? b.item.trackerId : '';
+      return ia !== ib ? (ia < ib ? -1 : 1) : a.index - b.index;
+    }
+    out.toBring.sort(order); out.already.sort(order); out.leftOut.sort(order); out.linksOff.sort(order);
+    return out;
+  }
+
+  /* PICKED UP (contract 4.3): anything written on an old claim in the app after it came in. The import gives before.at,
+   * claimNoAt, every step's at and its note's at one and the same time, so every comparison is strict and the import's own
+   * writes are never "after" it. True when: a live note on the claim without `from: 'before'` (stamped or not yet); claimNoAt
+   * after before.at; a step with no `at` (written here, not stamped yet) or one after it; a close, or a closeLog entry. A claim
+   * with no before.at is a damaged record and counts as picked up: it follows the ordinary rules, which raise rows rather than
+   * hide them. Not an old claim: false, there is nothing to be picked up from. */
+  function pickedUp(cl, notes) {
+    if (!isOld(cl)) return false;
+    var b = cl.before;
+    if (!isObj(b) || !num(b.at)) return true;
+    var i, s;
+    for (i = 0; i < (notes || []).length; i++) {
+      var n = notes[i];
+      if (n && !n._deleted && n.claimId === cl.id && n.from !== 'before') return true;
+    }
+    if (num(cl.claimNoAt) && cl.claimNoAt > b.at) return true;
+    for (i = 0; i < STEPS.length; i++) {
+      s = stepOf(cl, STEPS[i]);
+      if (s && (!num(s.at) || s.at > b.at)) return true;
+    }
+    return !!cl.closed || (Array.isArray(cl.closeLog) && cl.closeLog.length > 0);
+  }
+  // The latest 'look again on' day among a claim's live notes, 'YYYY-MM-DD', or null (UI 2.3 group 4's order and badge).
+  function lookAgainOf(cl, notes) {
+    var best = null, i;
+    for (i = 0; cl && i < (notes || []).length; i++) {
+      var n = notes[i], d = n && !n._deleted && n.claimId === cl.id ? dayStr(n.lookAgain) : null;
+      if (d && (!best || d > best)) best = d;
+    }
+    return best;
+  }
+
   /* QUIET CLAIMS (UI 5.2), for Attention: an OPEN claim on which nothing has been written for QUIET_DAYS or more, or
    * whose follow-up asked to be looked at again on a day now come with nothing written since that day began. One
    * item per claim; when both hold it is the look-again kind (`look`), which says why in the note's own words.
@@ -379,17 +714,22 @@
         if (!look || look > day || !(lw.at < dayStart(look))) continue;
         if (!due || look > due.lookAgain || (look === due.lookAgain && noteAt(mine[k]) > noteAt(due))) due = mine[k];
       }
+      // An old claim nobody has touched since it came in is the tracker's, not Saathi's, to chase: no 14-day row. Its look-again row stays (UX 3.5).
+      if (!due && isOld(cl) && !pickedUp(cl, mine)) continue;
       if (!due && days < QUIET_DAYS) continue;
       var incId = cl.incidentId || String(cl.id).replace(/^cl-/, '');
       var inc = byInc[incId] && !byInc[incId]._deleted ? byInc[incId] : null;
       var bus = byBus[resolve(inc, cl, null).busId];
       var drv = byDriver[(inc && inc.driverId) || cl.driverId];
-      out.push({ incidentId: incId, claimNo: text(cl.claimNo) || null, reg: bus ? text(bus.regNo) : '',
+      out.push({ incidentId: incId, claimNo: text(cl.claimNo) || null, reg: bus ? text(bus.regNo) : oldReg(cl),
                  driver: drv ? text(drv.name) : '', stage: stageInfo(cl, t), lastAt: lw.at,
                  lastBy: lw.by ? (names[lw.by] || String(lw.by)) : '', days: days, look: !!due, note: due ? text(due.text) : '' });
     }
     return out;
   }
+
+  // An old claim with no bus names its vehicle as the tracker wrote it (UI 2.5), else its registration; any other claim, nothing.
+  function oldReg(cl) { var b = cl.before; return isObj(b) ? (text(b.vehicle) || text(b.reg)) : ''; }
 
   /* SUGGESTED, NOT DECIDED (owner-answers 6), for the top of Claims and for Attention: one item per claim whose
    * suggestion is waiting, longest waiting first. Only an accident still on this device: its claim is a draft, and a
@@ -1007,6 +1347,10 @@
     hours: hours, resolve: resolve, stepOf: stepOf, stepFilled: stepFilled, stageOf: stageOf, stageInfo: stageInfo,
     amountsOf: amountsOf, noteAt: noteAt, notesOf: notesOf, lastWritten: lastWritten, repairSoFar: repairSoFar,
     closerName: closerName, closerAt: closerAt, rowState: rowState,
+    // Old claims (brought in from the tracker): ids, Drive links, the file, the preview, and when one counts as picked up.
+    OLD_PREFIX: OLD_PREFIX, DRIVE_ID: DRIVE_ID, isOld: isOld, oldIdOf: oldIdOf, driveIdOk: driveIdOk, driveIdFrom: driveIdFrom,
+    driveIdOf: driveIdFrom, driveLink: driveLink, openStage: openStage, claimNoKey: claimNoKey, oldRead: oldRead, oldIn: oldIn,
+    oldJudge: oldJudge, oldPlan: oldPlan, pickedUp: pickedUp, lookAgainOf: lookAgainOf,
     // Lists for Attention and Claims.
     attentionItems: attentionItems, quietItems: quietItems, suggestItems: suggestItems,
     // The mail: what is in it, what stops it, what its button says.
