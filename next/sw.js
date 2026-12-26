@@ -303,12 +303,17 @@ async function kept(name, key) {
   return (await caches.match(key, { cacheName: name }).catch(() => null)) || null;
 }
 /* A kept page, read to its end before it is given; null when it cannot be. A copy damaged in its middle shows it only
- * at the last byte, and the open of such a page never ended (22 Dec, a page changed on the disk of a real Chrome). The
- * page alone: reading every file first took 130 ms of the 820 of a warm open on a machine slowed to an old PC's pace,
- * and Chrome drops a script it finds damaged while a page reads it, so the next open gets that one from the server. */
+ * at the last byte, and the open of such a page never ended (22 Dec, a page changed on the disk of a real Chrome).
+ * Chrome 109, the office's, says nothing of it: the page came empty, as if that were all of it, and the open was a white
+ * page (26 Dec, 109.0.5414.119). So a page is whole when its last tag is there. The page alone: reading every file first
+ * took 130 ms of the 820 of a warm open on a machine slowed to an old PC's pace, and Chrome drops a script it finds
+ * damaged while a page reads it, so the next open gets that one from the server. */
 async function keptDoc(name) {
   const r = await kept(name, INDEX);
-  try { return r && again(r, await r.arrayBuffer()); } catch (e) { return null; }
+  try {
+    const html = r && await r.text();
+    return html && /<\/html>\s*$/.test(html) ? again(r, html) : null;
+  } catch (e) { return null; }
 }
 
 /* A file a whole build should hold and cannot give: the server's, for the page that asks, and put back into the build

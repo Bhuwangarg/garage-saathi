@@ -7,6 +7,7 @@
  * (VERCEL_GIT_COMMIT_SHA, read per request) and other files. Told on the launcher's stdin:
  *   build <sha>    which commit it is        app <dir>    which files it serves        env <name> <value>
  *   hold <path>    that path is not answered until `free`     log    every path asked for since the last `log`
+ *   lose <path>    the next one who asks for it gets no answer: the connection closes, as on a weak line
  *   edge           from now on Cache-Control goes to the browser as Vercel's edge sends it: the edge keeps s-maxage and
  *                  stale-while-revalidate for itself, and a browser that got them would answer with its own old copies
  * "No signal" is the server stopped.
@@ -20,7 +21,7 @@ const os = require('os');
 const path = require('path');
 
 const LAUNCHER = `
-import json, os, sys, threading, time
+import json, os, socket, sys, threading, time
 ${GUARD.PY_PARENT_WATCH}tree, app, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
 sys.path.insert(0, tree)
 os.chdir(tree)
@@ -31,11 +32,16 @@ S.db().close()
 S.bootstrap()
 LOG = []
 HELD = set()
+LOST = []
 EDGE = os.environ.get("AS_EDGE") == "1"
 class H(S.Handler):
     def do_GET(self):
         LOG.append(self.path)
         while self.path in HELD: time.sleep(0.05)
+        if self.path in LOST:
+            LOST.remove(self.path)
+            self.close_connection = True
+            return self.connection.shutdown(socket.SHUT_RDWR)
         return S.Handler.do_GET(self)
     def send_header(self, k, v):
         if EDGE and k.lower() == "cache-control" and "s-maxage" in v: v = "public, max-age=0, must-revalidate"
@@ -61,6 +67,7 @@ def orders():
         elif w[0] == "env": os.environ[w[1]] = w[2]
         elif w[0] == "hold": HELD.add(w[1])
         elif w[0] == "free": HELD.clear()
+        elif w[0] == "lose": LOST.append(w[1])
         elif w[0] == "edge": EDGE = True
         elif w[0] == "log":
             out["log"] = LOG[:]

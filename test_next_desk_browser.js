@@ -407,6 +407,30 @@ check('Keyboard, a window of 1000x700: a tab, a bus on the screen and a button o
   noErrors(t);
 }, { width: 1000, height: 700 });
 
+/* The sign-in fades for 280 ms, longer on a busy computer, with the app under it already there to be used; and then the
+   focus went to the screen whatever had it by then, so that what Tab had reached was lost (the check above, red now and
+   then on a busy machine). Here the Fleet tab has it at the moment the fading begins. */
+check('Keyboard, a window of 1000x700, just signed in: what has the focus while the sign-in still fades keeps it', async (t) => {
+  const p = t.p, tab = '[data-act="tab"][data-args="fleet"]';
+  await p.evaluate(() => { Session.signOut(); return true; });
+  await p.waitForSelector('.si-pad');
+  await p.evaluate((s) => {
+    const gate = document.getElementById('gate');
+    new MutationObserver((l, me) => {
+      if (!gate.classList.contains('fr-unlock-out')) return;
+      me.disconnect();
+      document.querySelector(s).focus();
+      window.__had = !gate.hidden && document.activeElement === document.querySelector(s);
+    }).observe(gate, { attributes: true });
+    return true;
+  }, tab);
+  for (const d of K.pinOf('u-sup')) await p.press(d);        // on the keyboard, so what has the focus then is what Tab would have reached
+  await waitFor(p, () => window.__had !== undefined && document.getElementById('gate').hidden, null, 60000, 'the sign-in did not go away');
+  const on = await p.evaluate((s) => { const a = document.activeElement; return { had: window.__had, still: !!a && a.matches(s), on: a ? a.tagName + '.' + a.className : 'nothing' }; }, tab);
+  must(on.had && on.still, 'the focus went to ' + on.on + ': ' + json(on));
+  noErrors(t);
+}, { width: 1000, height: 700 });
+
 /* ================================================================= the run */
 
 async function main() {

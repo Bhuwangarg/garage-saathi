@@ -11,6 +11,29 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script>try { if (localStorage.getItem('nextLang') === 'hi') document.documentElement.setAttribute('lang', 'hi'); } catch (e) {}</script>
+<!-- AN OPEN THAT DID NOT COME WHOLE. One script lost on a weak line left a white page until somebody opened the app again.
+     So did one whose kept copy a power cut had damaged (sw.js): Chrome finds that only while this page reads the file, and
+     lets the copy go; Chrome 109, the office's, says nothing and runs what it could read of it. So until the app has
+     started (app.js), an error in a file of ours opens it once more, by itself: once every file has come or failed, so
+     that every damaged copy has been found by then. Not twice in a minute: what that does not help must not go round. -->
+<script>
+(function (w) {
+  function again() {
+    if (w.__started || w.__opensAgain) return;
+    try {
+      if (Date.now() - Number(sessionStorage.getItem('nextOpenedAgain') || 0) < 60000) return;
+      sessionStorage.setItem('nextOpenedAgain', String(Date.now()));
+    } catch (e) { return; }
+    w.__opensAgain = true;                                 // this page is on its way out: app.js starts nothing on it
+    w.addEventListener('load', function () { location.reload(); });
+  }
+  w.addEventListener('error', function (e) {               // true: a file that did not come says so to its own tag alone
+    var t = e.target, from = t && t.tagName ? t.src || t.href : e.filename;
+    if (String(from).indexOf(location.origin + '/') === 0) again();
+  }, true);
+  w.addEventListener('DOMContentLoaded', function () { if (!w.App) again(); });
+})(window);
+</script>
 <!-- Every relative URL below resolves against THIS, not against where the document happens to be served: at
      /next/ it is the directory itself, and when the server answers "/" with this file (NEXT_AT_ROOT=1) the same
      names still resolve to next/ and never to v1's files of the same name (db.js, sync.js, sw.js). -->
@@ -162,6 +185,7 @@
      (Service-Worker-Allowed; test_next_serve.py). A worker that cannot control "/" cannot make "/" work offline. */
   if ('serviceWorker' in navigator) {
     addEventListener('load', function () {
+      if (window.__opensAgain) return;                     // the page that comes next does it, with the line to itself
       var atRoot = location.pathname === '/';
       navigator.serviceWorker.register('sw.js', atRoot ? { scope: '/' } : undefined).catch(function () {});
     });

@@ -141,7 +141,7 @@ function world() {
     // the page names its files as index.html does, after the line that says which build it is
     const page = p === '/next/index.html' ? '<base href="/next/"> ' : '';
     const tags = page ? '\n<!-- <script src="not-a-file.js"></script> -->\n' + named.map((n) => (/\.css$/.test(n)
-      ? '<link rel="stylesheet" href="' + n + '">' : '<script src="' + n + '"></script>')).join('\n') : '';
+      ? '<link rel="stylesheet" href="' + n + '">' : '<script src="' + n + '"></script>')).join('\n') + '\n</html>\n' : '';
     // the cache words sync_server.py sends with every file of the app, for the edge and the browser's own cache
     const h = { 'Cache-Control': 'public, max-age=0, s-maxage=600, stale-while-revalidate=86400' };
     if (said) h['X-GS-Build'] = said;
@@ -229,11 +229,18 @@ function world() {
   return W;
 }
 /* What a power cut soon after a file was written leaves of it: nothing, or a file cut short, for which Chrome answers
- * nothing either ('gone'); or a file that answers like any other and fails while it is read ('unreadable'). */
+ * nothing either ('gone'); or a file that answers like any other and fails while it is read ('unreadable'). Chrome 109,
+ * the office's, does not say so: what it could read of the file is all it gives, as if that were the file, and of the
+ * page that was nothing ('empty'; 'half' for a page longer than it reads at once). */
 function damage(W, cache, href, how) {
   const m = W.stores.get(cache);
   assert.ok(m && m.has(href), cache + ' does not hold ' + href);
   if (how === 'gone') { m.delete(href); return; }
+  if (how === 'empty' || how === 'half') {
+    const was = m.get(href);
+    m.set(href, W.respond(was.url, was.status, how === 'half' ? was._body.slice(0, was._body.length / 2) : '', was.headers));
+    return;
+  }
   const lost = () => Promise.reject(new TypeError('Failed to fetch'));
   const r = Object.assign({}, m.get(href), { _body: 'cannot be read', body: { cancel() {}, _text: 'cannot be read' }, text: lost, blob: lost, arrayBuffer: lost });
   r.clone = () => r;
@@ -764,7 +771,9 @@ check('19. a deploy taken by both workers at once: once one has it whole, the ot
 /* A power cut soon after a deploy was written, on an office PC: the build is marked whole and a file of it is not. */
 check('20. a kept file the disk lost or gives back damaged comes from the server, that file alone, and is put back: the next open has it with no signal', async () => {
   const A = 'garage-saathi-next-build-a1b2c3d';
-  for (const [u, how] of [['app.js', 'gone'], ['/v2/sync.js', 'gone'], ['index.html', 'gone'], ['index.html', 'unreadable']]) {
+  // the page's last tag is how the worker knows a kept copy for whole: without it every open would ask the server for one
+  assert.ok(/<\/html>\s*$/.test(fs.readFileSync(path.join(ROOT, 'next', 'index.html'), 'utf8')), 'next/index.html does not end in </html>');
+  for (const [u, how] of [['app.js', 'gone'], ['/v2/sync.js', 'gone'], ['index.html', 'gone'], ['index.html', 'unreadable'], ['index.html', 'empty'], ['index.html', 'half']]) {
     const f = abs(u), what = new URL(f).pathname + ' ' + how;
     const W = world();
     await install(worker(W));
@@ -780,14 +789,16 @@ check('20. a kept file the disk lost or gives back damaged comes from the server
     allOf(await openApp(W, w, '/next/', 'tab-3'), 'a1b2c3d', 'with no signal after an open found ' + what);
   }
   // the page damaged, on a line slower than the worker's waits: what the open that hears the build late does behind it
-  const W2 = world(), w2 = worker(W2);
-  await install(w2);
-  damage(W2, A, abs('index.html'), 'unreadable');
-  W2.srv.late = 150;
-  await openApp(W2, w2, '/next/', 'tab-1');
-  W2.srv.late = 0;
-  W2.srv.down = true;
-  allOf(await openApp(W2, w2, '/next/', 'tab-2'), 'a1b2c3d', 'with no signal after an open on a slow line found the page damaged');
+  for (const how of ['unreadable', 'empty']) {
+    const W2 = world(), w2 = worker(W2);
+    await install(w2);
+    damage(W2, A, abs('index.html'), how);
+    W2.srv.late = 150;
+    await openApp(W2, w2, '/next/', 'tab-1');
+    W2.srv.late = 0;
+    W2.srv.down = true;
+    allOf(await openApp(W2, w2, '/next/', 'tab-2'), 'a1b2c3d', 'with no signal after an open on a slow line found the page damaged (' + how + ')');
+  }
   // a page open since before the worker was started again, asking for a file of next/ the disk has lost
   const W4 = world(), late = abs('screens/profile.js');
   await install(worker(W4));

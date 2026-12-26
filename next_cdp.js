@@ -149,6 +149,8 @@ function makePage(send, b, sessionId, ctx) {
     if (!r.width || !r.height || cs.visibility === 'hidden') return null;
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }, sel);
+  /* Asked of a page that is on its way to another one (it opened itself again): not an answer, asked again. */
+  const moving = (e) => { if (!/context was destroyed|cannot find (default execution )?context|target navigated/i.test(e.message)) throw e; };
   const frames = () => evaluate('new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(function () { r(true); }); }); })');
   const pointer = { x: 0, y: 0, held: false };
 
@@ -206,7 +208,7 @@ function makePage(send, b, sessionId, ctx) {
     async waitForSelector(sel, o) {
       const end = Date.now() + ((o && o.timeout) || 30000);
       for (;;) {
-        if (await boxOf(sel)) return { selector: sel, click: () => page.click(sel) };
+        if (await boxOf(sel).catch(moving)) return { selector: sel, click: () => page.click(sel) };
         if (Date.now() > end) throw new Error('timeout waiting for selector ' + sel);
         await sleep(30);
       }
@@ -214,7 +216,7 @@ function makePage(send, b, sessionId, ctx) {
     async waitForFunction(fn, arg, o) {
       const end = Date.now() + ((o && o.timeout) || 30000);
       for (;;) {
-        const v = await evaluate(fn, arg);
+        const v = await evaluate(fn, arg).catch(moving);
         if (v) return { jsonValue: async () => v };
         if (Date.now() > end) throw new Error('timeout waiting for function');
         await sleep(30);

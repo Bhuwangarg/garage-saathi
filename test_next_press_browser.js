@@ -103,7 +103,7 @@ const TOOLS = `(() => {
   const put = DB.put, open = Kit.sheet.open;
   window.__open = [];
   window.__press = {};
-  ['pointerdown', 'pointerup'].forEach((n) => document.addEventListener(n, () => { window.__press[n] = performance.now(); }, true));
+  ['pointerdown', 'pointerup', 'click'].forEach((n) => document.addEventListener(n, (ev) => { const on = ev.target.closest('[data-act]'); window.__press[n] = performance.now(); window.__press.on = n + ' on ' + (on ? on.getAttribute('data-act') : ev.target.tagName); }, true));
   Kit.sheet.open = function () { const h = open.apply(this, arguments); window.__open.push(h); return h; };
   DB.put = function () { if (window.__full) { window.__full = false; return Promise.reject(new Error('told to')); } return put.apply(DB, arguments); };
   window.__watch = (sel) => {
@@ -171,7 +171,7 @@ async function notes(say, { person, s }) {
       await p.type(note(ITEMS[i]), want[ITEMS[i]]);
       if (!next) break;
       await press(p, how, item(next, 'fail'));
-      if (await until(() => p.$(note(next)), 1500)) taken++; else await press(p, how, item(next, 'fail'));
+      if (await until(() => p.$(note(next)), 8000)) taken++; else await press(p, how, item(next, 'fail'));      // a press that was lost never comes, one on a busy machine comes late
     }
     await press(p, how, '.fl-gbus');                       // out of the last box, onto nothing
     const kept = async () => { const it = (await s.rec('gatechecks', 'g-' + how)).items || {}; return ITEMS.filter((k) => (it[k] || {}).ok === false && it[k].note === want[k]).length; };
@@ -571,9 +571,15 @@ const trips = (p) => p.evaluate(() => {
   Sync.busRead = (which) => Promise.resolve({ ok: true, body: which === 'fix' ? { daysMeasured: 9, matches: [1, 2].map((n) => ({ rbId: 'r' + n, itsId: 'i' + n, rbName: 'One ' + n, itsName: 'Two ' + n })) } : { services: 2, trips: [trip(1), trip(2)], computedAt: at } });
   return true;
 });
-/* another bus chosen for the first trip on the list, and what the office answers kept back */
+/* another bus chosen for the first trip on the list, and what the office answers kept back. The list of buses did not come
+   once, in a run of every suite (26 Dec 2026), and in 162 more runs on a busy machine it always did: the next time the
+   check says whether the press was a click, and what became of it. */
 const another = async (p, answer) => {
-  await press(p, 'mouse', '.bt-c [data-act="btTrip"]'); await press(p, 'mouse', '[data-act="btChange"]'); await p.waitForSelector('.bt-pick', { timeout: 5000 });
+  await press(p, 'mouse', '.bt-c [data-act="btTrip"]'); await press(p, 'mouse', '[data-act="btChange"]');
+  try { await p.waitForSelector('.bt-pick', { timeout: 5000 }); } catch (e) {
+    throw new Error(e.message + ' ' + JSON.stringify(await p.evaluate(() => { const t = NextOnTime._trip(); return { now: performance.now(), press: window.__press, trip: t && { mode: t.mode, open: t.open, buses: t.buses.length },
+      sheets: Array.from(document.querySelectorAll('[data-sheet]')).map((x) => x.getAttribute('data-sheet')).join() }; })));
+  }
   await p.evaluate((a) => window.__hold(Sync, 'busSave', a), answer); await press(p, 'mouse', '.bt-pick .k-row:nth-of-type(3)');
 };
 /* a login asked for in a person's sheet, and the server's answer to it kept back */
@@ -590,7 +596,12 @@ const SAVED = { ok: true, body: { reg: 'XX00PR0001', regText: 'XX00 PR 0001', so
 const PLACES = (pics) => ({
   phone: [
     ['the passes, their stores read again', async (p) => {
-      await p.evaluate(() => App.context().load(['gatepasses', 'components', 'buses', 'jobcards', 'users', 'meta']).then(() => window.__hold(Cache, 'load')));
+      /* one more pass is there by then. What the second drawing changed was that nothing is called arriving any more, when the
+         sheet had opened while it was: a moment earlier or later there was nothing to draw (Chrome 109, 5 runs of 21) */
+      await p.evaluate(() => App.context().load(['gatepasses', 'components', 'buses', 'jobcards', 'users', 'meta']).then(() => {
+        window.__hold(Cache, 'load');
+        return DB.bulkPutRaw('gatepasses', [{ id: 'gp-late', no: 'GP-2', busId: 'yard', regNo: 'XX00 PR 0009', vendorName: 'Test Works', unitName: 'Pump', status: 'issued', issuedAt: Date.now(), updatedAt: Date.now() }]);
+      }));
       await sheet(p, 'passes'); return '[data-act="gpView"][data-args="all"]';
     }, land],
     ['on time, read again after its two minutes', async (p) => { await trips(p); await sheet(p, 'ontime', { seg: 'now' }); return '.bt-c [data-act="btTrip"]'; },

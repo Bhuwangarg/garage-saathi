@@ -888,10 +888,13 @@ var App = (function (root) {
       setTimeout(function () {
         f.classList.remove('fr-unlock-in');
         if (was !== asked) return;
+        /* The screen has the focus from here, unless somebody was quicker: what Tab has reached meanwhile, or the
+           field of a page opened at once, keeps it. */
+        var at = doc().activeElement, free = !at || at === doc().body || g.contains(at);
         g.className = 'fr-gate';
         g.innerHTML = '';
         g.hidden = true;
-        if (els.screen && els.screen.focus) els.screen.focus({ preventScroll: true });
+        if (free && els.screen && els.screen.focus) els.screen.focus({ preventScroll: true });
       }, 280);
     }); });
   }
@@ -977,7 +980,12 @@ var App = (function (root) {
   /* Started when the document has been parsed, not when this file ends: the screens, sign-in and desk are scripts
      after this one, and a microtask between two scripts is enough to call SignIn before it exists. */
   if (root && root.document && root.document.getElementById) {
-    var boot = function () { if (root.document.getElementById('app')) start(); };
+    /* A page that opens itself again starts nothing; index.html does that for an error until the app has started. */
+    var boot = function () {
+      if (root.__opensAgain || !root.document.getElementById('app')) return;
+      start();
+      root.__started = true;
+    };
     if (root.document.readyState === 'loading') root.document.addEventListener('DOMContentLoaded', boot);
     else boot();
   }
