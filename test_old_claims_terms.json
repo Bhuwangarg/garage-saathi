@@ -1,0 +1,2371 @@
+{
+ "trackerIds": [
+  {
+   "in": "TRK-100",
+   "ok": true
+  },
+  {
+   "in": "ab",
+   "ok": true
+  },
+  {
+   "in": "a_b-c",
+   "ok": true
+  },
+  {
+   "in": " AB1 ",
+   "ok": true
+  },
+  {
+   "in": "A",
+   "ok": false
+  },
+  {
+   "in": "",
+   "ok": false
+  },
+  {
+   "in": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "ok": true
+  },
+  {
+   "in": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "ok": false
+  },
+  {
+   "in": "-abc",
+   "ok": false
+  },
+  {
+   "in": "_abc",
+   "ok": false
+  },
+  {
+   "in": "ab c",
+   "ok": false
+  },
+  {
+   "in": "AB\u0663\u0664",
+   "ok": false
+  },
+  {
+   "in": "\u00e91",
+   "ok": false
+  },
+  {
+   "in": "ab/c",
+   "ok": false
+  }
+ ],
+ "driveIds": [
+  {
+   "in": "aaaaaaaaa",
+   "ok": false
+  },
+  {
+   "in": "aaaaaaaaaa",
+   "ok": true
+  },
+  {
+   "in": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "ok": true
+  },
+  {
+   "in": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "ok": false
+  },
+  {
+   "in": "abc/defghij",
+   "ok": false
+  },
+  {
+   "in": "abcdefghij?",
+   "ok": false
+  },
+  {
+   "in": "Ab_-Cd0123",
+   "ok": true
+  },
+  {
+   "in": "",
+   "ok": false
+  }
+ ],
+ "stages": [
+  {
+   "in": "settled",
+   "open": false
+  },
+  {
+   "in": " Settled ",
+   "open": false
+  },
+  {
+   "in": "REPUDIATED",
+   "open": false
+  },
+  {
+   "in": "closed",
+   "open": false
+  },
+  {
+   "in": "survey",
+   "open": true
+  },
+  {
+   "in": "approved",
+   "open": true
+  },
+  {
+   "in": "Estimate",
+   "open": true
+  },
+  {
+   "in": "zz-unknown",
+   "open": true
+  }
+ ],
+ "claimNoKeys": [
+  {
+   "in": " ab-12 ",
+   "key": "AB-12"
+  },
+  {
+   "in": "",
+   "key": ""
+  },
+  {
+   "in": "   ",
+   "key": ""
+  },
+  {
+   "in": "x/9",
+   "key": "X/9"
+  },
+  {
+   "in": null,
+   "key": ""
+  }
+ ],
+ "judge": [
+  {
+   "name": "row1 bad id",
+   "item": {
+    "trackerId": "-x",
+    "stage": "survey",
+    "toldOn": "2026-11-02"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "bad_record",
+    "field": "trackerId"
+   }
+  },
+  {
+   "name": "row1 not a record",
+   "item": null,
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "bad_record",
+    "field": "trackerId"
+   }
+  },
+  {
+   "name": "row1 non-Latin digit",
+   "item": {
+    "trackerId": "AB\u0663\u0664",
+    "stage": "survey",
+    "toldOn": "2026-11-02"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "bad_record",
+    "field": "trackerId"
+   }
+  },
+  {
+   "name": "row2 already",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-11-02"
+   },
+   "ctx": {
+    "exists": [
+     "cl-old-TRK-100"
+    ],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "already"
+   }
+  },
+  {
+   "name": "row2 id case is kept",
+   "item": {
+    "trackerId": "trk-100",
+    "stage": "survey",
+    "toldOn": "2026-11-02"
+   },
+   "ctx": {
+    "exists": [
+     "cl-old-TRK-100"
+    ],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "added"
+   }
+  },
+  {
+   "name": "row3 string amount",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-11-02",
+    "amountClaimed": "1000"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "bad_record",
+    "field": "amountClaimed"
+   }
+  },
+  {
+   "name": "row3 bad survey phone",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-11-02",
+    "surveyor": {
+     "name": "Rao",
+     "phone": "98ab"
+    }
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "bad_record",
+    "field": "surveyor"
+   }
+  },
+  {
+   "name": "row3 told day not real",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-02-30"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "bad_record",
+    "field": "toldOn"
+   }
+  },
+  {
+   "name": "row3 note too long",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-11-02",
+    "nextAction": {
+     "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "bad_record",
+    "field": "nextAction"
+   }
+  },
+  {
+   "name": "row3 stage missing",
+   "item": {
+    "trackerId": "TRK-100",
+    "toldOn": "2026-11-02"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "bad_record",
+    "field": "stage"
+   }
+  },
+  {
+   "name": "row4 settled",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "settled",
+    "toldOn": "2026-11-02"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "not_open",
+    "field": "stage"
+   }
+  },
+  {
+   "name": "row4 padded upper",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": " Settled ",
+    "toldOn": "2026-11-02"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "not_open",
+    "field": "stage"
+   }
+  },
+  {
+   "name": "row4 closed",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "CLOSED",
+    "toldOn": "2026-11-02"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "not_open",
+    "field": "stage"
+   }
+  },
+  {
+   "name": "row4 repudiated",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "repudiated",
+    "toldOn": "2026-11-02"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "not_open",
+    "field": "stage"
+   }
+  },
+  {
+   "name": "row5 told missing",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "no_told_date"
+   }
+  },
+  {
+   "name": "row5 told null",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": null
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "no_told_date"
+   }
+  },
+  {
+   "name": "row6 told later",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-12-27"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "told_later"
+   }
+  },
+  {
+   "name": "row6 told today is fine",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-12-26"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "added"
+   }
+  },
+  {
+   "name": "row7 accident later",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-11-02",
+    "accidentDay": "2026-12-27"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "accident_later"
+   }
+  },
+  {
+   "name": "row8 same number",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-11-02",
+    "claimNo": "CL/77/001"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "same_claim_no",
+    "match": {
+     "claimId": "cl-a1",
+     "reg": "MP09ZZ1111",
+     "accidentDay": "2026-03-10"
+    }
+   }
+  },
+  {
+   "name": "row8 key is trimmed and upper",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-11-02",
+    "claimNo": "  cl/77/001 "
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "same_claim_no",
+    "match": {
+     "claimId": "cl-a1",
+     "reg": "MP09ZZ1111",
+     "accidentDay": "2026-03-10"
+    }
+   }
+  },
+  {
+   "name": "row8 claim with no bus and no day",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-11-02",
+    "claimNo": "nobus-5"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "same_claim_no",
+    "match": {
+     "claimId": "cl-a2",
+     "reg": null,
+     "accidentDay": null
+    }
+   }
+  },
+  {
+   "name": "row8 deleted claim does not match",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-11-02",
+    "claimNo": "GONE-1"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "added"
+   }
+  },
+  {
+   "name": "row8 an old claim's number is not a refusal",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-11-02",
+    "claimNo": "OLDNO-9"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "added"
+   }
+  },
+  {
+   "name": "row9 minimal",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-11-02"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "added"
+   }
+  },
+  {
+   "name": "row9 full",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-11-02",
+    "accidentDay": "2026-10-30",
+    "registeredOn": "2026-11-03",
+    "vehicle": "MP09 ZZ 1111",
+    "place": "NH-3",
+    "claimNo": "NEW-1",
+    "insurer": "Made Up Ins",
+    "office": "Indore",
+    "workshop": "W",
+    "policyNo": "P-1",
+    "driver": "A Driver",
+    "mode": [
+     "OD",
+     "tp"
+    ],
+    "docsPending": [
+     "RC copy"
+    ],
+    "lastMailOn": "2026-11-20",
+    "fileId": "aaaaaaaaaa",
+    "folderId": "bad id",
+    "surveyor": {
+     "name": "Rao",
+     "phone": "+91 98 765"
+    },
+    "amountClaimed": 45000,
+    "nextAction": {
+     "text": "Chase",
+     "due": "2026-12-30",
+     "grievance": {
+      "token": "G1",
+      "filed": "2026-12-01",
+      "replyDue": "2027-01-05"
+     }
+    }
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "added"
+   }
+  },
+  {
+   "name": "order 2 before 4",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "settled",
+    "toldOn": "2026-11-02"
+   },
+   "ctx": {
+    "exists": [
+     "cl-old-TRK-100"
+    ],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "already"
+   }
+  },
+  {
+   "name": "order 2 before 3",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-11-02",
+    "amountClaimed": "1000"
+   },
+   "ctx": {
+    "exists": [
+     "cl-old-TRK-100"
+    ],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "already"
+   }
+  },
+  {
+   "name": "order 3 before 4",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "settled",
+    "toldOn": "2026-11-02",
+    "amountClaimed": "1000"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "bad_record",
+    "field": "amountClaimed"
+   }
+  },
+  {
+   "name": "order 4 before 5",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "settled",
+    "toldOn": null
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "not_open",
+    "field": "stage"
+   }
+  },
+  {
+   "name": "order 4 before 6",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "repudiated",
+    "toldOn": "2026-12-27"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "not_open",
+    "field": "stage"
+   }
+  },
+  {
+   "name": "order 6 before 7",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-12-27",
+    "accidentDay": "2026-12-28"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "told_later"
+   }
+  },
+  {
+   "name": "order 7 before 8",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "2026-11-02",
+    "accidentDay": "2026-12-28",
+    "claimNo": "CL/77/001"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "accident_later"
+   }
+  },
+  {
+   "name": "order 5 before 7",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": null,
+    "accidentDay": "2026-12-28"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "no_told_date"
+   }
+  }
+ ]
+}
