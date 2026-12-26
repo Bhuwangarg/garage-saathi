@@ -257,6 +257,39 @@ var NextClaims = (function (root) {
     pcSignIn: { en: 'Sign in again', hi: 'फिर से साइन इन करें' },
     /* 8.6 (next/screens/inbox.js) registers it too, with the same text: the claim's state group says it as its foot (4.8) */
     attClaimNoIns: { en: 'No insurer chosen yet: 48 hours assumed.', hi: 'अभी बीमा कंपनी नहीं चुनी: 48 घंटे माने गए।' },
+    /* Old claims brought in from the insurance tracker (old-claims-in-app-ui.md 5.2). The 13 stage and cover words are InsureWords'
+       (frontend slices 0.1.3). ocRowNo, ocRowNoNone and ocNoVehicle are next/sheets/oldclaims.js's too, with the same text: a different
+       text throws at load. */
+    ocClaimedBefore: { en: '\u20b9{n} of Claimed is on claims from before Saathi.', hi: 'क्लेम किए में से \u20b9{n} सारथी से पहले के क्लेम पर है।' },
+    ocGroupH: { en: 'From before Saathi, not picked up ({n})', hi: 'सारथी से पहले के, अभी उठाए नहीं ({n})' },
+    ocGroupFoot: { en: 'Write a step or a note on one and it moves up to Open.', hi: 'किसी पर कदम या नोट लिखिए, वह ऊपर खुले में चला जाएगा।' },
+    ocRowNo: { en: 'No. {no}', hi: 'नं. {no}' },
+    ocRowNoNone: { en: 'No claim number', hi: 'क्लेम नंबर नहीं' },
+    ocNoVehicle: { en: 'Vehicle not stated', hi: 'गाड़ी नहीं लिखी' },
+    ocRowMail: { en: 'Last mail {date} \u00b7 {stage}', hi: 'आख़िरी मेल {date} \u00b7 {stage}' },
+    ocRowMailNone: { en: 'No mail date \u00b7 {stage}', hi: 'मेल की तारीख़ नहीं \u00b7 {stage}' },
+    ocLookBadge: { en: 'Look again {date}', hi: '{date} को फिर देखें' },
+    ocLookToday: { en: 'Look again today', hi: 'आज फिर देखें' },
+    ocStateBefore: { en: 'Told before Saathi', hi: 'सारथी से पहले बताया' },
+    ocToldBefore: { en: 'Told the insurer before Saathi, on {date}.', hi: 'सारथी से पहले बीमा कंपनी को बताया, {date} को।' },
+    ocBeforeH: { en: 'From before Saathi', hi: 'सारथी से पहले का' },
+    ocBInsurer: { en: 'Insurer', hi: 'बीमा कंपनी' },
+    ocBPolicy: { en: 'Policy number', hi: 'पॉलिसी नंबर' },
+    ocBDriver: { en: 'Driver', hi: 'ड्राइवर' },
+    ocBCover: { en: 'Cover', hi: 'कवर' },
+    ocBWorkshop: { en: 'Workshop', hi: 'वर्कशॉप' },
+    ocBStood: { en: 'Where it stood', hi: 'कहाँ तक पहुँचा था' },
+    ocBLastMail: { en: 'Last mail', hi: 'आख़िरी मेल' },
+    ocBroughtBy: { en: 'Brought in by {name} on {date}. This part cannot be changed. Write a correction as a note.', hi: '{name} ने {date} को लाया। यह हिस्सा बदला नहीं जा सकता। सुधार नोट में लिखिए।' },
+    ocDocsH: { en: 'Documents still owed ({n})', hi: 'अभी देने बाकी कागज़ ({n})' },
+    ocDocsNone: { en: 'No documents were listed as owed.', hi: 'कोई कागज़ बाकी नहीं लिखा था।' },
+    ocFile: { en: 'Claim file', hi: 'क्लेम फ़ाइल' },
+    ocFolder: { en: 'Claim folder', hi: 'क्लेम फ़ोल्डर' },
+    ocOpensDrive: { en: 'Opens in Google Drive', hi: 'Google Drive में खुलेगा' },
+    ocNoLink: { en: 'No link was brought in', hi: 'कोई लिंक नहीं आया' },
+    ocLinksFoot: { en: 'If Drive asks you to request access, ask the owner to share the claims folder with you.', hi: 'अगर Drive एक्सेस माँगे, तो मालिक से क्लेम फ़ोल्डर शेयर करने को कहिए।' },
+    ocNoteFrom: { en: 'From the old tracker, brought in {date}', hi: 'पुराने ट्रैकर से, {date} को लाया' },
+    ocGrievance: { en: 'Complaint {token}, filed {filed}, reply due {due}.', hi: 'शिकायत {token}, {filed} को दर्ज, जवाब {due} तक।' },
   });
 
   /* The draft's timings (4.8): kept 500 ms after the last change, the mail asked for 300 ms after a keep, "still checking" after 9 s
@@ -264,6 +297,8 @@ var NextClaims = (function (root) {
      at again every 3 s. */
   var KEEP_MS = 500, ASK_MS = 300, CHECK_MS = 9000, AGAIN_MS = 3000, AGAIN_MAX = 5, POLL_MS = 3000;
   var CLOSED_ROWS = 20, NOTE_ROWS = 10;
+  /* the most rows the Claims list draws (UI 2.3): the row count of the measured desk budget. Open is whole, Closed 20, group 4 the rest, at least OLD_MIN */
+  var LIST_MAX = 200, OLD_MIN = 20;
   var STORES = ['claims', 'incidents', 'claimnotes', 'buses', 'drivers', 'users', 'meta', 'policies', 'jobcards', 'ledger'];
   var STEP_WORD = { claimNo: 'pcClaimNo', survey: 'pcStepSurvey', estimate: 'pcStepEstimate', approved: 'pcStepApproved', paid: 'pcStepPaid',
                     note: 'pcFollow', reject: 'pcReject', withdraw: 'pcWithdraw' };
@@ -500,12 +535,13 @@ var NextClaims = (function (root) {
     return t !== null ? t : (num(cl.updatedAt) ? cl.updatedAt : 0);
   }
 
-  /* The list's model, from rows: every rule asked of ClaimRules. read(store) -> rows. The only arithmetic is the three sums. */
+  /* The list's model, from rows: every rule asked of ClaimRules. read(store) -> rows. The only arithmetic is the three sums.
+     An old claim (brought in from the tracker) not yet picked up is in `old` and nowhere else; once picked up it is in `open`, as any claim. */
   function listModel(read, at) {
     var C = CR(), I = root.Insure, claims = read('claims') || [], notes = read(C.NOTE_STORE) || [];
     var incs = byId(read('incidents')), buses = byId(read('buses')), quiet = {}, qi = C.quietItems(read, at), i;
     for (i = 0; i < qi.length; i++) quiet[qi[i].incidentId] = true;
-    var out = { open: [], closed: [], told: 0, totals: { claimed: null, approved: null, received: null }, noAmount: 0, cashless: null };
+    var out = { open: [], closed: [], old: [], claimedBefore: 0, told: 0, totals: { claimed: null, approved: null, received: null }, noAmount: 0, cashless: null };
     function add(k, v) { if (v !== null) out.totals[k] = (out.totals[k] || 0) + v; }
     for (i = 0; i < claims.length; i++) {
       var cl = claims[i];
@@ -514,16 +550,21 @@ var NextClaims = (function (root) {
       if (!open && !closed) continue;
       out.told++;
       var incId = incIdOf(cl), inc = incs[incId] && !incs[incId]._deleted ? incs[incId] : null, f = C.resolve(inc, cl, null);
-      var bus = f.busId ? buses[f.busId] : null, a = C.amountsOf(cl);
-      var row = { incidentId: incId, reg: regOf(bus), accidentAt: num(f.accidentAt) ? f.accidentAt : null, amounts: a,
+      var bus = f.busId ? buses[f.busId] : null, a = C.amountsOf(cl), old = C.isOld(cl), mine = null, bf = old && cl.before && typeof cl.before === 'object' ? cl.before : {};
+      var row = { incidentId: incId, reg: regOf(bus) || (old ? text(bf.vehicle) : ''), old: old, accidentAt: num(f.accidentAt) ? f.accidentAt : null, amounts: a,
                   stage: IW().stage(C.stageInfo(cl, at)), quiet: !!quiet[incId], notclaimed: C.stateOf(cl) === 'notclaimed' };
       if (open) {
-        var lw = C.lastWritten(cl, C.notesOf(incId, notes));
+        var lw = C.lastWritten(cl, mine = C.notesOf(incId, notes));
         row.days = lw && I ? Math.max(0, I.daysBetween(I.dayOf(lw.at), I.dayOf(at))) : 0;
         add('claimed', a.claimed); add('approved', a.approved); add('received', a.received);
         if (a.cashless !== null) out.cashless = (out.cashless || 0) + a.cashless;
         if (a.claimed === null && a.approved === null && a.received === null && a.cashless === null) out.noAmount++;
-        out.open.push(row);
+        if (old && a.claimed !== null) out.claimedBefore += a.claimed;
+        if (old && !C.pickedUp(cl, mine)) {
+          row.claimNo = text(cl.claimNo); row.insurer = text(bf.insurer); row.lastMailOn = C.dayStr(bf.lastMailOn);
+          row.look = C.lookAgainOf(cl, mine); row.where = IW().trackerStage(bf.stage);
+          out.old.push(row);
+        } else out.open.push(row);
       } else {
         row.closedAt = closedAt(cl);
         out.closed.push(row);
@@ -535,6 +576,16 @@ var NextClaims = (function (root) {
       return x !== y ? (x < y ? -1 : 1) : String(a.incidentId).localeCompare(String(b.incidentId));
     });
     out.closed.sort(function (a, b) { return (b.closedAt - a.closedAt) || String(a.incidentId).localeCompare(String(b.incidentId)); });
+    /* group 4: a look-again day first (soonest, days gone by first), then the newest last mail, none last; ties by incident id */
+    out.old.sort(function (a, b) {
+      if ((a.look !== null) !== (b.look !== null)) return a.look !== null ? -1 : 1;
+      if (a.look !== null && a.look !== b.look) return a.look < b.look ? -1 : 1;
+      if (a.look === null && a.lastMailOn !== b.lastMailOn) {
+        if (a.lastMailOn === null || b.lastMailOn === null) return a.lastMailOn === null ? 1 : -1;
+        return a.lastMailOn > b.lastMailOn ? -1 : 1;
+      }
+      return String(a.incidentId).localeCompare(String(b.incidentId));
+    });
     return out;
   }
 
@@ -550,25 +601,52 @@ var NextClaims = (function (root) {
     return out.length ? ' \u00b7 ' + out.join(' \u00b7 ') : '';
   }
 
-  function rowTitle(r) { return W.t('csRowT', { reg: r.reg, date: r.accidentAt !== null ? IW().date(r.accidentAt) : '' }); }
+  /* an old claim with no bus names its vehicle as the tracker wrote it, blank or not; with no accident day it says no "accident" at all */
+  function oldTitle(reg, at) {
+    var r = reg || W.t('ocNoVehicle');
+    return num(at) ? W.t('csRowT', { reg: r, date: IW().date(at) }) : r;
+  }
+  function rowTitle(r) { return r.old ? oldTitle(r.reg, r.accidentAt) : W.t('csRowT', { reg: r.reg, date: r.accidentAt !== null ? IW().date(r.accidentAt) : '' }); }
+
+  /* a group 4 row (UI 2.3): two cut lines, the short fixed things first so an ellipsis can only cut the insurer or the stage */
+  function oldRow(r) {
+    var K = Kt(), C = CR(), today = C.today(now()), badge = '', mail;
+    var l1 = W.t(r.claimNo ? 'ocRowNo' : 'ocRowNoNone', { no: r.claimNo }) + (r.insurer ? ' \u00b7 ' + r.insurer : '');
+    mail = r.lastMailOn ? W.t('ocRowMail', { date: IW().day(r.lastMailOn), stage: r.where }) : W.t('ocRowMailNone', { stage: r.where });
+    if (r.look) badge = K.badge(r.look === today ? W.t('ocLookToday') : W.t('ocLookBadge', { date: IW().day(r.look) }), r.look <= today ? 'amber' : 'grey');
+    return K.row({ act: 'clOpen', args: String(r.incidentId), control: 'cl-row', title: rowTitle(r),
+                   sub: { html: '<span class="oc-l">' + esc(l1) + '</span><span class="oc-l">' + esc(mail) + '</span>' }, badge: badge, chevron: true });
+  }
 
   function listBody(m, ctx, v) {
     var K = Kt(), out = '';
-    if (!m.open.length && !m.closed.length) return K.empty({ icon: 'doc', title: W.t('csEmpty') });
+    if (!m.open.length && !m.closed.length && !m.old.length) return K.empty({ icon: 'doc', title: W.t('csEmpty') });
     function cell(word, n) {
       return '<span class="in-count"><span class="in-count-n">' + esc(n === null ? '-' : money(n)) + '</span><span class="in-count-l">' + esc(W.t(word)) + '</span></span>';
     }
     out += '<div class="in-counts in-counts-3">' + cell('csClaimed', m.totals.claimed) + cell('csApproved', m.totals.approved) + cell('csReceived', m.totals.received) + '</div>';
     if (m.noAmount) out += '<p class="k-foot">' + esc(say('csNoAmount', { n: m.noAmount }, m.noAmount)) + '</p>';
     if (m.cashless) out += '<p class="k-foot">' + esc(W.t('csCashless', { n: inr(m.cashless) })) + '</p>';
+    if (m.claimedBefore > 0) out += '<p class="k-foot">' + esc(W.t('ocClaimedBefore', { n: inr(m.claimedBefore) })) + '</p>';
     if (m.open.length) {
       out += groupHtml(W.t('csOpen', { n: m.open.length }), m.open.map(function (r) {
         return K.row({ act: 'clOpen', args: String(r.incidentId), control: 'cl-row', title: rowTitle(r),
                        sub: r.stage.text + amountsLine(r.amounts, !!ctx.desk), badge: K.badge(say('csDaysQuiet', { n: r.days }, r.days), r.quiet ? 'amber' : 'grey'), chevron: true });
       }));
     }
+    var shown = v.all ? m.closed : m.closed.slice(0, CLOSED_ROWS);
+    v.firstNew = null;
+    if (m.old.length) {
+      var left = Math.max(OLD_MIN, LIST_MAX - m.open.length - shown.length), oshown = v.oldAll ? m.old : m.old.slice(0, left);
+      var orows = oshown.map(oldRow);
+      if (oshown.length < m.old.length) {
+        v.firstNew = m.old[oshown.length].incidentId;
+        orows.push(K.row({ act: 'ocMore', title: W.t('shMore', [m.old.length - oshown.length]) }));
+      }
+      out += groupHtml(W.t('ocGroupH', { n: m.old.length }), orows, W.t('ocGroupFoot'));
+    }
     if (m.closed.length) {
-      var shown = v.all ? m.closed : m.closed.slice(0, CLOSED_ROWS), rows = shown.map(function (r) {
+      var rows = shown.map(function (r) {
         return K.row({ act: 'clOpen', args: String(r.incidentId), control: 'cl-row', title: rowTitle(r), badge: K.badge(r.stage.text, r.stage.tone), chevron: true });
       });
       if (shown.length < m.closed.length) rows.push(K.row({ act: 'clMore', title: W.t('shMore', [m.closed.length - shown.length]) }));
@@ -579,13 +657,14 @@ var NextClaims = (function (root) {
 
   function listSub(m) {
     if (offline()) return asOf();
-    return m.open.length ? say('csCountOpen', { n: m.open.length }, m.open.length) : W.t('csNoOpen');
+    var n = m.open.length + m.old.length;
+    return n ? say('csCountOpen', { n: n }, n) : W.t('csNoOpen');
   }
 
   function claimsSpec(args, ctx) {
     var K = Kt();
     if (!ctx.can('logIncident')) return lockedSpec('claims', W.t('clRow'));
-    var v = { off: null, closed: false, last: '', all: false, asked: false };
+    var v = { off: null, closed: false, last: '', all: false, oldAll: false, firstNew: null, focusRow: null, asked: false };
     return {
       name: 'claims', detent: 'large', title: W.t('clRow'), sub: ' ', body: '',
       onClose: function () { v.closed = true; if (v.off) { v.off(); v.off = null; } },
@@ -606,9 +685,12 @@ var NextClaims = (function (root) {
           var m = listModel(function (s) { return ctx.rows(s); }, ctx.now());
           setSub(el, listSub(m));
           paint(listBody(m, ctx, v));
+          /* "more" in group 4 draws the rest in place and leaves the cursor on the first row that is new */
+          if (v.focusRow !== null) { var fr = v.focusRow; v.focusRow = null; focusSel(el, '[data-control="cl-row"][data-args="' + String(fr).replace(/["\\]/g, '') + '"]'); }
         }
         K.on(el, 'clOpen', function (b) { ctx.open('claim', { incidentId: String(b.args) }, b); });
         K.on(el, 'clMore', function () { v.all = true; draw(); });
+        K.on(el, 'ocMore', function () { v.oldAll = true; v.focusRow = v.firstNew; draw(); });
         K.on(el, 'clRetry', function () { v.last = ''; Promise.resolve(ctx.load(STORES)).then(draw, draw); });
         if (v.off) v.off();
         v.off = App.onData(draw);
@@ -665,6 +747,8 @@ var NextClaims = (function (root) {
   function titleSub(c) {
     var f = CR().resolve(c.inc, shown(c), c.draft);
     if (c.bus) return W.t('csRowT', { reg: regOf(c.bus), date: num(f.accidentAt) ? IW().date(f.accidentAt) : '' });
+    /* an old claim has no driver record: the tracker's vehicle text stands where the registration goes */
+    if (CR().isOld(c.claim)) return oldTitle(c.claim.before && typeof c.claim.before === 'object' ? text(c.claim.before.vehicle) : '', f.accidentAt);
     return c.driver ? text(c.driver.name) : ' ';
   }
 
@@ -905,10 +989,42 @@ var NextClaims = (function (root) {
     return r.complete ? line : line + ' ' + W.t('n4NotComplete');
   }
 
+  /* a fact of the old claim's "From before Saathi" card: left out when the tracker had nothing */
+  function kvIf(word, value) { return text(value) ? kv(word, value) : ''; }
+  /* an attribute written by name, so that no link is ever a literal in this file: the only href an old claim draws is ClaimRules.driveLink's */
+  function attr(name, value) { return ' ' + name + '="' + esc(value) + '"'; }
+  /* one of the two Drive rows (UI 2.4.2): the kit's row drawn on an <a> when the id makes a link, else a plain row that says there is none */
+  function driveRow(id, kind, iconName, title) {
+    var K = Kt(), url = CR().driveLink(id, kind), o = { icon: { name: iconName, tone: 'grey' }, title: W.t(title) };
+    if (!url) { o.sub = W.t('ocNoLink'); return K.row(o); }
+    o.sub = W.t('ocOpensDrive'); o.chevron = true;
+    return K.row(o).replace(/^<div class="k-row"/, '<a class="k-row k-row-tap oc-link"' + attr('href', url) + attr('target', '_blank') + attr('rel', 'noopener noreferrer'))
+      .replace(/<\/div>$/, '</a>');
+  }
+  /* parts 3, 4 and 5 of an old claim: what the tracker said (UI 2.4.1). Written once by the server's import, never editable here. */
+  function beforeParts(c, b) {
+    var K = Kt(), C = CR(), I = IW(), docs = Array.isArray(b.docsPending) ? b.docsPending.map(text).filter(function (x) { return !!x; }) : [], mail = C.dayStr(b.lastMailOn);
+    var ins = [text(b.insurer), text(b.office)].filter(function (x) { return !!x; }).join(', ');
+    var rows = kvIf('ocBInsurer', ins) + kvIf('ocBPolicy', b.policyNo) + kvIf('ocBDriver', b.driver) + kvIf('ocBCover', I.cover(b.mode)) +
+      kvIf('ocBWorkshop', b.workshop) + kvIf('ocBStood', I.trackerStage(b.stage)) + kvIf('ocBLastMail', mail ? I.day(mail) : '');
+    var out = '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('ocBeforeH')) + '</h2></div><div class="n4-card in-facts">' + (rows ? '<dl class="gp-kv">' + rows + '</dl>' : '') +
+      '<p class="sh-fact">' + esc(W.t('ocBroughtBy', { name: C.userName(b.by, c.users), date: I.date(b.at) })) + '</p></div>';
+    if (docs.length) {
+      out += groupHtml(W.t('ocDocsH', { n: docs.length }), docs.map(function (d) { return K.row({ title: { html: '<span class="sh-wrap">' + esc(d) + '</span>' } }); }));
+    } else out += '<p class="sh-fact">' + esc(W.t('ocDocsNone')) + '</p>';
+    return out + groupHtml(undefined, [driveRow(b.fileId, 'file', 'doc', 'ocFile'), driveRow(b.folderId, 'folder', 'folder', 'ocFolder')], W.t('ocLinksFoot'));
+  }
+
   function toldBody(c) {
     var K = Kt(), C = CR(), cl = shown(c) || {}, at = now(), st = C.stateOf(cl), info = C.stageInfo(cl, at), sw = IW().stage(info), closed = C.isClosed(cl), out;
-    out = K.hero({ label: W.t(st === 'sent' ? 'pcStateSent' : 'pcStateTold'), value: sw.text, sub: stageDay(cl, info) || undefined, tone: sw.tone });
-    if (st === 'sent') {
+    /* an old claim: its day is not known at the stage "claim number" (the claim number came with the tracker; the day would be the import's) */
+    var old = C.isOld(cl), sub = old && info.code === 'number' ? '' : stageDay(cl, info);
+    out = K.hero({ label: W.t(old ? 'ocStateBefore' : (st === 'sent' ? 'pcStateSent' : 'pcStateTold')), value: sw.text, sub: sub || undefined, tone: sw.tone });
+    if (old) {
+      /* told before Saathi: names no person */
+      out += '<div class="n4-card in-facts"><p>' + esc(W.t('ocToldBefore', { date: IW().date(cl.toldOtherWayAt) })) + '</p></div>';
+      if (cl.before && typeof cl.before === 'object') out += beforeParts(c, cl.before);
+    } else if (st === 'sent') {
       var to = Array.isArray(cl.sentTo) ? cl.sentTo.join(', ') : text(cl.sentTo), cc = Array.isArray(cl.sentCc) ? cl.sentCc.join(', ') : text(cl.sentCc);
       var att = Array.isArray(cl.sentAttached) && cl.sentAttached.length ? cl.sentAttached.join(', ') : W.t('pcAttNone');
       out += '<div class="n4-card in-facts"><dl class="gp-kv">' +
@@ -929,7 +1045,7 @@ var NextClaims = (function (root) {
                      sub: done ? stepLine(cl, key, at, !!c.desk) : W.t('pcNotYet'), act: closed ? undefined : 'clStep', args: closed ? undefined : key, chevron: !closed })
         .replace('class="k-row', 'data-cl-step="' + key + '" class="k-row');
     });
-    var a = C.amountsOf(cl), foot = repairFoot(c, cl);
+    var a = C.amountsOf(cl), foot = old ? '' : repairFoot(c, cl);   /* years of unrelated job cards are not this claim's repair cost */
     out += groupHtml(W.t('pcSince'), steps, foot || undefined);
     if (a.approved !== null && a.received !== null && a.received < a.approved) out += '<p class="in-warn">' + icon('warning', 14) + '<span>' + esc(W.t('pcShort', { diff: inr(a.approved - a.received) })) + '</span></p>';
     /* follow-ups */
@@ -937,9 +1053,16 @@ var NextClaims = (function (root) {
     var head = closed ? W.t('pcFollow') : { title: W.t('pcFollow'), link: { label: W.t('clNoteNew'), act: 'clStep', args: 'note' } };
     if (notes.length || !closed) {
       var nrows = shownN.map(function (n) {
-        var t = C.noteAt(n), who = n.by ? C.userName(n.by, c.users) : text(((root.S && root.S.user) || {}).name);
+        var t = C.noteAt(n), who = n.by ? C.userName(n.by, c.users) : text(((root.S && root.S.user) || {}).name), look = C.dayStr(n.lookAgain) ? W.t('pcLookOn', { date: IW().day(n.lookAgain) }) : '';
+        if (old && n.from === 'before') {
+          /* the tracker's next action: no writer's name, and its complaint as a second line */
+          var g = n.grievance && typeof n.grievance === 'object' ? n.grievance : null;
+          return K.row({ title: { html: '<span class="sh-wrap">' + esc(text(n.text)) + '</span>' + (g ? '<br><span class="sh-wrap">' +
+                           esc(W.t('ocGrievance', { token: text(g.token), filed: IW().day(g.filed), due: IW().day(g.replyDue) })) + '</span>' : '') },
+                         sub: W.t('ocNoteFrom', { date: IW().date(t) }) + look });
+        }
         return K.row({ title: { html: '<span class="sh-wrap">' + esc(text(n.text)) + '</span>' },
-                       sub: who + ', ' + IW().date(t) + ' ' + IW().time(t) + (C.dayStr(n.lookAgain) ? W.t('pcLookOn', { date: IW().day(n.lookAgain) }) : '') });
+                       sub: who + ', ' + IW().date(t) + ' ' + IW().time(t) + look });
       });
       if (shownN.length < notes.length) nrows.push(K.row({ act: 'clMoreNotes', title: W.t('shMore', [notes.length - shownN.length]) }));
       out += nrows.length ? groupHtml(head, nrows) : groupHtml(head, []).replace('<div class="k-group"></div>', '');
@@ -1001,7 +1124,7 @@ var NextClaims = (function (root) {
             c.inc = o.inc || { id: incId }; c.claim = o.claim; c.garage = o.garage; c.buses = o.buses; c.users = o.users; c.policies = o.policies;
             c.bus = C.busOf(c);
             var did = c.inc.driverId;
-            return Promise.all([C.get('drivers', did), C.sinceRows({ incId: incId, inc: c.inc, claim: shown(c), sentClaim: null })]).then(function (r) {
+            return Promise.all([C.isOld(c.claim) ? null : C.get('drivers', did), C.sinceRows({ incId: incId, inc: c.inc, claim: shown(c), sentClaim: null })]).then(function (r) {
               if (c.closed || tok !== c.loadTok) return null;
               c.driver = r[0] && !r[0]._deleted ? r[0] : null;
               if (r[1]) { c.notes = r[1].notes; c.rows = r[1].rows; }
