@@ -255,6 +255,7 @@
     pcToldNeedHow: { en: 'Choose how you told them.', hi: 'चुनिए कि कैसे बताया।' },  // NEW (draft)
     pcStateTold: { en: 'Told another way', hi: 'दूसरे तरीके से बताया' },  // NEW (draft)
     pcToldBy: { en: 'Told by {name}, {date} {time}, by {how}.', hi: '{name} ने बताया, {date} {time}, {how} से।' },  // NEW (draft)
+    ocToldBefore: { en: 'Told the insurer before Saathi, on {date}.', hi: 'सारथी से पहले बीमा कंपनी को बताया, {date} को।' },  // NEW (draft)
     pcToldRefIs: { en: 'Reference: {ref}', hi: 'रेफ़रेंस: {ref}' },  // NEW (draft)
     pcToldSaved: { en: 'Recorded: insurer told', hi: 'दर्ज हुआ: बीमा कंपनी को बताया' },  // NEW (draft)
     pcClaimNo: { en: "Insurer's claim number", hi: 'बीमा कंपनी का क्लेम नंबर' },  // NEW (draft)
@@ -888,10 +889,12 @@
   function toldHtml(ctx) {
     var c = ctx.claim || {};
     var how = HOW_WORD[c.toldHow] ? say(HOW_WORD[c.toldHow]) : '';
+    // A claim brought in from before Saathi was told by nobody we know of, on a day only: no name, no time, no way.
+    var line = Rules.isOld(c) ? say('ocToldBefore', { date: dateWords(c.toldOtherWayAt) })
+      : say('pcToldBy', { name: userName(c.toldOtherWayBy, ctx.users), date: dateWords(c.toldOtherWayAt), time: hhmm(c.toldOtherWayAt), how: how });
     return '<div class="v2form" data-sheet="claim" data-incident="' + esc((ctx.inc && ctx.inc.id) || c.incidentId || '') + '">'
       + '<div data-pc-region="state">' + stateHtml(ctx) + '</div>'
-      + '<p class="pe-claim-fact">' + esc(say('pcToldBy', { name: userName(c.toldOtherWayBy, ctx.users), date: dateWords(c.toldOtherWayAt),
-                                                            time: hhmm(c.toldOtherWayAt), how: how })) + '</p>'
+      + '<p class="pe-claim-fact">' + esc(line) + '</p>'
       + (text(c.toldRef) ? '<p class="pe-claim-fact">' + esc(say('pcToldRefIs', { ref: text(c.toldRef) })) + '</p>' : '')
       + '<div class="v2form" data-pc-region="claimno">' + claimNoHtml(ctx) + '</div>'
       + '<div class="v2form" data-pc-region="since">' + sinceHtml(ctx) + '</div></div>';
@@ -1271,12 +1274,15 @@
     wire(dlg);
     return load(incId).then(function (o) {
       if (cur !== c) return c;
+      // A told old claim has no incident and never had one: it is drawn from the claim alone, not as gone.
+      var oldTold = !o.inc && Rules.isOld(o.claim) && stateOf(o.claim) === 'told';
+      if (oldTold) o.inc = { id: incId, busId: o.claim.busId };
       if (!o.inc) { c.gone = true; c.inc = { id: incId }; drawAll(); return c; }
       c.inc = o.inc; c.claim = o.claim; c.garage = o.garage; c.buses = o.buses; c.users = o.users; c.policies = o.policies;
       var rs = results[incId];
       if (rs && rs.kind === 'sent' && !(c.claim && c.claim.sentAt)) c.sentClaim = rs.claim;
       c.bus = busOf(c);
-      return Promise.all([get('drivers', c.inc.driverId), sinceRows(c)]).then(function (r) {
+      return Promise.all([oldTold ? null : get('drivers', c.inc.driverId), sinceRows(c)]).then(function (r) {
         if (cur !== c) return c;
         var d = r[0];
         c.driver = d && !d._deleted ? d : null;
