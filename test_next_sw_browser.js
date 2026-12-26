@@ -233,7 +233,46 @@ const twice = (log) => shellIn(log).filter((p, i, a) => a.indexOf(p) !== i);
         check('6. ...and with no signal the app opens', p4.build === 'A' && p4.app && p4.drawn,
           JSON.stringify({ build: p4.build, app: p4.app, drawn: p4.drawn, errors: p4.log.errors }));
       } finally { await after.close(); await stopServer(); }
+      /* ...and scripts of it are changed in the middle, which Chrome finds only while the page reads them. The page was
+         without them, a white one, until it was opened again (26 Dec, every Chrome). Three at once, as a power cut
+         does it. Chrome 109, the office's, says nothing: a long script comes short, a short one empty. */
+      const bad = ['/next/app.js', '/next/kit.js', '/v2/sync.js'];
+      await startServer(A);
+      there = bad.every((f) => damage(pc, ORIGIN + f, 'changed'));
+      const again = await launch({ dir: pc });
+      try {
+        const desk = await device(again, { profile: true });
+        await served();
+        const q1 = await open(desk, '/next/');
+        const q1Log = shellIn(await served());
+        check('6. with three of its scripts damaged on the disk the app opens, by itself, and its data is there',
+          there && q1.build === 'A' && q1.app && q1.drawn && await q1.page.evaluate(() => typeof Sync !== 'undefined'),
+          JSON.stringify({ there, build: q1.build, app: q1.app, drawn: q1.drawn, errors: q1.log.errors }));
+        check('6. ...downloading those three and nothing else of the shell', JSON.stringify(q1Log.filter((p) => p !== '/next/').sort()) === JSON.stringify(bad),
+          'shell files downloaded: ' + JSON.stringify(q1Log));
+      } finally { await again.close(); await stopServer(); }
     }
+
+    /* 6b. The very first open on a phone, where nothing is kept yet, on a weak line that loses a file of the app: once,
+       and then every time. */
+    ship('A');
+    await startServer(A);
+    const weak = await device(browser);
+    await order('lose /next/session.js');
+    const l1 = await open(weak, '/next/');
+    check('6b. a script lost on the way at the very first open: the app opens all the same, by itself', l1.build === 'A' && l1.app && l1.drawn,
+      JSON.stringify({ build: l1.build, app: l1.app, drawn: l1.drawn, errors: l1.log.errors }));
+    await weak.close();
+    const never = await device(browser);
+    for (let i = 0; i < 9; i++) await order('lose /next/session.js');
+    await served();
+    const l2 = await never.newPage();
+    await l2.goto(ORIGIN + '/next/');
+    await new Promise((r) => setTimeout(r, 4000));
+    const times = (await served()).filter((p) => p === '/next/').length;
+    check('6b. ...and one that never comes is asked for by a second open and no more', times === 2, 'opens: ' + times);
+    await never.close();
+    await stopServer();
 
     /* 7. A computer whose disk is full: a deploy there is no room to keep. */
     ship('A');
