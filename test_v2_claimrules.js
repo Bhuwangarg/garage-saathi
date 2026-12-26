@@ -538,6 +538,44 @@ function drawsIn(src) {
   if (/[\u0900-\u097F]|\bW\.register\b|\bsay\(/.test(code)) out.push('words');
   return out;
 }
+/* 9.10, added at the assembly of old-claims-in-app: v2/claimrules.js gained sixteen exports for old claims (contract 7.3) and
+ * 10.3 went red, because their checks (test_v2_oldclaims_rules.js, test_v2_oldclaim_rules.js) are elsewhere. This holds what
+ * this suite is for: each of them answers here, beside Next's data modules, with no page. The finer cases stay in those two. */
+function oldClaimsCheck(src) {
+  const C = load(src ? { src } : {}).C, cl = { id: 'cl-old-T-1', incidentId: 'old-T-1', claimNoAt: 100, estimate: { amount: 5, at: 100 }, before: { at: 100 } };
+  const ID = 'ABCDEFGHIJKL';
+  assert.strictEqual(C.OLD_PREFIX, 'cl-old-');
+  assert(C.DRIVE_ID.test('A'.repeat(10)) && !C.DRIVE_ID.test('A'.repeat(9)), 'DRIVE_ID: 10 is an id, 9 is not');
+  assert(C.isOld(cl) && !C.isOld(SENT), 'isOld');
+  assert.strictEqual(C.oldIdOf(' T-1 '), 'cl-old-T-1');
+  assert.strictEqual(C.oldIdOf('-T'), null);
+  assert(C.driveIdOk(ID) && !C.driveIdOk('ABC/DEFGHIJ'), 'driveIdOk');
+  assert.strictEqual(C.driveIdFrom('https://drive.google.com/file/d/' + ID + '/view'), ID);
+  assert.strictEqual(C.driveIdFrom('https://mail.google.com/mail/u/0/#inbox/' + ID), null);
+  assert.strictEqual(C.driveIdOf('https://drive.google.com/drive/folders/' + ID), ID);
+  assert.strictEqual(C.driveLink(ID, 'file'), 'https://drive.google.com/file/d/' + ID + '/view');
+  assert.strictEqual(C.driveLink('javascript:x', 'file'), null);
+  assert(C.openStage('survey') && !C.openStage(' Settled '), 'openStage');
+  assert.strictEqual(C.claimNoKey(' ab/1 '), 'AB/1');
+  same(clone(C.oldRead('not json')), { ok: false, code: 'bad_file', n: 0 });
+  same(clone(C.oldRead('[]')), { ok: false, code: 'empty', n: 0 });
+  const rec = { id: 'T-1', stage: 'Survey', intimatedOn: '2026-03-01' };
+  assert.strictEqual(C.oldRead(JSON.stringify([rec])).ok, true);
+  const got = clone(C.oldIn(rec, 0));
+  same([got.ok, got.item.trackerId, got.item.stage, got.item.toldOn], [true, 'T-1', 'survey', '2026-03-01']);
+  same(clone(C.oldIn('a string', 3)), { ok: false, code: 'not_record', index: 3 });
+  assert.strictEqual(C.oldJudge(got.item, { claims: [], buses: [], now: NOW }).outcome, 'bring');
+  assert.strictEqual(C.oldJudge(got.item, { claims: [{ id: 'cl-old-T-1', _deleted: true }], buses: [], now: NOW }).outcome, 'already');
+  const plan = C.oldPlan([rec, 'a string'], { claims: [], buses: [], now: NOW });
+  same([plan.inFile.length, plan.toBring.length, plan.leftOut.length, plan.leftOut[0].code], [2, 1, 1, 'bad_record']);
+  assert.strictEqual(C.pickedUp(cl, []), false, 'every stamp at before.at: not picked up');
+  assert.strictEqual(C.pickedUp(cl, [{ id: 'cn-x', claimId: cl.id, text: 'rang them' }]), true, 'a note of ours picks it up');
+  assert.strictEqual(C.pickedUp(SENT, []), false, 'an ordinary claim is never "picked up"');
+  assert.strictEqual(C.lookAgainOf(cl, [{ claimId: cl.id, lookAgain: '2026-12-20' }, { claimId: cl.id, lookAgain: '2026-12-25' }, { claimId: 'cl-i1', lookAgain: '2026-12-31' }]), '2026-12-25');
+}
+check('9.10 old claims, with no page: every old-claim export answers', () => oldClaimsCheck());
+mutant('9.10 old claims: the import\'s own claim number picks a claim up', 'cl.claimNoAt > b.at', 'cl.claimNoAt >= b.at', (s) => oldClaimsCheck(s));
+
 check('10.1 no innerHTML, document, tag, CSS class or word to show in it', () => same(drawsIn(SRC), []));
 check('10.2 that check goes red on each of them', () => {
   assert(CSS_NAMES.size > 200 && CSS_NAMES.has('badge-bad'), 'the stylesheets were not read');
