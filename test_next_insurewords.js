@@ -78,7 +78,9 @@ function problems(nextSrc) {
   });
   return { bad, fresh };
 }
-const NEW_IDS = ['inRefChanged', 'inRefNow', 'inRefPlain', 'inRefOwn', 'inRefTake', 'inRefIns', 'inRefAgain', 'inRefLeave', 'inRefHead', 'inRefShort', 'inRefRow', 'inRefInsRow', 'inRefGarage'];
+const NEW_IDS = ['inRefChanged', 'inRefNow', 'inRefPlain', 'inRefOwn', 'inRefTake', 'inRefIns', 'inRefAgain', 'inRefLeave', 'inRefHead', 'inRefShort', 'inRefRow', 'inRefInsRow', 'inRefGarage',
+  /* the old-claims slice's 13 words (old-claims-in-app-ui.md 5.2) live here, not in v2's claims.js, so they are new ids */
+  'ocStIntimated', 'ocStRegistered', 'ocStSurvey', 'ocStDocs', 'ocStApproved', 'ocStPayment', 'ocStGrievance', 'ocStSettled', 'ocStClosed', 'ocStRepudiated', 'ocModeOD', 'ocModeTP', 'ocModeCashless'];
 
 /* ---- 1. every code has words ------------------------------------------------------------------------------------- */
 
@@ -235,7 +237,7 @@ function specProblems(nextSrc) {
 
 test('every word of the spec\'s 8.1 table is, in English and in Hindi, the text of its row (the new inRef* ones included)', () => {
   assert.ok(Object.keys(specRows).length > 80, 'read ' + Object.keys(specRows).length + ' rows');
-  NEW_IDS.filter((id) => id !== 'inRefGarage').forEach((id) => assert.ok(specRows[id], id + ' is not a row of 8.1'));
+  NEW_IDS.filter((id) => id !== 'inRefGarage' && !/^oc(St|Mode)/.test(id)).forEach((id) => assert.ok(specRows[id], id + ' is not a row of 8.1'));
   assert.deepStrictEqual(specProblems(mySrc), []);
   assert.ok(tableOf(mySrc).inRefGarage.en && tableOf(mySrc).inRefGarage.hi, 'inRefGarage has both languages');
 });
