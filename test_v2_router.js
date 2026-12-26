@@ -576,6 +576,19 @@ function main() {
           Array.isArray(Caps.PERMS.sendClaim) && server !== ''
           && Caps.PERMS.sendClaim.slice().sort().join(',') === server);
   }
+  {
+    /* old-claims-in-app assembly, seam S4 of the frontend cut and contract 11: the client's importOldClaims gates the Garage
+     * setup row and the Bring in press; the server's OLD_CLAIM_IMPORTERS gates POST /claim/import-old. Neither slice held the
+     * two equal (each named the other), so a widening made on one side only would show a supervisor a press the server
+     * refuses, or hide one it would take. */
+    const perms = require('fs').readFileSync(require('path').join(__dirname, 'v2_perms.py'), 'utf8');
+    const m = /^OLD_CLAIM_IMPORTERS = frozenset\(\{([^}]*)\}\)/m.exec(perms);
+    const server = m ? m[1].split(',').map(function (x) { return x.trim().replace(/"/g, ''); })
+      .filter(Boolean).sort().join(',') : '';
+    check('the 55th is importOldClaims, its roles the server\'s OLD_CLAIM_IMPORTERS (' + server + ')',
+          Array.isArray(Caps.PERMS.importOldClaims) && server !== ''
+          && Caps.PERMS.importOldClaims.slice().sort().join(',') === server);
+  }
   /* Each minted one is checked against the server line it came from, not just
    * counted -- a count notices a capability appearing and says nothing about
    * whether its role list is right, which is the half that leaks. */

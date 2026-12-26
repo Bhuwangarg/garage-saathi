@@ -1762,10 +1762,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
   const claimPreview = (incidentId, draft) => claimCall('/claim/preview', { incidentId, draft: draft || {} }, 20000);
   const claimSend = (incidentId, draft, digest) => claimCall('/claim/send', { incidentId, draft: draft || {}, digest: digest || '' }, 60000);
-  /* Old claims (contract 7.1): the office hands over a list of claims already made on paper, and the server answers
-   * for the whole list at once. Never queued, never retried and nothing of it written to IndexedDB, for the reason
-   * claimSend is not: an import the office did not see go through is one it cannot tell from one that did not, and
-   * a second silent try could put the same claims in twice. A `no_answer` is shown as "it may still have gone". */
+  /* Old claims (contract 7.1): the owner (importOldClaims; the server's OLD_CLAIM_IMPORTERS) sends one batch of the
+   * old tracker's open claims, and the server answers for the whole batch at once. Never queued, never retried and
+   * nothing of it written to IndexedDB, for the reason claimSend is not: an import the owner did not see go through
+   * is one he cannot tell from one that did not. A `no_answer` batch may have landed; "Run it again" answers
+   * `already` for those. */
   const importOldClaims = (items) => claimCall('/claim/import-old', { claims: Array.isArray(items) ? items : [] }, 60000);
 
   /* Bus timing (docs/v2/plan/bus-timing-ui.md 0.3): one answer that tells apart answered ({ ok: true, body }),
