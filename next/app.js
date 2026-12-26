@@ -888,10 +888,13 @@ var App = (function (root) {
       setTimeout(function () {
         f.classList.remove('fr-unlock-in');
         if (was !== asked) return;
+        /* The screen has the focus from here, unless somebody was quicker: what Tab has reached meanwhile, or the
+           field of a page opened at once, keeps it. */
+        var at = doc().activeElement, free = !at || at === doc().body || g.contains(at);
         g.className = 'fr-gate';
         g.innerHTML = '';
         g.hidden = true;
-        if (els.screen && els.screen.focus) els.screen.focus({ preventScroll: true });
+        if (free && els.screen && els.screen.focus) els.screen.focus({ preventScroll: true });
       }, 280);
     }); });
   }
