@@ -536,11 +536,15 @@ function main() {
    * `suggestNotClaim`, the owner's and the supervisor's. Their role lists are held in test_v2_caps_insurance.js.
    *
    * 53 until the follow-up added `checkChallans`, the owner's alone (saathi-next-follow-up-ui.md, F4): the paid lookup
-   * of one bus's challans. Its role list is held in test_next_caps.js. */
-  check('54 capabilities: v1\'s 37, four v2 names, the four minted from the '
+   * of one bus's challans. Its role list is held in test_next_caps.js.
+   *
+   * 54 until old-claims-in-app (slice OC4, docs/v2/plan/old-claims-in-app-frontend-slices.md 0.1.2, S7) added the 55th, `importOldClaims`,
+   * the owner's alone: bringing the old insurance tracker's open claims in. It is drawn in Saathi Next only, so it is in Caps.RETIRED
+   * like busTiming and correctOdometer; its role list is held in test_next_oldclaims.js. */
+  check('55 capabilities: v1\'s 37, four v2 names, the four minted from the '
         + 'server\'s own rules -- closeJob, moveJobBus, editFuelFill, '
         + 'writeBusOdometer -- gatePass, sendClaim, busTiming, markPaid, correctOdometer, insurance, notClaim, '
-        + 'suggestNotClaim and checkChallans (got ' + caps.length + ')', caps.length === 54);
+        + 'suggestNotClaim, checkChallans and importOldClaims (got ' + caps.length + ')', caps.length === 55);
   {
     const srv = require('fs').readFileSync(require('path').join(__dirname, 'sync_server.py'), 'utf8');
     [['markPaid', 'MARK_PAID_ROLES'], ['correctOdometer', 'ODOMETER_ROLES']].forEach(function (pair) {
