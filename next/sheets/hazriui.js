@@ -24,7 +24,7 @@ var NextHazriUi = (function (root) {
     hzOneToSettle: { en: '1 to settle', hi: '1 तय करना है' },
     hzDuty: { en: 'On duty', hi: 'ड्यूटी पर' },
     hzOff: { en: 'Off', hi: 'खाली' },
-    hzLeave: { en: 'Leave', hi: 'छुट्टी' },
+    hzLeave: { en: 'Leave', hi: 'अवकाश' },
     hzAbsent: { en: 'Absent', hi: 'ग़ैरहाज़िर' },
     hzAll: { en: 'All', hi: 'सभी' },
     hzSearch: { en: 'Search a name', hi: 'नाम खोजें' },
@@ -76,8 +76,8 @@ var NextHazriUi = (function (root) {
     hzQGoes: { en: '{0} goes on the seat.', hi: '{0} को सीट पर बिठाया जाएगा।' },
     hzQAbsent: { en: '{0} did not come', hi: '{0} नहीं आया' },
     hzQAbsentS: { en: 'Marked Absent for tonight', hi: 'आज रात ग़ैरहाज़िर लगेगी' },
-    hzQLeave: { en: '{0} is on leave tonight', hi: '{0} आज रात छुट्टी पर है' },
-    hzQLeaveS: { en: 'Marked Leave for tonight', hi: 'आज रात छुट्टी लगेगी' },
+    hzQLeave: { en: '{0} is on leave tonight', hi: '{0} आज रात अवकाश पर है' },
+    hzQLeaveS: { en: 'Marked Leave for tonight', hi: 'आज रात अवकाश लगेगा' },
     hzQMove: { en: 'Only moving {0}', hi: '{0} को सिर्फ़ हटा रहे हैं' },
     hzQMoveS: { en: 'No mark', hi: 'कोई हाज़िरी नहीं लगेगी' }
   };

@@ -17,7 +17,7 @@ var NextHazriNight = (function (root) {
     hzToSettleN: { en: 'To settle · {0}', hi: 'तय करना है · {0}' },
     hzSoFar: { en: 'Tonight so far', hi: 'आज रात अब तक' },
     hzNothing: { en: 'Nothing to settle', hi: 'तय करने को कुछ नहीं' },
-    hzCounts: { en: '{0} on duty · {1} leave · {2} absent · {3} off', hi: 'ड्यूटी पर {0} · छुट्टी {1} · ग़ैरहाज़िर {2} · खाली {3}' },
+    hzCounts: { en: '{0} on duty · {1} leave · {2} absent · {3} off', hi: 'ड्यूटी पर {0} · अवकाश {1} · ग़ैरहाज़िर {2} · खाली {3}' },
     hzNoGate: { en: '{0} buses on the list had no gate check', hi: 'सूची की {0} बसों का गेट चेक नहीं हुआ' },
     hzNoGateOne: { en: '1 bus on the list had no gate check', hi: 'सूची की 1 बस का गेट चेक नहीं हुआ' },
     hzEmptySeat: { en: '{0} ran with an empty seat', hi: '{0} बसें खाली सीट के साथ चलीं' },

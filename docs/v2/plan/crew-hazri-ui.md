@@ -798,9 +798,9 @@ The message, for a closed December:
 महालक्ष्मी ट्रैवल्स: दिसंबर 2026 की हाज़िरी
 Ramesh Kumar, ड्राइवर
 ड्यूटी पर: 20 रातें
-खाली: 5 · छुट्टी: 3 · ग़ैरहाज़िर: 1
+खाली: 5 · अवकाश: 3 · ग़ैरहाज़िर: 1
 खाली: 3, 4, 10, 11, 17 दिसंबर
-छुट्टी: 24, 25, 26 दिसंबर
+अवकाश: 24, 25, 26 दिसंबर
 ग़ैरहाज़िर: 14 दिसंबर
 भुवन ने 1 जनवरी 2027 को बंद किया
 
@@ -1103,13 +1103,13 @@ Plain English for a reader in a hurry, no exclamation marks, and every new word 
 |---|---|---|---|---|
 | On duty | On duty | ड्यूटी पर | ड | D |
 | Off | Off | खाली | ख | O |
-| Leave | Leave | छुट्टी | छ | L |
+| Leave | Leave | अवकाश | अ | L |
 | Absent | Absent | ग़ैरहाज़िर | ग | A |
 | To settle | To settle | तय करना है | (none) | letter + `?` |
 
 - **Off is खाली**, the word Tonight already uses for a free man ("आज रात खाली", `flTFree`). So the Off on the hazri and
   "free tonight" on the board say the same thing.
-- **Leave is छुट्टी**, a night off asked for. The two cannot be read as each other, which was the UX doc's condition (§6
+- **Leave is अवकाश** (not छुट्टी: the owner's rule of 22 Dec keeps that word out of next/), a night off asked for. The two cannot be read as each other, which was the UX doc's condition (§6
   "Hindi").
 - **Absent is ग़ैरहाज़िर**, the opposite of हाज़िर. The garage's check-in already says हाज़िरी, so it reads at once.
 - **The four letters** ड ख छ ग differ in shape as well as sound.
@@ -1171,7 +1171,7 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzMade | {0} · {1} | {0} · {1} |
 | hzMadeReached | {0} · made {1} · reached {2} | {0} · {1} बजे लगाई · {2} बजे पहुंची |
 | hzSettled | {0}: {1} | {0}: {1} |
-| hzCounts | {0} on duty · {1} leave · {2} absent · {3} off | ड्यूटी पर {0} · छुट्टी {1} · ग़ैरहाज़िर {2} · खाली {3} |
+| hzCounts | {0} on duty · {1} leave · {2} absent · {3} off | ड्यूटी पर {0} · अवकाश {1} · ग़ैरहाज़िर {2} · खाली {3} |
 | hzNoGate | {0} buses on the list had no gate check | सूची की {0} बसों का गेट चेक नहीं हुआ |
 | hzNoGateOne | 1 bus on the list had no gate check | सूची की 1 बस का गेट चेक नहीं हुआ |
 | hzEmptySeat | {0} ran with an empty seat | {0} बसें खाली सीट के साथ चलीं |
@@ -1180,7 +1180,7 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzAll | All | सभी |
 | hzDuty | On duty | ड्यूटी पर |
 | hzOff | Off | खाली |
-| hzLeave | Leave | छुट्टी |
+| hzLeave | Leave | अवकाश |
 | hzAbsent | Absent | ग़ैरहाज़िर |
 | hzGroupN | {0} · {1} | {0} · {1} |
 | hzSubGate | {0} · {1} · board at the gate check, {2} | {0} · {1} · गेट चेक पर बोर्ड, {2} |
@@ -1210,16 +1210,16 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzMarkHead | Mark for this night | इस रात की हाज़िरी |
 | hzDutySub | On a bus on the night's list | रात की सूची की बस पर |
 | hzOffSub | Not on a bus this night | इस रात किसी बस पर नहीं |
-| hzLeaveSub | Asked for the night off | रात की छुट्टी मांगी |
+| hzLeaveSub | Asked for the night off | रात का अवकाश मांगा |
 | hzAbsentSub | Was on the board and did not come | बोर्ड पर था, नहीं आया |
 | hzNow | Now | अभी |
 | hzWhichBus | Which bus? | कौन-सी बस? |
 | hzWhichSeat | Which seat on {0}? | {0} पर कौन-सी सीट? |
-| hzUntil | Leave until | छुट्टी कब तक |
+| hzUntil | Leave until | अवकाश कब तक |
 | hzTonightOnly | Tonight only | सिर्फ़ आज रात |
 | hzThisNightOnly | This night only | सिर्फ़ इसी रात |
 | hzOtherDate | Other date | दूसरी तारीख |
-| hzLeaveSaved | {0}: Leave until {1} | {0}: {1} तक छुट्टी |
+| hzLeaveSaved | {0}: Leave until {1} | {0}: {1} तक अवकाश |
 | hzWhyQ | Why are you changing it? | आप इसे क्यों बदल रहे हैं? |
 | hzWhyPh | For example: came at 23:00 on the next bus | जैसे: अगली बस से 23:00 बजे आया |
 | hzSaveChange | Save the change | बदलाव सहेजें |
@@ -1255,7 +1255,7 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzClosedBy | Closed on {0} by {1} | {1} ने {0} को बंद किया |
 | hzLateN | Arrived after closing · {0} | बंद होने के बाद पहुंची · {0} |
 | hzLateSub | Night of {0} · {1} · {2} | {0} की रात · {1} · {2} |
-| hzTotals | {0} duty nights · {1} leave · {2} absent · {3} off | ड्यूटी {0} रातें · छुट्टी {1} · ग़ैरहाज़िर {2} · खाली {3} |
+| hzTotals | {0} duty nights · {1} leave · {2} absent · {3} off | ड्यूटी {0} रातें · अवकाश {1} · ग़ैरहाज़िर {2} · खाली {3} |
 | hzDownload | Download for Excel | Excel के लिए डाउनलोड करें |
 | hzDownloadSub | {0} · {1} people | {0} · {1} लोग |
 | hzDownloaded | Downloaded {0} | {0} डाउनलोड हुई |
@@ -1266,7 +1266,7 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzLO | O | ख |
 | hzLL | L | छ |
 | hzLA | A | ग |
-| hzRowAria | {0}, {1}: {2} on duty, {3} off, {4} leave, {5} absent | {0}, {1}: ड्यूटी पर {2}, खाली {3}, छुट्टी {4}, ग़ैरहाज़िर {5} |
+| hzRowAria | {0}, {1}: {2} on duty, {3} off, {4} leave, {5} absent | {0}, {1}: ड्यूटी पर {2}, खाली {3}, अवकाश {4}, ग़ैरहाज़िर {5} |
 | hzClose | Close {0} | {0} बंद करें |
 | hzSettleFirst | Settle {0} items first | पहले {0} तय करें |
 | hzSettleFirstOne | Settle 1 item first | पहले 1 तय करें |
@@ -1287,7 +1287,7 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzCopied | The message is copied too. Paste it in WhatsApp if it does not open. | संदेश कॉपी भी हो गया है। WhatsApp न खुले तो उसमें पेस्ट करें। |
 | hzMsgHead | Mahalaxmi Travels: hazri for {0} | महालक्ष्मी ट्रैवल्स: {0} की हाज़िरी |
 | hzMsgDuty | On duty: {0} nights | ड्यूटी पर: {0} रातें |
-| hzMsgOthers | Off: {0} · Leave: {1} · Absent: {2} | खाली: {0} · छुट्टी: {1} · ग़ैरहाज़िर: {2} |
+| hzMsgOthers | Off: {0} · Leave: {1} · Absent: {2} | खाली: {0} · अवकाश: {1} · ग़ैरहाज़िर: {2} |
 | hzMsgDates | {0}: {1} | {0}: {1} |
 | hzDutyNights | Duty nights in {0} | {0} में ड्यूटी की रातें |
 | hzInbox | Hazri: {0} to settle | हाज़िरी: {0} तय करने हैं |
@@ -1299,13 +1299,13 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzQGoes | {0} goes on the seat. | {0} को सीट पर बिठाया जाएगा। |
 | hzQAbsent | {0} did not come | {0} नहीं आया |
 | hzQAbsentS | Marked Absent for tonight | आज रात ग़ैरहाज़िर लगेगी |
-| hzQLeave | {0} is on leave tonight | {0} आज रात छुट्टी पर है |
-| hzQLeaveS | Marked Leave for tonight | आज रात छुट्टी लगेगी |
+| hzQLeave | {0} is on leave tonight | {0} आज रात अवकाश पर है |
+| hzQLeaveS | Marked Leave for tonight | आज रात अवकाश लगेगा |
 | hzQMove | Only moving {0} | {0} को सिर्फ़ हटा रहे हैं |
 | hzQMoveS | No mark | कोई हाज़िरी नहीं लगेगी |
 | hzMarkedTonight | {0}: {1} tonight. | {0}: आज रात {1}। |
 | hzFreeAbsent | Marked Absent tonight | आज रात ग़ैरहाज़िर |
-| hzFreeLeave | On leave tonight | आज रात छुट्टी पर |
+| hzFreeLeave | On leave tonight | आज रात अवकाश पर |
 
 ### 14.2 Words reused, unchanged
 - **Shared words (`app.js`):** `shSaving`, `shNotSaved`, `shSavedPhone`, `shOffline`, `shNotSent`, `shMore`,
@@ -1474,7 +1474,7 @@ Each check must go red when the thing it covers is broken. "Red by" says how to 
 | # | Decision | Why |
 |---|---|---|
 | D1 | One module, `next/sheets/hazri.js` (`NextHazri`, words `hz`), with `hazri.css`. Six sheets: `hazriNight`, `hazriPerson`, `hazriMonth`, `hazriPersonMonth`, `hazriBus` and `hazriRan`. | The UX named four screens. "Choose who was on it" and an unset list each need a place to choose in. |
-| D2 | Hindi for the marks: ड्यूटी पर, खाली, छुट्टी, ग़ैरहाज़िर. Month letters D O L A and ड ख छ ग. | The UX asked for two words that cannot be read as each other, and four distinct letters (§14). |
+| D2 | Hindi for the marks: ड्यूटी पर, खाली, अवकाश, ग़ैरहाज़िर. Month letters D O L A and ड ख अ ग. (27 Dec: Leave was छुट्टी here; the owner's rule of 22 Dec, test_next_me.js, keeps that word off every screen of next/, so Leave is अवकाश.) | The UX asked for two words that cannot be read as each other, and four distinct letters (§14). |
 | D3 | On duty is black (`--ink`), not green. Absent is red, Leave blue, Off light grey, To settle amber. Not recorded is a thin dash, never a colour. | Red against green fails for colour-blind readers. Not recorded must never look like Off or Absent (UX §5 row 15). |
 | D4 | The month draws each person's nights as one colour strip, with the totals beside it. Night numbers show from 600px only. | The 31-cell version was 3 to 6 times slower at 6x (§15). On a phone the numbers read as part of the letter columns. |
 | D5 | Both answers on an item card look the same. The proposed one is first, and "Counted for now: …" names it. | A black first answer would be tapped without being read. |

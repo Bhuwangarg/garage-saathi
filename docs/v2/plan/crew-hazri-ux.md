@@ -404,7 +404,7 @@ Check on the office PC before anyone is told it works there.
 
 **Hindi.** छुट्टी already means a day off (`saathi-next-small-rules-ux.md` R5), so Off and Leave need two words that
 cannot be read as each other, and four letters for the month that are distinct in both languages. हाज़िरी already
-labels the garage check-in (`me.js` `meCheckIn`); the hazri's screens are not reached from Me.
+labels the garage check-in (`me.js` `meCheckIn`); the hazri's screens are not reached from Me. (27 Dec: the owner's check of 22 Dec keeps छुट्टी off every screen of `next/`, so Leave reads अवकाश and Off खाली.)
 
 ---
 

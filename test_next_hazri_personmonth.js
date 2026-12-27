@@ -45,9 +45,9 @@ test('the message of a closed December is UI 9.4\'s two blocks', () => {
     'महालक्ष्मी ट्रैवल्स: दिसंबर 2026 की हाज़िरी',
     'Test Ramesh, ड्राइवर',
     'ड्यूटी पर: 20 रातें',
-    'खाली: 5 · छुट्टी: 3 · ग़ैरहाज़िर: 1',
+    'खाली: 5 · अवकाश: 3 · ग़ैरहाज़िर: 1',
     'खाली: 3, 4, 10, 11, 17 दिसंबर',
-    'छुट्टी: 24, 25, 26 दिसंबर',
+    'अवकाश: 24, 25, 26 दिसंबर',
     'ग़ैरहाज़िर: 14 दिसंबर',
     'Bhuwan ने 1 जनवरी 2027 को बंद किया',
     '',
@@ -69,7 +69,7 @@ test('a mark with no nights has no dates line, and a conductor is called one', (
   const lines = P.message(person, MONTH).split('\n');
   assert.ok(lines.indexOf('Off: 2 December') >= 0);
   assert.ok(!lines.some((l) => /^(Leave|Absent): \d+.*December/.test(l)));
-  assert.ok(!lines.some((l) => /^(छुट्टी|ग़ैरहाज़िर): \d+.*दिसंबर/.test(l)));
+  assert.ok(!lines.some((l) => /^(अवकाश|ग़ैरहाज़िर): \d+.*दिसंबर/.test(l)));
   assert.ok(lines.indexOf('Test Suresh, Conductor') >= 0 && lines.indexOf('Test Suresh, कंडक्टर') >= 0);
 });
 

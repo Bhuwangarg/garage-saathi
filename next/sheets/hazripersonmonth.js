@@ -20,7 +20,7 @@ var NextHazriPersonMonth = (function (root) {
       hzCopied: { en: 'The message is copied too. Paste it in WhatsApp if it does not open.', hi: 'संदेश कॉपी भी हो गया है। WhatsApp न खुले तो उसमें पेस्ट करें।' },
       hzMsgHead: { en: 'Mahalaxmi Travels: hazri for {0}', hi: 'महालक्ष्मी ट्रैवल्स: {0} की हाज़िरी' },
       hzMsgDuty: { en: 'On duty: {0} nights', hi: 'ड्यूटी पर: {0} रातें' },
-      hzMsgOthers: { en: 'Off: {0} · Leave: {1} · Absent: {2}', hi: 'खाली: {0} · छुट्टी: {1} · ग़ैरहाज़िर: {2}' },
+      hzMsgOthers: { en: 'Off: {0} · Leave: {1} · Absent: {2}', hi: 'खाली: {0} · अवकाश: {1} · ग़ैरहाज़िर: {2}' },
       hzMsgDates: { en: '{0}: {1}', hi: '{0}: {1}' },
       hzDutyNights: { en: 'Duty nights in {0}', hi: '{0} में ड्यूटी की रातें' },
       adPl_hazriPersonMonth: { en: 'Hazri: a person\'s month', hi: 'हाज़िरी: एक व्यक्ति का महीना' }

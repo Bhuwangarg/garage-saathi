@@ -72,7 +72,7 @@ var NextTonight = (function (root) {
     /* the hazri's words that only this screen's seat picker says (crew-hazri-ui.md 14.1) */
     hzMarkedTonight: { en: '{0}: {1} tonight.', hi: '{0}: आज रात {1}।' },
     hzFreeAbsent: { en: 'Marked Absent tonight', hi: 'आज रात ग़ैरहाज़िर' },
-    hzFreeLeave: { en: 'On leave tonight', hi: 'आज रात छुट्टी पर' },
+    hzFreeLeave: { en: 'On leave tonight', hi: 'आज रात अवकाश पर' },
     flTListTitle: { en: 'Which buses run tonight?', hi: 'आज रात कौन सी बसें चलेंगी?' },
     flTListSearch: { en: 'Search a bus number', hi: 'बस नंबर खोजें' },
     flTListSave: { en: 'Save tonight’s list ({0} buses)', hi: 'आज रात की सूची सेव करें ({0} बसें)' },
