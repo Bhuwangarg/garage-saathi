@@ -67,6 +67,48 @@ test('C1: no hex, no rgba(), no inset', () => {
   assert.strictEqual(literals(CSS + '\n.hz-mrow::before { inset: 0; }').length, 1);
 });
 
+/* Only transform and opacity may move (UI 11): every property a transition names, every declaration in a keyframe */
+const moves = (css) => {
+  const code = strip(css), bad = [];
+  (code.match(/(^|[;{\s])transition(-property)?\s*:[^;}]*/g) || []).forEach((decl) => {
+    decl.slice(decl.indexOf(':') + 1).replace(/\([^)]*\)/g, '').split(',').forEach((part) => {
+      const name = part.trim().split(/\s+/)[0];
+      if (['transform', 'opacity', 'none'].indexOf(name) < 0) bad.push(name);
+    });
+  });
+  (code.match(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g) || []).forEach((frames) => {
+    (frames.slice(frames.indexOf('{') + 1).match(/[\w-]+(?=\s*:)/g) || []).forEach((name) => {
+      if (name !== 'transform' && name !== 'opacity') bad.push(name);
+    });
+  });
+  return bad;
+};
+
+test('C1: only transform and opacity move', () => {
+  assert.deepStrictEqual(moves(CSS), []);
+  assert.deepStrictEqual(moves(CSS + '\n.hz-mrow::before { transition: background-color 300ms linear, height 300ms linear; }'), ['background-color', 'height']);
+  assert.deepStrictEqual(moves(CSS + '\n@keyframes hz-x { from { height: 0; } to { opacity: 1; } }'), ['height']);
+});
+
+/* A script with its comments, strings and regular expressions blanked, so that a word in a sentence is not read as code.
+   A slash begins a regular expression where no value stands before it. */
+function bare(js) {
+  return js.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|([(,=:\[!&|?{};+\-]\s*|\breturn\s+)\/(?![*\/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^\/\\\n\[])+\/[a-z]*/g,
+    (m, before) => (before !== undefined ? before + '0' : m.charAt(0) === '/' ? ' ' : "''"));
+}
+/* what Chrome 109 would take and the house rule would not: next/ is ES5 */
+const newSyntax = (js) => bare(js).match(/=>|`|\.\.\.|\?\.|\?\?|\*\*|\b(?:const|let|class|async|await|yield)\b|\bfor\s*\([^;()]*\bof\b/g) || [];
+
+test('the hazri scripts keep to ES5', () => {
+  const files = fs.readdirSync(path.join(NEXT, 'sheets')).filter((f) => /^hazri\w*\.js$/.test(f));
+  assert(files.length >= 6, 'the files: ' + files);
+  files.forEach((f) => assert.deepStrictEqual(newSyntax(fs.readFileSync(path.join(NEXT, 'sheets', f), 'utf8')), [], f));
+  /* and the check sees each, but not the same letters in a sentence or a pattern */
+  assert.deepStrictEqual(newSyntax("const a = (x) => `n ${x}`; // let"), ['const', '=>', '`', '`']);
+  assert.deepStrictEqual(newSyntax("let b = [...c]; for (var d of e) {}"), ['let', '...', 'for (var d of']);
+  assert.deepStrictEqual(newSyntax("var s = 'Nobody let it go. a => b', r = /`|=>/g, n = 4 / 2; /* const */"), []);
+});
+
 test('C1: every var() is a token of tokens.css, but for --n', () => {
   const tokens = fs.readFileSync(path.join(NEXT, 'tokens.css'), 'utf8');
   const used = [...new Set((strip(CSS).match(/var\(--[\w-]+/g) || []).map((v) => v.slice(4)))];
