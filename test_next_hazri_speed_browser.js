@@ -10,13 +10,16 @@
  * A FIGURE is the fastest of five after one warm-up, from the tap to the next frame (requestAnimationFrame, then a task).
  * It is judged only while the machine's load is under 6 (the house rule, test_next_changelog_browser.js): otherwise it
  * is printed and said not to be judged. What a draw must hold (164 rows, 3 cards) is asserted whatever the load.
+ * Two checks compare rather than take one figure (UI 15): B3 is also taken less the kit opening an empty sheet over the
+ * same month, and B8 is the median of 24 differences between a pair taken one after the other.
  *
  * Run: node test_next_hazri_speed_browser.js     (NEXTHZS_PORT unset: a port the system picks)
  * Env: NEXTHZS_ONLY  part of a check's name: the run stops after that check · CHROME_BIN
  *      NEXTHZS_BREAK     the feature slowed or changed inside the page, to see a budget go red (no file is edited):
  *        cv     the rows' content-visibility taken off (B1: the figure doubles. B4 does not go red by it: on the desk the
  *               scroll is faster without it)
- *        slow   work added where B4, B5, B6 and B8 look: at each scroll, at an answer, at the question, in the row
+ *        slow   work added where B3, B4, B5, B6 and B8 look: in the person month's draw, at each scroll, at an answer, at
+ *               the question, in the duty nights row
  * Every login gets a random PIN, never printed. Every name and number here is invented. */
 'use strict';
 process.env.TZ = process.env.TZ || 'Asia/Kolkata';
@@ -127,6 +130,7 @@ async function signedIn(uid, vp) {
     await t.eval('(function(){ var wait = function (ms) { var end = performance.now() + ms; while (performance.now() < end) {} };'
       + ' var slow = function (o, k, ms, only) { var was = o[k]; o[k] = function (a) { if (!only || a === only) wait(ms); return was.apply(this, arguments); }; };'
       + ' slow(NextHazri, "answer", 150); slow(NextHazriUi, "askWhy", 80); slow(App, "slotRows", 60, "personHazri");'
+      + ' var reg = App.registry().sheets, pm = reg.hazriPersonMonth; reg.hazriPersonMonth = function () { wait(100); return pm.apply(this, arguments); };'
       + ' document.addEventListener("scroll", function () { wait(80); }, true); return true; })()');
   }
   if (BREAK === 'cv') {
@@ -294,6 +298,9 @@ K.check('B2 a night opened or stepped, with 164 people and 3 items', async () =>
 
 /* ================================================================= B3: a person's month */
 
+/* What the sheet costs is judged over a floor: the kit opening an EMPTY sheet over the same 164-row month, by the same
+ * tap, which alone is over the 50 ms (the month under it is made inert and restyled). So his month less the floor is at
+ * most 50 ms, and his month itself at most 150 ms, so that a kit that gets slower still turns this red. */
 K.check('B3 a person\'s month drawn', async () => {
   const t = await onPhone();
   await closeAll(t);
@@ -301,13 +308,23 @@ K.check('B3 a person\'s month drawn', async () => {
   await t.eval(open('hazriMonth', { ym: d.prev }) + '; true');
   await t.waitFor('document.querySelectorAll(".hz-mrow").length === ' + PEOPLE, 30000, 'the month');
   await sleep(600);
-  const drawn = '(function () { var s = window.__hz.top("hazriPersonMonth"); return !!s && !!s.querySelector(".hz-tiles") && s.querySelectorAll(\'[data-act="hzNight"]\').length > 15; })';
-  const got = await measure(t, {
-    run: 'window.__hz.timed(function () { document.querySelector(\'.hz-mrow[data-args="c-hz-005"]\').click(); }, ' + drawn + ')',
+  const opening = (done) => measure(t, {
+    run: 'window.__hz.timed(function () { document.querySelector(\'.hz-mrow[data-args="c-hz-005"]\').click(); }, ' + done + ')',
     after: async () => { await t.eval('Kit.sheet.close(); true'); await t.waitFor('!window.__hz.top("hazriPersonMonth")', 8000, 'his month closed'); await sleep(350); }
   });
+  const drawn = '(function () { var s = window.__hz.top("hazriPersonMonth"); return !!s && !!s.querySelector(".hz-tiles") && s.querySelectorAll(\'[data-act="hzNight"]\').length > 15; })';
+  const got = await opening(drawn);
+  /* the same tap, handler and App.sheet, with nothing in the sheet it asks for */
+  await t.eval('(function(){ var reg = App.registry().sheets; window.__pm = reg.hazriPersonMonth;'
+    + ' reg.hazriPersonMonth = function () { return { name: "hazriPersonMonth", title: "", detent: "large", body: "<i data-hz-empty></i>" }; }; return true; })()');
+  let floor;
+  try { floor = await opening('(function () { var s = window.__hz.top("hazriPersonMonth"); return !!s && !!s.querySelector("[data-hz-empty]") && !s.querySelector(".hz-tiles"); })'); }
+  finally { await t.eval('App.registry().sheets.hazriPersonMonth = window.__pm; true'); }
   await closeAll(t);
-  none([best('B3', 'phone 360, his month opened from the month', got, 50)]);
+  const whole = Math.min.apply(null, got), empty = Math.min.apply(null, floor);
+  console.log('      B3 his month ' + show(whole) + ' ms, an empty sheet over the same month ' + show(empty) + ' ms (' + floor.map(show).join(', ') + '), his month less the empty sheet ' + show(whole - empty) + ' ms');
+  none([judge('B3', 'phone 360, his month less an empty sheet opened the same way', whole - empty, 50, [whole - empty]),
+    best('B3', 'phone 360, his month opened from the month', got, 150)]);
 });
 
 /* ================================================================= B6: the seat picker's question */
@@ -344,17 +361,20 @@ K.check('B8 the person sheet opened with and without the duty nights row', async
     assert(row === !without, (without ? 'without' : 'with') + ' the row, it is ' + (row ? 'drawn' : 'not drawn'));
     return ms;
   };
-  const withRow = [], withoutRow = [];
+  /* 24 pairs after a warm-up pair, each with and without one after the other, so that a machine that slows down slows
+     both of a pair; which of the two goes first alternates. The runs swing by tens of ms and the row costs a few: the
+     median of the differences is judged, and only the row costing more can fail it. */
+  const PAIRS = 24, diffs = [];
   await t.send('Page.bringToFront');
-  /* turn about, so that a machine that slows down slows both alike */
-  for (let i = 0; i <= 5; i++) {
-    const a = await opening(false), b = await opening(true);
-    if (i) { withRow.push(a); withoutRow.push(b); }
+  for (let i = 0; i <= PAIRS; i++) {
+    const got = {};
+    for (const without of (i % 2 ? [false, true] : [true, false])) got[without] = await opening(without);
+    if (i) diffs.push(got[false] - got[true]);
   }
   await closeAll(t);
-  const a = Math.min.apply(null, withRow), b = Math.min.apply(null, withoutRow);
-  console.log('      B8 with the row ' + show(a) + ' ms (' + withRow.map(show).join(', ') + '), without it ' + show(b) + ' ms (' + withoutRow.map(show).join(', ') + ')');
-  none([judge('B8', 'what the row adds to opening the person sheet', Math.abs(a - b), 5, [a - b])]);
+  const sorted = diffs.slice().sort((x, y) => x - y), median = (sorted[PAIRS / 2 - 1] + sorted[PAIRS / 2]) / 2;
+  console.log('      B8 with the row less without it, ' + PAIRS + ' pairs: median ' + show(median) + ' ms, fastest ' + show(sorted[0]) + ' ms, slowest ' + show(sorted[PAIRS - 1]) + ' ms');
+  none([judge('B8', 'what the row adds to opening the person sheet (median of ' + PAIRS + ' pairs)', median, 5, diffs)]);
 });
 
 /* ================================================================= B5: an answer. Last: it writes. */

@@ -1392,12 +1392,37 @@ calendar does. They are placeholders until the first measurement on an office PC
 |---|---|---|---|
 | B1 | A month tapped or stepped, to its 164 rows drawn (the model already built) | 150 ms | 93.6-121.5 |
 | B2 | A night opened or stepped, to drawn with 164 people and 3 items | 200 ms | 118.8-132.2 |
-| B3 | A person's month, to drawn | 50 ms | 25.9-34.2 |
+| B3 | A person's month opened over the month: less an empty sheet opened the same way, and whole (B3 below) | 50 ms over the empty sheet, and 150 ms whole | Over: 22.3-90.5. Whole: 120.4-191.8. Missed in 3 of 5 runs (B3 below) |
 | B4 | Scrolling the month, a 600px step to the next frame, 90th percentile | 60 ms | 40.4 (phone), 53.5 (desk) |
 | B5 | An answer tapped, to its card starting to fade (the local write and the in-place updates) | 100 ms | Not run |
 | B6 | The seat picker's "Why?" drawn | 50 ms | Not run (three rows) |
 | B7 | The month model built from a year of stored marks (about 60,000), for one month | 50 ms | Not run: the store is stage 3's. The UX doc requires the month measured "with a full year of stored nights" |
-| B8 | The person sheet opened, with and without the duty nights row | No more than 5 ms apart | Not run |
+| B8 | What the duty nights row adds to opening the person sheet (B8 below) | Median of 24 paired differences at most 5 ms | 3.8 and 7.3 (24 pairs), 6.4 (96 pairs): at the budget, red on some runs |
+
+**B3 and B8, corrected 27 Dec.** Both figures below are from Chrome 109 at 6x on this Xeon, load 0.3-0.8, not from an
+office PC.
+
+**B3.**
+- **Method.** The person's month is opened by a tap on his row in the 164-row month, fastest of five after a warm-up.
+  Then the sheet function is swapped for one that returns an empty body, and the same row is tapped the same way, fastest
+  of five: the same handler, `App.sheet` and kit. Both conditions must hold: his month less the empty sheet at most
+  50 ms, and his month at most 150 ms, so that a slower kit still turns the check red. All three figures are printed.
+- **Reason.** The 50 ms first set here came from a prototype page without the kit (25.9 ms above). Over the real app no
+  sheet can meet it: the kit opening an empty sheet over the month takes 98-112 ms, mostly the month underneath being
+  restyled when it is made inert, and the sheet machinery.
+- **Figures** (his month / empty sheet / over it, five runs on one tree): 191.8 / 101.3 / 90.5, 137.8 / 98.9 / 38.9,
+  191.6 / 111.3 / 80.3, 172.7 / 111.8 / 60.9, 120.4 / 98.1 / 22.3. **Not reliably met.** Two runs passed both
+  conditions and three failed both.
+
+**B8.**
+- **Method.** 24 pairs after a warm-up pair, each pair one opening with the row and one without, one after the other,
+  the first of the pair alternating. The median of (with less without) is judged, at most 5 ms, one-sided. The median,
+  fastest and slowest difference are printed.
+- **Reason.** The check took the absolute difference of two fastest-of-five figures whose runs swing 72-133 ms. It went
+  red at 7.4 and 8.1 ms when the sheet with the row was the faster, and green at 0.1, on the same tree.
+- **Figures.** Medians of 3.0 (an earlier probe), 3.8 and 7.3 ms over 24 pairs, and 6.4 ms over 96 pairs. Single
+  differences ran from -21 to +34 ms (24 pairs) and -44 to +67 ms (96). The row costs about what the budget allows, and
+  24 pairs do not settle which side of it.
 
 ---
 
