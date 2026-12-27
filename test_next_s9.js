@@ -546,7 +546,8 @@ test('Inbox while the first copy is arriving: no "Nothing needs you", no count, 
   /* the kinds that are worked out over all of their records, and no other; the tab's badge and Today ask the same way */
   env('supervisor', waiting());
   const left = (coming) => NextInbox.index(S.cache, 'supervisor', NOW, 'u-sup', undefined, coming).skipped;
-  assert.deepStrictEqual([left('Loading'), left('')], [['breakdown', 'claim', 'insurance', 'pilferage', 'quietClaim', 'seat', 'stock'], []]);
+  /* 'hazri': the supervisor holds the cap and the kind is `whole` -- what a night has open is worked out over every record */
+  assert.deepStrictEqual([left('Loading'), left('')], [['breakdown', 'claim', 'hazri', 'insurance', 'pilferage', 'quietClaim', 'seat', 'stock'], []]);
   /* the number beside Inbox in the desk's list of places */
   const beside = (coming) => App.registry().screens.inbox.count(Object.assign(env('owner', waiting()).ctx, { arriving: () => coming }));
   assert.deepStrictEqual([beside('Loading'), beside('')], [1, 2]);

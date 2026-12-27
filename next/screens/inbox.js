@@ -91,6 +91,14 @@ var NextInbox = (function (root) {
     n4IMedical: { en: 'Medical', hi: 'मेडिकल' }
   });
 
+  /* The hazri row's words (crew-hazri-ui.md 14.1). Here and not in the sheets: node loads this file without them. The night
+     itself is named with hzNightOf, which hazriui.js registers: the row is made only where the hazri is loaded. */
+  W.register({
+    hzInbox: { en: 'Hazri: {0} to settle', hi: 'हाज़िरी: {0} तय करने हैं' },
+    hzInboxOne: { en: 'Hazri: 1 to settle', hi: 'हाज़िरी: 1 तय करना है' },
+    hzInboxMany: { en: '{0} nights. Oldest: {1}', hi: '{0} रातें। सबसे पुरानी: {1}' }
+  });
+
   /* spec 8.6: the words of the four insurance kinds. Registered here, whole; a word another file registers too (poSubNoExpiry in
      insurewords.js, attClaimNoIns in sheets/claims.js, insurance in screens/insurance.js) is the same text, which W.register accepts. */
   W.register({
@@ -553,7 +561,8 @@ var NextInbox = (function (root) {
   function seatRows(read, me, now) {
     var buses = indexById(read('buses')), S = root.Seats, N = root.Night;
     if (!S || !N) return { rows: [], unranked: [] };
-    var date = N.dayKey(now), rec = null, nl = read('nightlist'), i;
+    /* the hazri night, as Tonight files the list (crew-hazri-ux.md 10): until 06:00 these are the evening's seats */
+    var H = root.NextHazri, date = H ? H.nightOf(now) : N.dayKey(now), rec = null, nl = read('nightlist'), i;
     for (i = 0; i < nl.length; i++) if (nl[i] && nl[i].id != null && !nl[i]._deleted && String(nl[i].date) === date) rec = nl[i];
     if (!rec) return { rows: [], unranked: [] };
     var seats = S.of(live(read('drivers'))), busesRec = rec.buses || {};
@@ -574,6 +583,25 @@ var NextInbox = (function (root) {
       (made.rank === null ? bad : out).push(made);
     }
     return { rows: out, unranked: bad };
+  }
+
+  /* One row while a night that has ended has something open, from 09:00 IST the morning after: the hours between the
+     night's end and then are the crew manager's, on Tonight. No `was`, so it cannot be put away (UX 3.5). */
+  function hazriRows(read, me, now) {
+    var H = root.NextHazri, none = { rows: [], unranked: [] };
+    if (!H) return none;
+    var cache = {};
+    H.STORES.forEach(function (s) { cache[s] = read(s); });
+    var wait = (H.INBOX_HOUR - H.END_HOUR) * HOUR;
+    var due = H.open(cache, now).nights.filter(function (n) { return n.ended && now >= n.endedAt + wait; });
+    if (!due.length) return none;
+    var total = due.reduce(function (sum, n) { return sum + n.n; }, 0), oldest = due[0];
+    var hours = (now - oldest.endedAt) / HOUR, name = H.nightName(oldest.date);
+    return { rows: [row(KINDS[16], {
+      id: 'open', basis: hours, title: total === 1 ? W.t('hzInboxOne') : W.t('hzInbox', [total]),
+      why: due.length === 1 ? W.t('hzNightOf', [name]) : W.t('hzInboxMany', [due.length, name]),
+      act: actHours(hours), ref: { date: oldest.date }
+    })], unranked: [] };
   }
 
   /* ===== the four insurance kinds: which items is the rule modules' answer; here they are worded, banded and ranked ====== */
@@ -710,7 +738,9 @@ var NextInbox = (function (root) {
     { key: 'claim', cap: 'sendClaim', band: 3, chip: 'waiting', tone: 'warn', get stores() { return withStore(['incidents', 'claims', 'buses', 'drivers', 'meta'], policyStore()); }, whole: true, build: claimRows },
     { key: 'insurance', cap: 'insurance', band: 4, chip: 'papers', tone: 'warn', get stores() { return withStore(['buses', 'meta', 'users'], policyStore()); }, whole: true, build: insuranceRows },
     { key: 'quietClaim', cap: 'logIncident', band: 3, chip: 'waiting', tone: 'warn', get stores() { return withStore(['claims', 'incidents', 'buses', 'drivers', 'users'], noteStore()); }, whole: true, build: quietClaimRows },
-    { key: 'notClaim', cap: 'notClaim', band: 3, chip: 'waiting', tone: 'warn', stores: ['claims', 'incidents', 'buses', 'drivers', 'users'], build: suggestRows }
+    { key: 'notClaim', cap: 'notClaim', band: 3, chip: 'waiting', tone: 'warn', stores: ['claims', 'incidents', 'buses', 'drivers', 'users'], build: suggestRows },
+    /* appended: the builders name their kind by its place here. The stores are read at call time: hazri.js loads later. */
+    { key: 'hazri', cap: 'hazri', band: 3, chip: 'waiting', tone: 'warn', get stores() { return root.NextHazri ? root.NextHazri.STORES : []; }, whole: true, build: hazriRows }
   ];
 
   function holds(kind, role) { var C = caps(); return !!(C && role && C.can(role, kind.cap)); }
@@ -897,6 +927,7 @@ var NextInbox = (function (root) {
       if (ref.walk) return ctx.open('insWalk', {}, el);
       return ctx.open('insForm', { busId: ref.busId, mode: 'renew' }, el);
     }
+    if (r.kind === 'hazri') return ctx.open('hazriNight', { date: ref.date }, el);
     return ctx.open('inboxItem', { id: String(r.id) }, el);
   }
 

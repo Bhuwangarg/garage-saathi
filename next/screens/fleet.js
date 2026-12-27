@@ -1432,14 +1432,20 @@ var NextFleet = (function (root) {
     if (seat) (list(cache.buses) || []).forEach(function (b) { if (live(b) && String(b.id) === String(seat.busId)) regOf = String(b.regNo || b.id); });
     var role = W.t(d.crewRole === 'conductor' ? 'n4FlRoleConductor' : 'n4FlRoleDriver');
     var head = '<div class="n4-person-h">' + K.avatar({ id: d.id, name: d.name, src: faceOf(d), size: 64 }) + '<h3 class="n4-bus-n">' + esc(String(d.name || d.id)) + '</h3><p class="n4-bus-m">' + esc(regOf ? W.t('n4FlOnBus', [role, regOf]) : role) + '</p></div>';
+    /* Days in is counted from selfie check-ins, which crew on the hazri are counted by duty nights instead (crew-hazri UI
+       F2): two answers to one question. Without hazri.js (a node test of this file) the row is drawn as before. */
+    var onHazri = !!(root.NextHazri && root.NextHazri.onHazri(d, ctx.rows('users')));
     var stat = K.group({
       head: W.t('n4FlPeriod90'),
-      rows: [
-        K.row({ title: W.t('n4FlAttendance'), right: { text: sc && sc.days !== null ? String(sc.days) : '—' } }),
+      rows: (onHazri ? [] : [K.row({ title: W.t('n4FlAttendance'), right: { text: sc && sc.days !== null ? String(sc.days) : '—' } })]).concat([
         K.row({ title: W.t('n4FlIncidents'), right: { text: sc ? String(sc.incidents) : '—' } }),
         K.row({ title: W.t('n4FlScore'), sub: sc ? W.t('n4FlScoreOf', [sc.known, sc.total]) : undefined, right: { html: pill(sc ? sc.score : null) } })
-      ]
+      ])
     });
+    /* the head's word is the hazri's own, so it is asked for only when a row survives: without the hazri files W.t
+       would throw on it */
+    var hzRows = typeof App !== 'undefined' && App.slotRows ? App.slotRows('personHazri', ctx, d) : [];
+    var hazri = hzRows.length ? K.group({ head: W.t('hzTitle'), rows: hzRows }) : '';
     var docs;
     if (!ctx.can('manageDrivers')) docs = K.group({ head: W.t('n4FlDocs'), rows: [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlDocsHidden')) + '</span>' } })] });
     else {
@@ -1476,8 +1482,8 @@ var NextFleet = (function (root) {
     }
     return {
       name: 'person', title: String(d.name || d.id), detent: 'large',
-      /* UI 5.1: head, 90 days, Signing in, papers, reviews, notes, then S2's action groups */
-      body: head + stat + slotGroup('personSignin', ctx, d, W.t('shSigningIn')) + (ctx.can('manageDrivers') ? named(docs, 'person-docs') : docs) +
+      /* UI 5.1: head, 90 days, the hazri, Signing in, papers, reviews, notes, then S2's action groups */
+      body: head + stat + hazri + slotGroup('personSignin', ctx, d, W.t('shSigningIn')) + (ctx.can('manageDrivers') ? named(docs, 'person-docs') : docs) +
         rvH + named(notes, 'person-notes') + slotGroup('personActions', ctx, d),
       onOpen: function (h) {
         if (typeof App !== 'undefined' && App.slotRows) K.on(h.el, 'slot', App.slotOpen(ctx));

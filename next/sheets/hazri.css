@@ -1,0 +1,132 @@
+/* next/sheets/hazri.css: crew hazri. The night (hazriNight), a person's night (hazriPerson), the month (hazriMonth), a
+   person's month (hazriPersonMonth), who was on a bus (hazriBus), which buses ran (hazriRan), and the seat picker's
+   question (NextHazri.askWhy). Prefix hz-. Tokens only: no hex, no rgba(), no inset shorthand. Chrome 109 floor: no
+   nesting. Only transform and opacity move. Spec: docs/v2/plan/crew-hazri-ui.md section 11. */
+
+/* ---------------------------------------------------------------- the bar: before / the night or month / after */
+.hz-bar { display: flex; align-items: center; gap: 4px; }
+.hz-arrow { width: var(--hit); height: var(--hit); flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: var(--r-full); color: var(--ink); transition: transform var(--d-press) var(--e-press); }
+.hz-arrow:active { transform: scale(0.94); }
+.hz-arrow[aria-disabled="true"] { color: var(--text-4); cursor: default; }
+.hz-arrow[aria-disabled="true"]:active { transform: none; }
+.hz-bn { flex: 1; min-width: 0; margin: 0; text-align: center; font-size: var(--fs-16); line-height: 22px; font-weight: 600; letter-spacing: -0.2px; color: var(--ink); }
+.hz-state { margin: 2px 0 0; text-align: center; font-size: var(--fs-12); line-height: 16px; color: var(--text-2); }
+.hz-state svg { vertical-align: -2px; margin-right: 4px; }
+.hz-state-ok { font-weight: 600; color: var(--green); }
+
+/* ---------------------------------------------------------------- the note: no signal, or the first copy arriving */
+.hz-note { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 0; padding: 10px 12px; border-radius: var(--r-12); background-color: var(--amber-soft); font-size: var(--fs-13); line-height: 18px; color: var(--ink); }
+.hz-note svg { flex-shrink: 0; margin-top: 1px; color: var(--amber); }
+
+/* ---------------------------------------------------------------- items: a card each, answers under the question */
+.hz-item { margin-top: 10px; padding: 14px 16px; background-color: var(--surface); border: 1px solid var(--border); border-radius: var(--r-20); }
+.hz-item-h { display: flex; align-items: center; gap: 10px; }
+.hz-item-t { min-width: 0; font-size: var(--fs-15); line-height: 20px; font-weight: 600; letter-spacing: -0.2px; color: var(--ink); }
+.hz-item-w { margin-top: 8px; font-size: var(--fs-13); line-height: 18px; color: var(--text-2); }
+.hz-item-now { margin-top: 4px; font-size: var(--fs-12); line-height: 16px; color: var(--text-3); }
+.hz-ans { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 12px; }
+.hz-a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; min-height: var(--hit); padding: 10px 16px; border-radius: var(--r-pill); background-color: var(--fill); font-size: var(--fs-14); line-height: 18px; font-weight: 600; text-align: center; color: var(--ink); transition: transform var(--d-press) var(--e-press); }
+.hz-a small { font-size: var(--fs-12); line-height: 16px; font-weight: 400; color: var(--text-2); }
+.hz-a:active { transform: scale(0.97); }
+.hz-a[aria-disabled="true"] { color: var(--text-4); cursor: default; }
+.hz-a[aria-disabled="true"]:active { transform: none; }
+.hz-counts { margin: 10px 4px 0; font-size: var(--fs-12); line-height: 16px; color: var(--text-2); }
+
+/* ---------------------------------------------------------------- the marks, as words and as badges */
+.hz-t-duty { color: var(--ink); }
+.hz-t-off { color: var(--text-2); }
+.hz-t-leave { color: var(--blue); }
+.hz-t-absent { color: var(--red); }
+.hz-t-settle { color: var(--amber); }
+.hz-b-duty { background-color: var(--action); color: var(--on-action); }
+.hz-l { display: block; }
+.hz-wait { color: var(--amber); }
+
+/* ---------------------------------------------------------------- a person's night */
+.hz-now { padding: 16px; background-color: var(--surface); border: 1px solid var(--border-card); border-radius: var(--r-20); box-shadow: var(--sh-card); }
+.hz-now-m { font-size: var(--fs-22); line-height: 28px; font-weight: 600; letter-spacing: -0.5px; }
+.hz-now-s { margin-top: 2px; font-size: var(--fs-14); line-height: 20px; font-weight: 500; color: var(--ink); }
+.hz-now-r { margin-top: 6px; font-size: var(--fs-12); line-height: 16px; color: var(--text-2); }
+.hz-pics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.hz-pic { min-width: 0; margin: 0; }
+.hz-pic img { display: block; width: 100%; height: 148px; border-radius: var(--r-12); background-color: var(--fill); object-fit: cover; }
+.hz-pic-none { display: flex; align-items: center; justify-content: center; height: 148px; padding: 0 10px; border: 1.5px dashed var(--chevron); border-radius: var(--r-12); font-size: var(--fs-12); line-height: 16px; color: var(--text-3); text-align: center; }
+.hz-pic figcaption { margin-top: 6px; font-size: var(--fs-12); line-height: 16px; color: var(--text-2); }
+.hz-lbl { display: block; margin: 18px 4px 8px; font-size: var(--fs-13); line-height: 18px; font-weight: 600; color: var(--ink); }
+.hz-reason { display: block; width: 100%; min-height: 76px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-14); background-color: var(--surface); font-size: var(--fs-15); line-height: 20px; color: var(--ink); resize: none; }
+.hz-reason:focus { border-color: var(--ink); }
+.hz-cur { display: flex; align-items: center; color: var(--ink); }
+.hz-until .k-chips { margin: 0 0 10px; }
+.hz-hist-why { display: block; margin-top: 2px; color: var(--ink); }
+
+/* ---------------------------------------------------------------- the month: legend, sticky head, rows with a strip */
+.hz-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 12px 4px 0; font-size: var(--fs-12); line-height: 16px; color: var(--text-2); }
+.hz-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.hz-legend b { font-weight: 600; color: var(--ink); }
+.hz-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+.hz-head { position: sticky; top: -14px; z-index: 2; margin: 0 -22px; padding: 14px 22px 0; background-color: var(--bg); }
+.hz-head-r { display: flex; align-items: flex-end; gap: 12px; padding: 0 15px 4px; }
+.hz-head-n { flex: 1; min-width: 0; font-size: var(--fs-11); line-height: 14px; font-weight: 600; color: var(--text-3); }
+.hz-tot { display: flex; flex-shrink: 0; }
+.hz-tot b, .hz-tot span { width: 32px; text-align: center; font-variant-numeric: tabular-nums; }
+.hz-tot span { font-size: var(--fs-11); line-height: 14px; font-weight: 600; color: var(--text-3); }
+.hz-tot b { font-size: var(--fs-13); line-height: 17px; font-weight: 600; color: var(--ink); }
+.hz-tot .hz-z { font-weight: 400; color: var(--text-4); }
+.hz-tot .hz-ab { color: var(--red); }
+.hz-scale { display: none; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 1px; padding: 0 15px 6px; font-size: var(--fs-10); line-height: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.hz-scale span { overflow: visible; white-space: nowrap; text-align: center; }
+.hz-mrow { position: relative; display: block; width: 100%; padding: 10px 14px 12px; color: var(--ink); text-align: left; content-visibility: auto; contain-intrinsic-size: auto 74px; }
+.hz-mrow:not(:last-child) { border-bottom: 1px solid var(--hairline); }
+.hz-mrow::before { content: ''; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background-color: var(--fill); opacity: 0; transition: opacity var(--d-release) var(--e-out); }
+.hz-mrow:active::before { opacity: 1; transition: none; }
+.hz-mtop, .hz-strip { position: relative; }
+.hz-mtop { display: flex; align-items: center; gap: 12px; }
+.hz-mname { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.hz-mname b { font-size: var(--fs-13); line-height: 17px; font-weight: 600; letter-spacing: -0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hz-mname span { font-size: var(--fs-12); line-height: 15px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hz-strip { display: block; height: 10px; margin-top: 8px; background-size: 100% 2px, 100% 100%; background-position: left center, left top; background-repeat: no-repeat; }
+.hz-c-duty { background-color: var(--ink); }
+.hz-c-off { background-color: var(--fill-hover); }
+.hz-c-leave { background-color: var(--blue); }
+.hz-c-absent { background-color: var(--red); }
+.hz-c-settle { background-color: var(--amber); }
+.hz-key.hz-c-nr { height: 2px; border-radius: 0; background-color: var(--chevron); }
+.hz-tiles { margin-top: 12px; }
+
+/* ---------------------------------------------------------------- the seat picker's question */
+.hz-in { animation: hz-in var(--d-fast) var(--e-out); }
+@keyframes hz-in { from { opacity: 0; } to { opacity: 1; } }
+.hz-q-t { margin: 4px 2px 0; font-size: var(--fs-18); line-height: 24px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink); outline: none; }
+.hz-q-s { margin: 4px 2px 0; font-size: var(--fs-13); line-height: 18px; color: var(--text-2); }
+.hz-q .k-group { margin-top: 16px; }
+.hz-q .fl-backrow:active { opacity: 0.5; }
+
+/* ---------------------------------------------------------------- wider: a 600px sheet, the desk */
+@media (min-width: 600px) {
+  .hz-ans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hz-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .hz-strip { height: 16px; }
+  .hz-mrow { contain-intrinsic-size: auto 80px; }
+  .hz-scale { display: grid; }
+}
+@media (hover: hover) and (pointer: fine) {
+  .hz-arrow:not([aria-disabled="true"]):hover { background-color: var(--fill); }
+  .hz-a:not([aria-disabled="true"]):hover { background-color: var(--fill-hover); }
+}
+.dk .hz-head { top: -18px; margin: 0 -34px; padding: 18px 34px 0; background-color: var(--surface); }
+.dk .hz-item { background-color: var(--bg); }
+
+/* ---------------------------------------------------------------- Hindi: taller lines, no tracking */
+:lang(hi) .hz-state, :lang(hi) .hz-item-now, :lang(hi) .hz-counts, :lang(hi) .hz-legend, :lang(hi) .hz-now-r, :lang(hi) .hz-pic figcaption, :lang(hi) .hz-pic-none { line-height: 20px; }
+:lang(hi) .hz-note, :lang(hi) .hz-item-w, :lang(hi) .hz-q-s, :lang(hi) .hz-a, :lang(hi) .hz-lbl { line-height: 22px; }
+:lang(hi) .hz-mname span { line-height: 19px; }
+:lang(hi) .hz-mname b, :lang(hi) .hz-item-t { line-height: 22px; letter-spacing: 0; }
+:lang(hi) .hz-bn, :lang(hi) .hz-q-t { line-height: 26px; letter-spacing: 0; }
+:lang(hi) .hz-now-m { line-height: 34px; letter-spacing: 0; }
+:lang(hi) .hz-mrow { contain-intrinsic-size: auto 83px; }
+@media (min-width: 600px) { :lang(hi) .hz-mrow { contain-intrinsic-size: auto 89px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .hz-arrow:active, .hz-a:active { transform: none; opacity: 0.7; }
+  .hz-in { animation: none; }
+}
