@@ -29,7 +29,7 @@ const test = (name, fn) => tests.push({ name, fn });
 const at = (d, h, m) => Date.parse('2026-12-' + d + 'T' + h + ':' + m + ':00+05:30');
 const online = (v) => Object.defineProperty(global, 'navigator', { value: { onLine: v }, configurable: true, writable: true });
 
-const IDS = ('hzTitle hzNightOf hzFirstNight hzClosedOther hzOffline hzWaitArrive hzNotOnPhone hzBegan hzThisNight hzToSettle hzNToSettle hzOneToSettle hzDuty hzOff hzLeave hzAbsent hzAll hzSearch hzMonthBefore hzMonthAfter hzThisMonth hzOpen hzClosedBy hzUntilShort hzShared hzNoNumber hzCounted hzCountedNotRun hzCountedRan hzWSeated hzAtGate hzWTwo hzWOver hzDriverLc hzConductorLc hzExtraDriver hzExtraConductor hzWEmpty hzWHeld hzWOffList hzWTwoMarks hzWLate hzWUnset hzAOnBus hzAGateAt hzADidNotRun hzAChooseWho hzAWentLater hzADidNotGo hzARan hzAAllRan hzAChooseRan hzAThey hzATheyOff hzAndMore hzAStored hzMade hzMadeReached hzSettled hzRanTitle hzTheList hzQ hzQSub hzQGoes hzQAbsent hzQAbsentS hzQLeave hzQLeaveS hzQMove hzQMoveS hzWEmptyNow hzCountedWillNot hzAWillNotRun').split(' ');
+const IDS = ('hzTitle hzNightOf hzFirstNight hzClosedOther hzOffline hzWaitArrive hzNotOnPhone hzBegan hzThisNight hzToSettle hzNToSettle hzOneToSettle hzDuty hzOff hzLeave hzAbsent hzAll hzSearch hzMonthBefore hzMonthAfter hzThisMonth hzOpen hzClosedBy hzUntilShort hzShared hzNoNumber hzCounted hzCountedNotRun hzCountedRan hzWSeated hzAtGate hzWTwo hzWOver hzDriverLc hzConductorLc hzExtraDriver hzExtraConductor hzWEmpty hzWHeld hzWOffList hzWTwoMarks hzWLate hzWUnset hzAOnBus hzAGateAt hzADidNotRun hzAChooseWho hzAWentLater hzADidNotGo hzARan hzAAllRan hzAChooseRan hzAThey hzATheyOff hzAndMore hzAStored hzMade hzMadeReached hzSettled hzRanTitle hzTheList hzQ hzQSub hzQGoes hzQAbsent hzQAbsentS hzQLeave hzQLeaveS hzQMove hzQMoveS hzWEmptyNow hzCountedWillNot hzAWillNotRun hzWUnsetOne hzAAllRanOne').split(' ');
 
 /* ================================================================= C1: the stylesheet */
 
@@ -84,8 +84,8 @@ test('C1: every selector of UI section 11 is in the file', () => {
 
 /* ================================================================= C3 and W1: the words */
 
-test('C3: the 70 ids, each with English and Hindi, no emoji or symbol and no exclamation mark', () => {
-  assert.strictEqual(IDS.length, 73);
+test('C3: the 75 ids, each with English and Hindi, no emoji or symbol and no exclamation mark', () => {
+  assert.strictEqual(IDS.length, 75);
   assert.deepStrictEqual(Object.keys(U.WORDS).sort(), IDS.slice().sort());
   const all = W.all();
   IDS.forEach((id) => {
@@ -253,6 +253,11 @@ CASES.forEach(([kind, more, title, why, counted, answers]) => {
       off.forEach((b) => assert(b.indexOf('aria-disabled="true"') > 0 && b.indexOf('data-why="' + esc(reason) + '"') > 0, b));
     });
   });
+});
+
+test('itemCard unset at one bus: "1 bus had", "Yes, it ran"', () => {
+  const h = U.itemCard(itemOf('unset', { title: '', crewId: null, busId: null, facts: { n: 1 }, answers: [{ ran: true }, { opens: 'hazriRan' }] }), {});
+  assert(h.indexOf('1 bus had crew on the board.') > 0 && h.indexOf('>Yes, it ran<') > 0 && h.indexOf('1 buses') < 0 && h.indexOf('all 1') < 0, h);
 });
 
 test('itemCard: closed as a plain yes takes the month from the late mark\'s id, and always disables', () => {

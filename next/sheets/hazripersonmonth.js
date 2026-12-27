@@ -11,6 +11,7 @@ var NextHazriPersonMonth = (function (root) {
   if (typeof W !== 'undefined') {
     W.register({
       hzNightsUnit: { en: 'nights', hi: 'रातें' },
+      hzNightUnit: { en: 'night', hi: 'रात' },
       hzEachNight: { en: 'Each night', hi: 'हर रात' },
       hzNotEnded: { en: 'Not ended', hi: 'अभी खत्म नहीं' },
       hzRunNr: { en: '{0} to {1}: not recorded', hi: '{0} से {1}: दर्ज नहीं' },
@@ -20,6 +21,7 @@ var NextHazriPersonMonth = (function (root) {
       hzCopied: { en: 'The message is copied too. Paste it in WhatsApp if it does not open.', hi: 'संदेश कॉपी भी हो गया है। WhatsApp न खुले तो उसमें पेस्ट करें।' },
       hzMsgHead: { en: 'Mahalaxmi Travels: hazri for {0}', hi: 'महालक्ष्मी ट्रैवल्स: {0} की हाज़िरी' },
       hzMsgDuty: { en: 'On duty: {0} nights', hi: 'ड्यूटी पर: {0} रातें' },
+      hzMsgDutyOne: { en: 'On duty: 1 night', hi: 'ड्यूटी पर: 1 रात' },
       hzMsgOthers: { en: 'Off: {0} · Leave: {1} · Absent: {2}', hi: 'खाली: {0} · अवकाश: {1} · ग़ैरहाज़िर: {2}' },
       hzMsgDates: { en: '{0}: {1}', hi: '{0}: {1}' },
       hzDutyNights: { en: 'Duty nights in {0}', hi: '{0} में ड्यूटी की रातें' },
@@ -100,7 +102,7 @@ var NextHazriPersonMonth = (function (root) {
       var lines = [
         w('hzMsgHead', [monthTitle(month.ym, lang)]),
         person.name + ', ' + w(person.role === 'conductor' ? 'n4FlRoleConductor' : 'n4FlRoleDriver'),
-        w('hzMsgDuty', [n.duty]),
+        n.duty === 1 ? w('hzMsgDutyOne') : w('hzMsgDuty', [n.duty]),
         w('hzMsgOthers', [n.off, n.leave, n.absent])
       ];
       ['off', 'leave', 'absent'].forEach(function (mark) {
@@ -175,7 +177,7 @@ var NextHazriPersonMonth = (function (root) {
   function monthBody(person, month, tonight, year) {
     var n = person.totals;
     var tiles = '<div class="k-tiles hz-tiles">' + ['duty', 'off', 'leave', 'absent'].map(function (mark) {
-      return K().tile({ label: U().markWord(mark), value: n[mark], unit: mark === 'duty' ? t('hzNightsUnit') : undefined });
+      return K().tile({ label: U().markWord(mark), value: n[mark], unit: mark === 'duty' ? t(n[mark] === 1 ? 'hzNightUnit' : 'hzNightsUnit') : undefined });
     }).join('') + '</div>';
     var open = person.nights.filter(function (c) { return c.open; }).map(function (c) {
       return openNight(c.date, c.s === 'future' ? c.mark : c.s);
@@ -245,7 +247,7 @@ var NextHazriPersonMonth = (function (root) {
         body = line + U().note(ctx, draw) + K().skeleton(6);
         why = t('hzWaitArrive');
       } else if (month.state === 'before') {
-        body = U().state('before', { first: month.first });
+        body = U().state('before', { first: H().night(cache, st.ym + '-01', now).first });
       } else if (month.state === 'notHere') {
         body = ask(ym) ? K().skeleton(6) : U().state('notHere', { what: monthTitle(ym) });
         why = t('shOffline');

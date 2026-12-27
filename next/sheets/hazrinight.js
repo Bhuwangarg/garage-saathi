@@ -368,7 +368,7 @@ var NextHazriNight = (function (root) {
 
     function saidOf(item, a, running) {
       var w;
-      if (item.kind === 'unset') w = tt('hzAAllRan', [item.facts.n]);
+      if (item.kind === 'unset') w = item.facts.n === 1 ? tt('hzAAllRanOne') : tt('hzAAllRan', [item.facts.n]);
       else if (a.mark) w = U().markWord(a.mark);
       else if (item.kind === 'held') w = tt(a.ran ? 'hzAWentLater' : 'hzADidNotGo');
       else w = tt(a.ran ? 'hzARan' : running && item.kind === 'empty' ? 'hzAWillNotRun' : 'hzADidNotRun');

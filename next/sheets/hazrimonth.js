@@ -15,8 +15,10 @@ var NextHazriMonth = (function (root) {
       hzLateN: { en: 'Arrived after closing · {0}', hi: 'बंद होने के बाद पहुंची · {0}' },
       hzLateSub: { en: 'Night of {0} · {1} · {2}', hi: '{0} की रात · {1} · {2}' },
       hzTotals: { en: '{0} duty nights · {1} leave · {2} absent · {3} off', hi: 'ड्यूटी {0} रातें · अवकाश {1} · ग़ैरहाज़िर {2} · खाली {3}' },
+      hzTotalsOne: { en: '{0} duty night · {1} leave · {2} absent · {3} off', hi: 'ड्यूटी {0} रात · अवकाश {1} · ग़ैरहाज़िर {2} · खाली {3}' },
       hzDownload: { en: 'Download for Excel', hi: 'Excel के लिए डाउनलोड करें' },
       hzDownloadSub: { en: '{0} · {1} people', hi: '{0} · {1} लोग' },
+      hzDownloadSubOne: { en: '{0} · 1 person', hi: '{0} · 1 व्यक्ति' },
       hzDownloaded: { en: 'Downloaded {0}', hi: '{0} डाउनलोड हुई' },
       hzDrivers: { en: 'Drivers', hi: 'ड्राइवर' },
       hzConductors: { en: 'Conductors', hi: 'कंडक्टर' },
@@ -31,7 +33,11 @@ var NextHazriMonth = (function (root) {
       hzSettleFirstOne: { en: 'Settle 1 item first', hi: 'पहले 1 तय करें' },
       hzMonthNotEnded: { en: 'The month ends at {t} on {0}.', hi: 'महीना {0} को सुबह {t} बजे खत्म होगा।' },
       hzCloseQ: { en: 'Close {0}?', hi: '{0} बंद करें?' },
-      hzCloseBody: { en: '{0} people, {1} nights. After this, only you can change a mark in {2}, and each change needs a reason.', hi: '{0} लोग, {1} रातें। इसके बाद {2} में सिर्फ़ आप हाज़िरी बदल सकेंगे, और हर बदलाव के लिए वजह लिखनी होगी।' },
+      hzPeople: { en: '{0} people', hi: '{0} लोग' },
+      hzPeopleOne: { en: '1 person', hi: '1 व्यक्ति' },
+      hzNights: { en: '{0} nights', hi: '{0} रातें' },
+      hzNightsOne: { en: '1 night', hi: '1 रात' },
+      hzCloseBody: { en: '{0}, {1}. After this, only you can change a mark in {2}, and each change needs a reason.', hi: '{0}, {1}। इसके बाद {2} में सिर्फ़ आप हाज़िरी बदल सकेंगे, और हर बदलाव के लिए वजह लिखनी होगी।' },
       hzCloseOk: { en: 'Close the month', hi: 'महीना बंद करें' },
       hzNotNow: { en: 'Not now', hi: 'अभी नहीं' },
       hzClosing: { en: 'Closing', hi: 'बंद हो रहा है' },
@@ -219,6 +225,7 @@ var NextHazriMonth = (function (root) {
   }
 
   function rowsHtml(v, month) {
+    if (!month.people.length) return K().empty({ icon: 'people', title: tt('hzNobodyT'), sub: tt('hzNobodyS') });
     var q = v.q.trim().toLowerCase();
     var list = month.people.filter(function (p) {
       return (v.who === 'all' || p.role === v.who) && (!q || p.name.toLowerCase().indexOf(q) >= 0);
@@ -240,12 +247,12 @@ var NextHazriMonth = (function (root) {
   function monthHtml(ctx, v, m, name) {
     var drivers = m.people.filter(function (p) { return p.role === 'driver'; }).length;
     var why = held(ctx, v);
-    var dl = K().row({ act: 'hzDl', icon: { name: 'doc', tone: 'grey' }, title: tt('hzDownload'), sub: tt('hzDownloadSub', [name, m.people.length]) });
+    var dl = K().row({ act: 'hzDl', icon: { name: 'doc', tone: 'grey' }, title: tt('hzDownload'), sub: m.people.length === 1 ? tt('hzDownloadSubOne', [name]) : tt('hzDownloadSub', [name, m.people.length]) });
     var out = '';
     if (ctx.can('hazriClose') && m.closed && m.late.length) out += lateHtml(m);
     if (m.open.length) out += toSettleHtml(m);
     return out + legendHtml(m) +
-      '<p class="hz-counts">' + esc(tt('hzTotals', [count(m.totals.duty), count(m.totals.leave), count(m.totals.absent), count(m.totals.off)])) + '</p>' +
+      '<p class="hz-counts">' + esc(tt(m.totals.duty === 1 ? 'hzTotalsOne' : 'hzTotals', [count(m.totals.duty), count(m.totals.leave), count(m.totals.absent), count(m.totals.off)])) + '</p>' +
       K().group({ rows: [why ? disabledAs(dl, why) : dl] }) +
       K().search({ id: 'hz-mq', placeholder: tt('hzSearch') }) +
       K().chips({ id: 'hzWho', on: v.who, items: [
@@ -284,7 +291,8 @@ var NextHazriMonth = (function (root) {
         : { text: tt('hzOpen') });
     }
     if (m.state === 'loading' || (!m.people.length && m.state === 'ok' && ctx.arriving(v.again))) mid = K().skeleton(6);
-    else if (m.state === 'before') mid = U().state('before', { first: m.first });
+    /* m.first is a month, and the sentence names a night: the night's own model has it */
+    else if (m.state === 'before') mid = U().state('before', { first: H().night(cacheOf(ctx), v.ym + '-01', ctx.now()).first });
     else if (m.state === 'notHere') {
       if (!offline() && !v.failed[v.ym]) {
         ask(ctx, v, h, v.ym);
@@ -394,10 +402,19 @@ var NextHazriMonth = (function (root) {
     K().toast(tt('hzDownloaded', [name]));
   }
 
+  /* The nights the hazri recorded, for somebody at least: its first month may begin part-way. */
+  function recorded(month) {
+    var seen = {};
+    month.people.forEach(function (p) { p.nights.forEach(function (x) { if (x.s !== 'nr' && x.s !== 'future') seen[x.date] = true; }); });
+    return Object.keys(seen).length;
+  }
+
   /* The server is asked, and the month is drawn closed only when it has said yes (D24). */
   function closeMonth(ctx, v, h) {
     var m = v.month, ym = v.ym, name = U().monthName(ym);
-    K().dialog({ title: tt('hzCloseQ', [name]), body: tt('hzCloseBody', [m.people.length, m.n, name]), ok: tt('hzCloseOk'), cancel: tt('hzNotNow') }).then(function (yes) {
+    var who = m.people.length, nights = recorded(m);
+    var words = [who === 1 ? tt('hzPeopleOne') : tt('hzPeople', [who]), nights === 1 ? tt('hzNightsOne') : tt('hzNights', [nights]), name];
+    K().dialog({ title: tt('hzCloseQ', [name]), body: tt('hzCloseBody', words), ok: tt('hzCloseOk'), cancel: tt('hzNotNow') }).then(function (yes) {
       if (!yes || v.closing || !ctx.can('hazriClose')) return;
       v.closing = true;
       paint(ctx, v, h);

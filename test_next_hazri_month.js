@@ -21,6 +21,7 @@ require(path.join(NEXT, 'screens', 'tonight.js'));        // the role words
 require(path.join(NEXT, 'screens', 'fleet.js'));          // shNotRecorded
 global.NextHazri = require(path.join(NEXT, 'sheets', 'hazri.js'));
 global.NextHazriUi = require(path.join(NEXT, 'sheets', 'hazriui.js'));
+require(path.join(NEXT, 'sheets', 'hazrinight.js'));       // "Nobody is on the hazri"
 const M = require(path.join(NEXT, 'sheets', 'hazrimonth.js'));
 
 const tests = [];
@@ -29,7 +30,7 @@ const online = (v) => Object.defineProperty(global, 'navigator', { value: { onLi
 const at = (s) => Date.parse(s + '+05:30');
 
 const IDS = ('hzMonthTitle hzLateN hzLateSub hzTotals hzDownload hzDownloadSub hzDownloaded hzDrivers hzConductors hzName hzLD hzLO hzLL hzLA hzRowAria '
-  + 'hzClose hzSettleFirst hzSettleFirstOne hzMonthNotEnded hzCloseQ hzCloseBody hzCloseOk hzNotNow hzClosing hzClosed adPl_hazriMonth').split(' ');
+  + 'hzTotalsOne hzDownloadSubOne hzPeople hzPeopleOne hzNights hzNightsOne hzClose hzSettleFirst hzSettleFirstOne hzMonthNotEnded hzCloseQ hzCloseBody hzCloseOk hzNotNow hzClosing hzClosed adPl_hazriMonth').split(' ');
 
 /* ---------------------------------------------------------------- a month as NextHazri.month gives it */
 function person(crewId, name, role, marks, open) {
@@ -209,9 +210,57 @@ test('C2: the People row for the owner, the supervisor and the crew manager, and
   } finally { NextHazri.open = was; }
 });
 
+test('one person and one night are said in the singular', () => {
+  online(true);
+  const marks = thirtyOne('nr');
+  marks[29] = 'duty'; marks[30] = 'off';
+  const b = draw(monthOf({ people: [person('a', 'Test Arun', 'driver', marks)], totals: { duty: 1, off: 1, leave: 0, absent: 0 } })).body;
+  assert(b.indexOf('1 duty night · 0 leave · 0 absent · 1 off') >= 0, b.slice(b.indexOf('hz-counts'), b.indexOf('hz-counts') + 120));
+  assert(b.indexOf('December 2026 · 1 person<') >= 0 && b.indexOf('1 people') < 0, 'the file\'s line');
+});
+
+/* the dialog's sentence, as Close would ask it of the owner for this month */
+function asked(month) {
+  const was = Kit.dialog, now = NextHazri.month, on = {}, kitOn = Kit.on;
+  let body = '';
+  Kit.dialog = (o) => { body = o.body; return new Promise(() => {}); };
+  Kit.on = (el, act, fn) => { on[act] = fn; };
+  NextHazri.month = () => month;
+  try {
+    const spec = App.registry().sheets.hazriMonth({ ym: month.ym }, ctxFor('owner'));
+    spec.onOpen({ el: { querySelector: () => null, addEventListener: () => {} }, renew: () => {} });
+    on.hzClose();
+  } finally { Kit.dialog = was; Kit.on = kitOn; NextHazri.month = now; }
+  return body;
+}
+test('Close counts the nights the hazri recorded, not the calendar\'s, in the singular at one', () => {
+  online(true);
+  const two = thirtyOne('nr'), one = thirtyOne('nr');
+  two[29] = 'duty'; two[30] = 'off'; one[30] = 'duty';
+  assert(asked(monthOf({ people: [person('a', 'Test Arun', 'driver', two), person('b', 'Test Bala', 'driver', one)] }))
+    .indexOf('2 people, 2 nights. After this, only you can change a mark in December 2026') === 0, asked(monthOf({ people: [person('a', 'Test Arun', 'driver', two)] })));
+  assert(asked(monthOf({ people: [person('a', 'Test Arun', 'driver', one)] })).indexOf('1 person, 1 night. After this') === 0, asked(monthOf({ people: [person('a', 'Test Arun', 'driver', one)] })));
+});
+
+test('a month before the hazri began says the night it began, not a month', () => {
+  online(true);
+  const was = NextHazri.night;
+  NextHazri.night = () => ({ first: '2026-12-25' });
+  try {
+    const b = draw(monthOf({ ym: '2026-11', state: 'before', first: '2026-12', people: [] })).body;
+    assert(b.indexOf('The hazri began on the night of 25 December.') >= 0, b);
+  } finally { NextHazri.night = was; }
+});
+
+test('a month with nobody on the hazri says so, and not that nothing matches', () => {
+  online(true);
+  const b = draw(monthOf({ people: [] })).body;
+  assert(b.indexOf('Nobody is on the hazri') >= 0 && b.indexOf(W.t('shNothing', [''])) < 0, b);
+});
+
 /* ---------------------------------------------------------------- words */
-test('C3: the 25 ids and the sheet label, English and Hindi, no emoji and no exclamation mark', () => {
-  assert.strictEqual(IDS.length, 26);
+test('C3: the 31 ids and the sheet label, English and Hindi, no emoji and no exclamation mark', () => {
+  assert.strictEqual(IDS.length, 32);
   const all = W.all();
   IDS.forEach((id) => {
     assert(all[id] && all[id].en && all[id].hi, id);

@@ -73,6 +73,20 @@ test('a mark with no nights has no dates line, and a conductor is called one', (
   assert.ok(lines.indexOf('Test Suresh, Conductor') >= 0 && lines.indexOf('Test Suresh, कंडक्टर') >= 0);
 });
 
+test('one duty night is "1 night" in both languages, in the message and on the tile', () => {
+  const nights = cells({}).map((c, i) => Object.assign(c, { s: i ? 'off' : 'duty' }));
+  const person = { name: 'Test Suresh', role: 'driver', nights, totals: { duty: 1, off: 30, leave: 0, absent: 0 } };
+  const lines = P.message(person, MONTH).split('\n');
+  assert.ok(lines.indexOf('On duty: 1 night') >= 0 && lines.indexOf('ड्यूटी पर: 1 रात') >= 0, lines.join(' | '));
+  const was = H.personMonth;
+  H.personMonth = (c, id, ym, now, facts) => { Object.assign(facts || {}, { ym: '2026-12', n: 31, state: 'ok', first: '2026-01', closed: null }); return Object.assign({ leftOn: null }, person); };
+  try {
+    fill();
+    const body = App.registry().sheets.hazriPersonMonth({ crewId: 'd1', ym: '2026-12' }, ctxAs('owner')).body;
+    assert.ok(/>night</.test(body) && !/>nights</.test(body), body.slice(body.indexOf('hz-tiles'), body.indexOf('hz-tiles') + 300));
+  } finally { H.personMonth = was; }
+});
+
 /* ===== Send ================================================================================================ */
 
 test('Send: each row of UI 9.1\'s table', () => {
@@ -163,7 +177,7 @@ test('F2: without NextHazri both records have Days in, and no hazri group', () =
 
 test('the words have English and Hindi, with no emoji and no "!"', () => {
   const all = W.all();
-  'hzNightsUnit hzEachNight hzNotEnded hzRunNr hzLeftOn hzSend hzSendWhy hzCopied hzMsgHead hzMsgDuty hzMsgOthers hzMsgDates hzDutyNights adPl_hazriPersonMonth'.split(' ').forEach((id) => {
+  'hzNightsUnit hzNightUnit hzMsgDutyOne hzEachNight hzNotEnded hzRunNr hzLeftOn hzSend hzSendWhy hzCopied hzMsgHead hzMsgDuty hzMsgOthers hzMsgDates hzDutyNights adPl_hazriPersonMonth'.split(' ').forEach((id) => {
     const w = all[id];
     assert.ok(w && w.en && w.hi, id);
     assert.ok(!/[!\p{Extended_Pictographic}]/u.test(w.en + w.hi), id);

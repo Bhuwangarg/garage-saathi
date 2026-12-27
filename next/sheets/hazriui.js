@@ -55,6 +55,7 @@ var NextHazriUi = (function (root) {
     hzWTwoMarks: { en: 'Two different marks for this night.', hi: 'इस रात के लिए दो अलग हाज़िरी लगी हैं।' },
     hzWLate: { en: 'This mark reached the server after the night ended.', hi: 'यह हाज़िरी रात खत्म होने के बाद सर्वर पर पहुंची।' },
     hzWUnset: { en: 'Nobody set the list for this night. {0} buses had crew on the board.', hi: 'इस रात की सूची किसी ने तय नहीं की। बोर्ड पर {0} बसों में स्टाफ़ था।' },
+    hzWUnsetOne: { en: 'Nobody set the list for this night. 1 bus had crew on the board.', hi: 'इस रात की सूची किसी ने तय नहीं की। बोर्ड पर 1 बस में स्टाफ़ था।' },
     hzAOnBus: { en: 'On duty on {0}', hi: '{0} पर ड्यूटी पर' },
     hzAGateAt: { en: '{0} · gate check {1}', hi: '{0} · गेट चेक {1}' },
     hzADidNotRun: { en: 'It did not run', hi: 'नहीं चली' },
@@ -64,6 +65,7 @@ var NextHazriUi = (function (root) {
     hzADidNotGo: { en: 'It did not go', hi: 'नहीं गई' },
     hzARan: { en: 'It ran', hi: 'चली' },
     hzAAllRan: { en: 'Yes, all {0} ran', hi: 'हां, सभी {0} चलीं' },
+    hzAAllRanOne: { en: 'Yes, it ran', hi: 'हां, चली' },
     hzAChooseRan: { en: 'Choose which ran', hi: 'चुनें कौन-सी चलीं' },
     hzAThey: { en: '{0}: On duty', hi: '{0}: ड्यूटी पर' },
     hzATheyOff: { en: '{0}: Off', hi: '{0}: खाली' },
@@ -188,7 +190,7 @@ var NextHazriUi = (function (root) {
   function why(item, running) {
     var f = item.facts || {};
     switch (item.kind) {
-      case 'unset': return tt('hzWUnset', [f.n]);
+      case 'unset': return f.n === 1 ? tt('hzWUnsetOne') : tt('hzWUnset', [f.n]);
       case 'seated': return tt('hzWSeated', [markWord(f.mark), f.byName, clock(f.madeAt), f.gate ? tt('hzAtGate', [clock(f.readAt)]) : clock(f.readAt), f.reg, seatWord(f.seat)]);
       case 'twoGates': return tt('hzWTwo', [f.a.reg, clock(f.a.gateAt), f.b.reg, clock(f.b.gateAt)]);
       case 'overflow': return tt('hzWOver', [tt(f.role === 'conductor' ? 'hzConductorLc' : 'hzDriverLc'), f.reg]);
@@ -205,7 +207,7 @@ var NextHazriUi = (function (root) {
   function answerWords(item, a, running) {
     var f = item.facts || {}, kind = item.kind;
     if (a.opens) return [tt(a.opens === 'hazriBus' ? 'hzAChooseWho' : 'hzAChooseRan'), ''];
-    if (kind === 'unset') return [tt('hzAAllRan', [f.n]), ''];
+    if (kind === 'unset') return [f.n === 1 ? tt('hzAAllRanOne') : tt('hzAAllRan', [f.n]), ''];
     if (BUS_KIND[kind]) {
       if (kind === 'held') return [tt(a.ran ? 'hzAWentLater' : 'hzADidNotGo'), a.names && a.names.length ? tt(a.ran ? 'hzAThey' : 'hzATheyOff', [names(a.names)]) : ''];
       if (a.ran) return [tt('hzARan'), a.names && a.names.length ? tt('hzAThey', [names(a.names)]) : ''];

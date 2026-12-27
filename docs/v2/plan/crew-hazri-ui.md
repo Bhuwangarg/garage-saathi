@@ -679,7 +679,8 @@ The exact reading is the totals beside it, a person's month, and the download.
 `Kit.dialog` with:
 - title "Close December 2026?" (`hzCloseQ`);
 - body "164 people, 31 nights. After this, only you can change a mark in December, and each change needs a reason."
-  (`hzCloseBody`);
+  (`hzCloseBody`). The nights are those the hazri recorded, which in its first month are fewer than the calendar's.
+  At one, "1 person" and "1 night";
 - ok "Close the month" (`hzCloseOk`), and cancel "Not now" (`hzNotNow`);
 - not `danger`; focus starts where the kit's dialog starts it.
 
@@ -1158,6 +1159,7 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzWTwoMarks | Two different marks for this night. | इस रात के लिए दो अलग हाज़िरी लगी हैं। |
 | hzWLate | This mark reached the server after the night ended. | यह हाज़िरी रात खत्म होने के बाद सर्वर पर पहुंची। |
 | hzWUnset | Nobody set the list for this night. {0} buses had crew on the board. | इस रात की सूची किसी ने तय नहीं की। बोर्ड पर {0} बसों में स्टाफ़ था। |
+| hzWUnsetOne | Nobody set the list for this night. 1 bus had crew on the board. | इस रात की सूची किसी ने तय नहीं की। बोर्ड पर 1 बस में स्टाफ़ था। |
 | hzAOnBus | On duty on {0} | {0} पर ड्यूटी पर |
 | hzAGateAt | {0} · gate check {1} | {0} · गेट चेक {1} |
 | hzADidNotRun | It did not run | नहीं चली |
@@ -1167,6 +1169,7 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzADidNotGo | It did not go | नहीं गई |
 | hzARan | It ran | चली |
 | hzAAllRan | Yes, all {0} ran | हां, सभी {0} चलीं |
+| hzAAllRanOne | Yes, it ran | हां, चली |
 | hzAChooseRan | Choose which ran | चुनें कौन-सी चलीं |
 | hzAThey | {0}: On duty | {0}: ड्यूटी पर |
 | hzATheyOff | {0}: Off | {0}: खाली |
@@ -1260,8 +1263,10 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzLateN | Arrived after closing · {0} | बंद होने के बाद पहुंची · {0} |
 | hzLateSub | Night of {0} · {1} · {2} | {0} की रात · {1} · {2} |
 | hzTotals | {0} duty nights · {1} leave · {2} absent · {3} off | ड्यूटी {0} रातें · अवकाश {1} · ग़ैरहाज़िर {2} · खाली {3} |
+| hzTotalsOne | {0} duty night · {1} leave · {2} absent · {3} off | ड्यूटी {0} रात · अवकाश {1} · ग़ैरहाज़िर {2} · खाली {3} |
 | hzDownload | Download for Excel | Excel के लिए डाउनलोड करें |
 | hzDownloadSub | {0} · {1} people | {0} · {1} लोग |
+| hzDownloadSubOne | {0} · 1 person | {0} · 1 व्यक्ति |
 | hzDownloaded | Downloaded {0} | {0} डाउनलोड हुई |
 | hzDrivers | Drivers | ड्राइवर |
 | hzConductors | Conductors | कंडक्टर |
@@ -1276,12 +1281,17 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzSettleFirstOne | Settle 1 item first | पहले 1 तय करें |
 | hzMonthNotEnded | The month ends at {t} on {0}. | महीना {0} को सुबह {t} बजे खत्म होगा। |
 | hzCloseQ | Close {0}? | {0} बंद करें? |
-| hzCloseBody | {0} people, {1} nights. After this, only you can change a mark in {2}, and each change needs a reason. | {0} लोग, {1} रातें। इसके बाद {2} में सिर्फ़ आप हाज़िरी बदल सकेंगे, और हर बदलाव के लिए वजह लिखनी होगी। |
+| hzPeople | {0} people | {0} लोग |
+| hzPeopleOne | 1 person | 1 व्यक्ति |
+| hzNights | {0} nights | {0} रातें |
+| hzNightsOne | 1 night | 1 रात |
+| hzCloseBody | {0}, {1}. After this, only you can change a mark in {2}, and each change needs a reason. | {0}, {1}। इसके बाद {2} में सिर्फ़ आप हाज़िरी बदल सकेंगे, और हर बदलाव के लिए वजह लिखनी होगी। |
 | hzCloseOk | Close the month | महीना बंद करें |
 | hzNotNow | Not now | अभी नहीं |
 | hzClosing | Closing | बंद हो रहा है |
 | hzClosed | {0} is closed | {0} बंद हो गया |
 | hzNightsUnit | nights | रातें |
+| hzNightUnit | night | रात |
 | hzEachNight | Each night | हर रात |
 | hzNotEnded | Not ended | अभी खत्म नहीं |
 | hzRunNr | {0} to {1}: not recorded | {0} से {1}: दर्ज नहीं |
@@ -1291,6 +1301,7 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzCopied | The message is copied too. Paste it in WhatsApp if it does not open. | संदेश कॉपी भी हो गया है। WhatsApp न खुले तो उसमें पेस्ट करें। |
 | hzMsgHead | Mahalaxmi Travels: hazri for {0} | महालक्ष्मी ट्रैवल्स: {0} की हाज़िरी |
 | hzMsgDuty | On duty: {0} nights | ड्यूटी पर: {0} रातें |
+| hzMsgDutyOne | On duty: 1 night | ड्यूटी पर: 1 रात |
 | hzMsgOthers | Off: {0} · Leave: {1} · Absent: {2} | खाली: {0} · अवकाश: {1} · ग़ैरहाज़िर: {2} |
 | hzMsgDates | {0}: {1} | {0}: {1} |
 | hzDutyNights | Duty nights in {0} | {0} में ड्यूटी की रातें |
