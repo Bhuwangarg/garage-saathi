@@ -177,6 +177,188 @@ test('the sheet is registered behind hazri, and without it shows only that it ca
   assert.ok(spec.body.indexOf(W.t('shNoOpen')) >= 0 && !spec.actions);
 });
 
+/* ===== what his month asks for once, or no longer at all (the speed work of 27 Dec, UI 15's B3) ============== */
+
+/* d1's nights stored from `first` to 25 Dec, On duty and Off in turn; tonight (26 Dec) is proposed. With `closed`, November
+   is closed. */
+function fillFrom(first, closed) {
+  fill();
+  const nights = [];
+  for (let d = Date.parse(first + 'T00:00:00Z'); d <= Date.parse('2026-12-25T00:00:00Z'); d += 86400000) nights.push(new Date(d).toISOString().slice(0, 10));
+  S.cache.hazri = nights.map((night, i) => ({
+    id: 'hn-' + night, night, kind: 'night', endAt: at(night + 'T23:00:00') + 7 * 3600000, items: [], buses: {}, entries: [],
+    list: ['b1'], listSet: true, busCounts: { noGate: 0, emptySeat: 0 },
+    people: { d1: i % 3 ? { mark: 'duty', busId: 'b1', seat: 'd1', rests: 'end' } : { mark: 'off', rests: 'none' } }
+  }));
+  if (closed) S.cache.hazri.push({ id: 'hm-2026-11', month: '2026-11', closedByName: 'Test Bhuwan', closedAt: at('2026-12-01T10:00:00') });
+}
+const pmBody = (ym) => App.registry().sheets.hazriPersonMonth({ crewId: 'd1', ym }, ctxAs('owner')).body;
+const named = (date, lang, o) => new Date(date + 'T12:00:00Z').toLocaleDateString(lang === 'hi' ? 'hi-IN' : 'en-IN', Object.assign({ timeZone: 'UTC' }, o));
+
+test('his month names each night, the month and the duty nights row as the browser does, in each language in turn', () => {
+  /* The names are kept, one per language: a weekday's by its weekday (23 Nov is a Monday, 23 Dec a Wednesday), and a
+     language switched to and back gives its own names, not the other's. */
+  fillFrom('2026-11-20');
+  try {
+    ['en', 'hi', 'en', 'hi'].forEach((lang) => {
+      W.setLang(lang);
+      ['2026-11', '2026-12'].forEach((ym) => {
+        const body = pmBody(ym);
+        const rows = [...body.matchAll(/data-act="hzNight" data-args="(\d{4}-\d\d-\d\d)"><span class="k-row-main"><span class="k-row-title">([^<]*)</g)];
+        assert.ok(rows.length >= 6, lang + ' ' + ym + ': ' + rows.length + ' nights drawn');
+        rows.forEach(([, date, title]) => assert.strictEqual(title, named(date, lang, { weekday: 'short' }) + ', ' + NextHazriUi.dayShort(date), lang + ' ' + date));
+        assert.ok(body.indexOf('<h3 class="hz-bn">' + named(ym + '-15', lang, { month: 'long', year: 'numeric' }) + '</h3>') >= 0, lang + ' ' + ym + ': the month\'s title');
+      });
+      const row = entry('owner', CREW)[0];
+      assert.ok(row.indexOf(W.t('hzDutyNights', [named('2026-12-15', lang, { month: 'long' })])) >= 0, lang + ': ' + row);
+    });
+  } finally { W.setLang('en'); }
+});
+
+test('his month says of the month itself what month() says, in each state, without month() being asked', () => {
+  const FACTS = ['ym', 'name', 'n', 'state', 'first', 'current', 'ended', 'closed'];
+  const seen = new Set();
+  const same = (ym, what) => {
+    const facts = {}, row = H.personMonth(S.cache, 'd1', ym, NOW, facts), m = H.month(S.cache, ym, NOW), want = {};
+    FACTS.forEach((k) => { want[k] = m[k]; });
+    assert.deepStrictEqual(facts, want, what + ' ' + ym);
+    assert.deepStrictEqual(row, H.personMonth(S.cache, 'd1', ym, NOW), what + ' ' + ym + ': his row is the same with it as without');
+    seen.add(m.state + (m.closed ? ' closed' : ''));
+  };
+  fillFrom('2026-11-20', true);
+  ['2026-10', '2026-11', '2026-12', '2027-01'].forEach((ym) => same(ym, 'stored from 20 Nov'));
+  delete S.cache.gatechecks;
+  same('2026-12', 'a store not read yet');
+  ['ok', 'ok closed', 'before', 'loading'].forEach((s) => assert.ok(seen.has(s), 'a month ' + s + ' was compared: ' + [...seen].join(', ')));
+  /* the sheet asks month() for nothing */
+  fillFrom('2026-11-20', true);
+  const was = H.month;
+  H.month = () => { throw new Error('month() asked'); };
+  try { ['2026-10', '2026-11', '2026-12'].forEach((ym) => pmBody(ym)); } finally { H.month = was; }
+});
+
+test('the arrow to the month before says the first night exactly where night() would say it is before it', () => {
+  /* The sheet asks night() only when the first night is in this month or later: before that, the month before's last
+     night cannot be "before". Here it is compared with asking every time. */
+  let said = 0, unsaid = 0;
+  ['2026-12-01', '2026-12-23', '2026-11-30', '2026-11-20', '2026-11-01'].forEach((first) => {
+    fillFrom(first);
+    ['2026-10', '2026-11', '2026-12', '2027-01'].forEach((ym) => {
+      const p = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 0)).toISOString().slice(0, 10);
+      const want = H.month(S.cache, ym, NOW).state !== 'loading' && H.night(S.cache, p, NOW).state === 'before';
+      const got = /data-act="hzBefore"[^>]*data-why="/.test(pmBody(ym));
+      assert.strictEqual(got, want, 'first night ' + first + ', ' + ym);
+      if (want) said++; else unsaid++;
+    });
+  });
+  assert.ok(said >= 5 && unsaid >= 5, said + ' said, ' + unsaid + ' not');
+});
+
+/* ===== what is kept between draws (the speed work of 27 Dec, round 2: UI 15's B3 and B8) ===================== */
+
+/* d1 from fillFrom, with a Leave by hand from 29 Nov to 2 Dec (its entries stored with those nights), an item on 12 Dec,
+   a hand mark tonight, and a close record on October, which is before the hazri began. */
+function fillKept() {
+  fillFrom('2026-11-20', true);
+  const leave = ['2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02'];
+  S.cache.hazri.forEach((r) => {
+    if (leave.indexOf(r.night) >= 0) {
+      const e = { id: 'hz-' + r.night + '-d1', night: r.night, crewId: 'd1', mark: 'leave', reason: 'Test leave', over: [],
+        madeAt: at(r.night + 'T20:00:00'), receivedAt: at(r.night + 'T20:00:01') };
+      S.cache.hazri.push(e);
+      r.entries = [e.id];
+      r.people = { d1: { mark: 'leave', rests: 'mark', entryId: e.id } };
+    }
+    if (r.night === '2026-12-12') {
+      r.people = { d1: { mark: 'off', rests: 'none', item: 'over:d1' } };
+      r.items = [{ id: 'over:d1', kind: 'over', crewId: 'd1', ref: { busId: 'b1' }, answers: [
+        { effects: [{ crewId: 'd1', mark: 'off' }] }, { effects: [{ crewId: 'd1', mark: 'duty', busId: 'b1', seat: 'extra' }] }] }];
+    }
+  });
+  S.cache.hazri.push({ id: 'hz-2026-12-26-d1', night: '2026-12-26', crewId: 'd1', mark: 'absent', reason: 'Test absent', over: [],
+    madeAt: at('2026-12-26T20:00:00'), receivedAt: at('2026-12-26T20:00:01') });
+  S.cache.hazri.push({ id: 'hm-2026-10', month: '2026-10', closedByName: 'Test Bhuwan', closedAt: at('2026-11-01T10:00:00') });
+}
+
+test('his month asked again is his month as it is now: each record it is read from changed where it stands, the language, and what was handed out', () => {
+  fillKept();
+  const rec = (id) => S.cache.hazri.filter((r) => r.id === id)[0];
+  /* afresh: month() builds every row from the nights, which it keeps by their own records */
+  const fresh = (ym) => H.month(S.cache, ym, NOW).people.filter((p) => p.crewId === 'd1')[0];
+  const his = (ym) => { const facts = {}; return { row: H.personMonth(S.cache, 'd1', ym, NOW, facts), facts }; };
+  const cell = (ym, day) => his(ym).row.nights[day - 1];
+  const check = (what) => ['2026-11', '2026-12'].forEach((ym) => assert.deepStrictEqual(his(ym).row, fresh(ym), what + ' ' + ym));
+  const rows = S.cache.hazri;
+
+  check('as stored');
+  assert.deepStrictEqual([cell('2026-11', 29).until, cell('2026-12', 12).open, cell('2026-12', 26).mark, his('2026-11').facts.closed.byName,
+    his('2026-10').facts.state, his('2026-10').facts.closed.byName], ['2026-12-02', true, 'absent', 'Test Bhuwan', 'before', 'Test Bhuwan']);
+
+  rec('hn-2026-12-10').people = { d1: { mark: 'absent', rests: 'none' } };
+  assert.strictEqual(cell('2026-12', 10).s, 'absent', 'a stored night\'s marks replaced on its record');
+  rec('hn-2026-12-12').items = [];
+  assert.strictEqual(cell('2026-12', 12).open, false, 'a stored night\'s items taken out');
+  rec('hz-2026-12-26-d1').mark = 'off';
+  assert.strictEqual(cell('2026-12', 26).mark, 'off', 'tonight\'s hand mark changed in its record');
+  /* read through from November: 2 Dec is no night of November's */
+  rec('hz-2026-12-02-d1').mark = 'clear';
+  assert.strictEqual(cell('2026-11', 29).until, '2026-12-01', 'the Leave\'s last night taken back, in the month after');
+  rec('hm-2026-11').closedByName = 'Test Other';
+  assert.strictEqual(his('2026-11').facts.closed.byName, 'Test Other', 'the close changed in its record');
+  /* a month before the hazri began reads no night, only its close */
+  rec('hm-2026-10').closedByName = 'Test Other';
+  assert.strictEqual(his('2026-10').facts.closed.byName, 'Test Other', 'the close of a month with no night read');
+  check('after each change');
+  assert.strictEqual(rows, S.cache.hazri, 'the same rows array throughout');
+
+  try {
+    W.setLang('hi');
+    assert.ok(/[\u0900-\u097F]/.test(his('2026-12').facts.name), 'the month\'s name in Hindi: ' + his('2026-12').facts.name);
+    W.setLang('en');
+    assert.strictEqual(his('2026-12').facts.name, 'December 2026');
+  } finally { W.setLang('en'); }
+
+  const a = his('2026-12'), want = JSON.stringify(a);
+  a.row.nights[0].s = 'changed'; a.row.nights.pop(); a.row.totals.duty = -1; a.facts.closed = 'changed';
+  const b = his('2026-11');
+  b.facts.closed.byName = 'changed';
+  assert.strictEqual(JSON.stringify(his('2026-12')), want, 'what was handed out is the caller\'s own');
+  assert.strictEqual(his('2026-11').facts.closed.byName, 'Test Other');
+});
+
+test('a night\'s title is the kit\'s day, with its year when the app\'s clock is in another year, and it follows the clock', () => {
+  /* The kit adds the year by its clock, which the app sets to ctx.now (app.js). December is drawn in December, then from
+     January, then in December again. */
+  fillFrom('2026-11-20');
+  const titles = (now) => {
+    Kit.setClock(() => now);
+    const body = App.registry().sheets.hazriPersonMonth({ crewId: 'd1', ym: '2026-12' }, Object.assign(ctxAs('owner'), { now: () => now })).body;
+    return [...body.matchAll(/data-act="hzNight" data-args="(\d{4}-\d\d-\d\d)"><span class="k-row-main"><span class="k-row-title">([^<]*)</g)];
+  };
+  const JAN = at('2027-01-05T21:00:00');
+  try {
+    [NOW, JAN, NOW, JAN].forEach((now) => {
+      const rows = titles(now);
+      assert.ok(rows.length >= 20, rows.length + ' nights');
+      rows.forEach(([, date, title]) => assert.strictEqual(title, named(date, 'en', { weekday: 'short' }) + ', ' + Kit.day(Date.parse(date + 'T12:00:00+05:30')),
+        new Date(now).toISOString() + ' ' + date));
+      assert.strictEqual(rows[0][2].indexOf('2026') >= 0, now === JAN, 'the year said from January only: ' + rows[0][2]);
+    });
+  } finally { Kit.setClock(null); }
+});
+
+test('the duty nights row is for the month of tonight\'s night, which turns at its end, and back', () => {
+  /* The night of 31 Dec ends at 06:00 on 1 Jan: until then the row is December's. */
+  fill();
+  const rowAt = (s) => App.slotRows('personHazri', Object.assign(ctxAs('owner'), { now: () => at(s) }), CREW)[0];
+  [['2027-01-01T05:59:59', 'December', '2026-12'], ['2027-01-01T06:00:00', 'January', '2027-01'], ['2027-01-01T05:59:59', 'December', '2026-12'],
+    ['2026-12-01T05:59:59', 'November', '2026-11'], ['2027-01-01T06:00:00', 'January', '2027-01'], ['2026-12-31T06:00:00', 'December', '2026-12']].forEach(([s, word, ym]) => {
+    const row = rowAt(s);
+    assert.ok(row.indexOf(W.t('hzDutyNights', [word])) >= 0, s + ': ' + row);
+    assert.ok(row.indexOf(ym) >= 0 && row.indexOf('&quot;ym&quot;:&quot;' + ym + '&quot;') >= 0, s + ': ' + ym + ' in ' + row);
+  });
+});
+
 let failed = 0;
 tests.forEach((t) => {
   try { t.fn(); console.log('  ok  ' + t.name); }

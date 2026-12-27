@@ -40,19 +40,51 @@ var NextHazriPersonMonth = (function (root) {
   function locale(lang) { return (lang || W.lang()) === 'hi' ? 'hi-IN' : 'en-IN'; }
   function cacheNow() { return (root.S && root.S.cache) || {}; }
   function loaded(cache) { return H().STORES.every(function (s) { return Array.isArray(cache[s]); }); }
-  function thisMonth(now) { return H().monthOf(H().nightOf(now)); }
+  /* The month of tonight's night. The duty nights row asks it three times as the person sheet opens and his month once
+     more (0.1 to 0.3 ms each at 6x: nightOf writes the date out), and it is the same until the night ends: kept with the
+     night's bounds, and worked out again for a time outside them. */
+  var night0 = null;
+  function thisMonth(now) {
+    var n = night0;
+    if (n && now >= n.start && now < n.end) return n.ym;
+    var date = H().nightOf(now), b = H().nightBounds(date);
+    night0 = { start: b.start, end: b.end, ym: H().monthOf(date) };
+    return night0.ym;
+  }
   function offline() { return !!(root.navigator && root.navigator.onLine === false); }
 
   /* A night is a date of the calendar, held at noon UTC and read back in UTC, so no phone's zone moves it. */
   function noon(date) { return new Date(date + 'T12:00:00Z'); }
-  function monthWord(ym, lang) { return noon(ym + '-15').toLocaleDateString(locale(lang), { month: 'long', timeZone: 'UTC' }); }
-  function monthTitle(ym, lang) { return noon(ym + '-15').toLocaleDateString(locale(lang), { month: 'long', year: 'numeric', timeZone: 'UTC' }); }
+  /* Chrome 109 is slow to name a date (toLocaleDateString: 14 ms of B3's 31 ms of script at 6x, the profile of 27 Dec, for
+     a month's 31 weekdays), and a name is the same every time it is asked in the same language: each is asked once. A
+     weekday's short name depends on the weekday alone, so a language has seven. */
+  var named = Object.create(null);
+  function once(key, make) { return named[key] !== undefined ? named[key] : (named[key] = make()); }
+  function monthWord(ym, lang) {
+    var loc = locale(lang);
+    return once('w|' + loc + '|' + ym, function () { return noon(ym + '-15').toLocaleDateString(loc, { month: 'long', timeZone: 'UTC' }); });
+  }
+  function monthTitle(ym, lang) {
+    var loc = locale(lang);
+    return once('t|' + loc + '|' + ym, function () { return noon(ym + '-15').toLocaleDateString(loc, { month: 'long', year: 'numeric', timeZone: 'UTC' }); });
+  }
+  function weekday(date) {
+    var loc = locale(), d = noon(date);
+    return once('d|' + loc + '|' + d.getUTCDay(), function () { return d.toLocaleDateString(loc, { weekday: 'short', timeZone: 'UTC' }); });
+  }
   function addMonths(ym, n) {
-    var d = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1 + n, 1));
-    return d.getUTCFullYear() + '-' + two(d.getUTCMonth() + 1);
+    var i = Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7)) - 1 + n, y = Math.floor(i / 12);
+    return y + '-' + two(i - y * 12 + 1);
   }
   function lastDay(ym) { return ym + '-' + two(new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0)).getUTCDate()); }
-  function dayTitle(date) { return noon(date).toLocaleDateString(locale(), { weekday: 'short', timeZone: 'UTC' }) + ', ' + U().dayShort(date); }
+  /* "Fri, 26 Dec": a night's row title, 31 to a month. The kit's day (U().dayShort) adds the year only to a date of
+     another year than its clock's, which is the app's (ctx.now, app.js). So a night of `year`, the year it is now, has
+     the same title every time in the same language, and it is kept: 1.4 to 1.9 ms of B3's script at 6x (the profiles of
+     27 Dec, round 2). A night of another year is said afresh each time, as the kit says it. */
+  function dayTitle(date, year) {
+    if (Number(date.slice(0, 4)) !== year) return weekday(date) + ', ' + U().dayShort(date);
+    return once('n|' + W.lang() + '|' + date, function () { return weekday(date) + ', ' + U().dayShort(date); });
+  }
   function closedDay(at, lang, month) {
     return new Date(at).toLocaleDateString(locale(lang), { day: 'numeric', month: month, year: 'numeric', timeZone: IST_ZONE });
   }
@@ -84,10 +116,10 @@ var NextHazriPersonMonth = (function (root) {
   /* UI 9.1's table. why '' is the only state in which the button sends. A month that may still change is not sent, and a
      number on two records would hand one man another's month. */
   function sendState(rec, drivers, month) {
+    if (!month.closed) return { why: t('hzSendWhy'), last10: null };     // whose number it is matters only once it can be sent
     var own = H().ownNumber(rec || {}, drivers);
     var why = '';
-    if (!month.closed) why = t('hzSendWhy');
-    else if (own.shared.length) why = t('hzShared', [own.shared[0].name]);
+    if (own.shared.length) why = t('hzShared', [own.shared[0].name]);
     else if (!own.last10) why = t('hzNoNumber');
     return { why: why, last10: why ? null : own.last10 };
   }
@@ -100,17 +132,18 @@ var NextHazriPersonMonth = (function (root) {
   }
   function muted(text) { return K().row({ title: { html: '<span class="k-muted sh-wrap">' + esc(text) + '</span>' } }); }
 
-  function nightRow(cell, mark, before, tonight) {
+  function nightRow(cell, mark, before, tonight, year) {
     var sub = '';
     if (tonight) sub = t('hzNotEnded');
     else if (mark === 'duty') sub = [cell.reg, SEAT_WORD[cell.seat] ? t(SEAT_WORD[cell.seat]) : ''].filter(Boolean).join(' · ');
     /* said once, on the first night of the run */
     else if (mark === 'leave' && cell.until && !(before && before.s === 'leave')) sub = t('hzUntilShort', [U().dayShort(cell.until)]);
-    return K().row({ act: 'hzNight', args: cell.date, title: dayTitle(cell.date), sub: sub || undefined,
+    return K().row({ act: 'hzNight', args: cell.date, title: dayTitle(cell.date, year), sub: sub || undefined,
       right: { html: U().badge(cell.open ? 'settle' : mark) }, chevron: true });
   }
 
-  function nightRows(person, month, tonight) {
+  /* `year`: the year it is now where the app is (its clock, ctx.now), which a night's title is said by */
+  function nightRows(person, month, tonight, year) {
     var cells = person.nights, left = person.leftOn, rows = [], run = [], d;
     /* Somebody on no night of the month has no cells: every night of it that has ended is one he was not recorded. */
     if (!cells.length) {
@@ -132,14 +165,14 @@ var NextHazriPersonMonth = (function (root) {
       var mark = cell.s === 'future' ? cell.mark : cell.s;
       if (!mark) return;
       flush();
-      rows.push(nightRow(cell, mark, cells[i - 1], cell.date === tonight && cell.s === 'future'));
+      rows.push(nightRow(cell, mark, cells[i - 1], cell.date === tonight && cell.s === 'future', year));
     });
     flush();
     if (left && H().monthOf(left) <= month.ym) rows.push(muted(t('hzLeftOn', [U().dayShort(left)])));
     return rows;
   }
 
-  function monthBody(person, month, tonight) {
+  function monthBody(person, month, tonight, year) {
     var n = person.totals;
     var tiles = '<div class="k-tiles hz-tiles">' + ['duty', 'off', 'leave', 'absent'].map(function (mark) {
       return K().tile({ label: U().markWord(mark), value: n[mark], unit: mark === 'duty' ? t('hzNightsUnit') : undefined });
@@ -147,7 +180,7 @@ var NextHazriPersonMonth = (function (root) {
     var open = person.nights.filter(function (c) { return c.open; }).map(function (c) {
       return openNight(c.date, c.s === 'future' ? c.mark : c.s);
     });
-    var rows = nightRows(person, month, tonight);
+    var rows = nightRows(person, month, tonight, year);
     return tiles + (open.length ? K().group({ head: t('hzToSettle'), rows: open }) : '') +
       (rows.length ? K().group({ head: t('hzEachNight'), rows: rows }) : '');
   }
@@ -162,14 +195,17 @@ var NextHazriPersonMonth = (function (root) {
     var st = { ym: args.ym || thisMonth(ctx.now()), asked: {}, failed: false, opened: false };
     var h = null;
 
-    function record() {
-      return (cacheNow().drivers || []).filter(function (d) { return d && !d._deleted && String(d.id) === crewId; })[0] || null;
+    /* the first live record of a store with that id, as filter(...)[0] found it, without reading the rest of the store */
+    function liveById(rows, id) {
+      for (var i = 0; i < rows.length; i++) { var r = rows[i]; if (r && !r._deleted && String(r.id) === id) return r; }
+      return null;
     }
+    function record() { return liveById(cacheNow().drivers || [], crewId); }
     function title() { var d = record(); return d && d.name ? String(d.name) : t('hzTitle'); }
     function sub() {
       var d = record();
       if (!d) return '';
-      var bus = (cacheNow().buses || []).filter(function (b) { return b && !b._deleted && String(b.id) === String(d.busId); })[0];
+      var bus = liveById(cacheNow().buses || [], String(d.busId));
       var role = t(d.crewRole === 'conductor' ? 'n4FlRoleConductor' : 'n4FlRoleDriver');
       return d.status !== 'left' && d.status !== 'archived' && bus ? role + ' · ' + String(bus.regNo || bus.id) : role;
     }
@@ -183,14 +219,16 @@ var NextHazriPersonMonth = (function (root) {
       return true;
     }
 
-    /* The body and the footer from one reading of the month. */
+    /* The body and the footer from one reading of the month: his nights, and what it says of the month itself. */
     function view() {
       var cache = cacheNow(), now = ctx.now(), ym = st.ym;
-      var month = H().month(cache, ym, now);
+      var month = {}, person = H().personMonth(cache, crewId, ym, now, month);
       var arriving = ctx.arriving ? ctx.arriving(draw) : '';
       var prev = addMonths(ym, -1);
-      /* the last night of the month before is 'before' only where the hazri's first night is known to be later */
-      var noEarlier = month.state !== 'loading' && H().night(cache, lastDay(prev), now).state === 'before';
+      /* the last night of the month before is 'before' only where the hazri's first night is known to be later. It cannot
+         be while the first night is in a month before this one (month.first is its month), and then it is not asked:
+         asked, a night builds its whole model. */
+      var noEarlier = month.state !== 'loading' && month.first >= ym && H().night(cache, lastDay(prev), now).state === 'before';
       var bar = U().bar({
         title: monthTitle(ym),
         before: { act: 'hzBefore', label: t('hzMonthBefore'), why: noEarlier ? t('hzFirstNight', [monthTitle(month.first)]) : null },
@@ -212,8 +250,7 @@ var NextHazriPersonMonth = (function (root) {
         body = ask(ym) ? K().skeleton(6) : U().state('notHere', { what: monthTitle(ym) });
         why = t('shOffline');
       } else {
-        var person = H().personMonth(cache, crewId, ym, now);
-        body = line + U().note(ctx, draw) + monthBody(person, month, H().nightOf(now));
+        body = line + U().note(ctx, draw) + monthBody(person, month, H().nightOf(now), new Date(now).getFullYear());
         if (arriving) why = t('hzWaitArrive');           // the other record with his number may not be here yet
       }
       if (!why) why = sendState(rec, cache.drivers || [], month).why;
@@ -246,10 +283,10 @@ var NextHazriPersonMonth = (function (root) {
 
     /* asked again at the tap: the month may have been closed, or a number changed, since the button was drawn */
     function send() {
-      var cache = cacheNow(), now = ctx.now(), month = H().month(cache, st.ym, now);
+      var cache = cacheNow(), now = ctx.now(), month = {}, person = H().personMonth(cache, crewId, st.ym, now, month);
       var state = sendState(record(), cache.drivers || [], month);
       if (month.state !== 'ok' || state.why) { draw(); if (state.why) K().toast(state.why); return; }
-      var text = message(H().personMonth(cache, crewId, st.ym, now), month);
+      var text = message(person, month);
       root.open('https://wa.me/91' + state.last10 + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
       if (U().dials(ctx)) return;
       /* WhatsApp Web may not open on the office PC, so the words go on the clipboard too; said only if they did */
