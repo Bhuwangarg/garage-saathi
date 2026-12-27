@@ -21,6 +21,10 @@ that are not the machine.
 desk month with a year of nights reads 160.4 ms against 200 on this machine at 6x. Nobody has read it on an office
 PC. `test_next_me.js` is green (item 3). `test_next_gate.js` G3 is red as before (item 6).
 
+**Final gate, 27 Dec 13:50-15:13 UTC, on `ac38863` (after the four reviews and their mends).** It supersedes the two
+paragraphs above and the commit count: 45 commits on the branch before this document's own. The predeploy gate and the
+floor checks are green. **The speed budgets are not met** and `run-tests.py` is not green. Read 4.4, 6.4 and 7.
+
 ---
 
 ## 1. What is on the branch
@@ -195,6 +199,64 @@ It now runs in the runner's serial phase, beside `test_outside_cost.py`, for the
 `TIMED`). No assertion and no budget changed. The effect is that the gate now reports the suite's real verdict, which
 is **red** (section 6.1). This is a change to the runner, in its own commit, and it makes nothing pass.
 
+### 4.4 The final gate, after the review and the mend (`ac38863`)
+
+The four reviews are in `docs/v2/reviews/crew-hazri-*.md` (commit `90d6b51`). 4.1-4.3 above are the assembly's runs and
+are kept as they were.
+
+| Run | Tree | Suites | Passed | Failed | Timed out | Wall |
+|---|---|---|---|---|---|---|
+| Final, `CHROME_BIN` = Chrome 109, `run-tests.py -q`, 13:50-14:12 UTC | `ac38863` | 334 (2 serial) | **307** | **27** | **0** | 1359 s |
+
+25 test files are new against `99f77c3` (309 + 25 = 334); two came with the mend
+(`test_next_hazri_month_inplace_browser.js`, `test_next_hazri_month_strips_browser.js`). Checks per suite were not
+recounted.
+
+The 27 reds:
+
+| Reds | What | Whose |
+|---|---|---|
+| 24 | Of the 25 suites red on `main` before the branch. The same checks fail by name as in the baseline run, with one difference, the next row | `main`'s |
+| (in the 24) | `test_ui_overlay.js` also failed its mouse-wheel scroll-lock check, which the baseline run had not. Alone: red 3 of 3 on the tip and 3 of 3 on `99f77c3`, the same two checks. The branch changes nothing under `v2/ui` | `main`'s |
+| 1 | `test_next_hazri_speed_browser.js`: see 6.4. It does not exist on `main`. Alone: red 3 of 3 | **this branch's** |
+| 1 | `test_next_labels_browser.js`, L3 en, in the full run only. Alone: green 3 of 3 | a flake beside seven other suites |
+| 1 | `test_v2_daily_work.js`, G1, in the full run only. Alone: green 3 of 3 | a flake beside seven other suites |
+
+The 25th baseline red, `test_next_gate.js`, is **green**: `ac38863` mends G3 (red on Chrome 109 and older than this
+branch). `test_next_me.js` is green, and the two flakes of 4.1 (login line L4, camera) passed in this run.
+
+**The other gates, the same tree.**
+- `GSTACK_CHROMIUM_PATH=/tmp/c109/chrome109 bash scripts/predeploy-gate.sh`: **`RESULT: 416 passed, 0 failed`, exit 0.**
+  This time it ran; it did not skip.
+- `check-css-floor.sh` (bare: 67 files; `v2 next`: 153), `check-floor.py` (`v2` 67, `next` 86) and
+  `check-v2-isolation.sh`: all green, exit 0.
+- The Postgres suites printed "skipped" in `run-tests.py` (no `GS_TEST_PG`) and were **not** run by hand in this final
+  gate. The data reviewer and the mend ran them on a throwaway Postgres 16.16; 4.2's figures are not re-measured.
+
+**What the review found and the mend changed.** Verdicts as written: authorization SHIP, the flow SHIP, the data FIX
+FIRST, the floor FIX FIRST.
+
+| Finding | What changed | Commit |
+|---|---|---|
+| data-1: a gate check reaching the server after 06:00 was filed under the next night | It keeps the night it was started in, when that start is 10 minutes to 20 hours before receipt | `d7576d5` |
+| authorization-1: an ended night changed with no reason and no log line | Off through "which ran" fits only a man on a bus left unticked; taking a late mark writes a change line | `07d7d85` |
+| data-2: an earlier first night left nights unstored while `/health` said ok | Nights are due from the first night, wherever the gap is | `4cb2ea7` |
+| data-3: nothing went red without the lock on storing a night | The lock is its own step, with checks on SQLite and Postgres | `0421510` |
+| data-4, data-5 | A stored night has ended whatever this container's clock says; the gate stamps are out of the change log | `498cda0`, `a884428` |
+| authorization-2: a well-formed number as an example | An invented one, with a scan | `e608e0c` |
+| floor-1: a mark made offline was never sent after a power cut | Unsent `hz-` entries are put back on the list at start (`v2/sync.js`) | `3fe3356` |
+| floor-1 (part), floor-3: a long Leave was N transactions and N re-reads | One transaction, one re-read | `445fadc` |
+| floor-4, floor-6 | ES5 and motion checks over the hazri files; the spec says what turns B4 red | `6fc2617`, `fc75675` |
+| flow-1: a running night's card spoke of its 06:00 | Running-night words | `d8438e0` |
+| flow-2, 3, 4, 5: singular words, the close count, "began on", no crew | Fixed | `d484a17`, `bcd127c` |
+| flow-7: a conductor's bus number cut at 360 px | Narrower total columns, bus first | `75cd404` |
+| floor-2, floor-5: B2 and B3 missed, B8 a coin toss | Night rows skipped off screen; the month's unseen rows reserved at true height; **B3 and B8 are now judged differently** (6.4) | `6877be5`, `aed6c96`, `1e2d545` |
+| (not from the review) `test_next_gate.js` G3 | The reason's card comes into view whole | `ac38863` |
+
+Contract and UX text was brought up to the server (`9d3f020`). **Not changed:** flow-6 (the words "server", "stored",
+"reached", "rests on") and the second half of flow-1 (Tonight's Hazri row names the oldest night and gives the total
+across nights).
+
 ---
 
 ## 5. Running it
@@ -333,50 +395,105 @@ measured.
 | A gate check's push, without / with the stamps | median 1.2 / 2.0 ms |
 | `/pull` work, with / without the window's SQL | first sync 676,276 / 644,191 SQLite instructions; a poll with nothing new 431 / 409 |
 
+### 6.4 The final figures (`ac38863`, 27 Dec 14:09-14:55 UTC)
+
+**The budgets changed once during the mend, and it must be said first.** `1e2d545` changed how two are judged (UI
+section 15 gives its reasons). B3 was "a person's month, 50 ms"; it is now his month **less an empty sheet** at most 50
+ms **and** his month whole at most 150 ms. B8 was a 5 ms gap either way between two fastest-of-five; it is now the median
+of 24 paired differences at most 5 ms, one-sided. By the old B3 figure every run below is far over.
+
+`test_next_hazri_speed_browser.js`, Chrome 109 at 6x on this Xeon, fastest of five. Four full runs: the full gate's serial
+phase (load 0.3-2.5), then three alone (load 0.1-1.3). Every figure was judged. **None is from an office PC.**
+
+| # | Budget | Gate serial | Alone 1 | Alone 2 | Alone 3 | Over in |
+|---|---|---|---|---|---|---|
+| B1 phone, a month stepped | 150 | 134.8 | 130.3 | **182.3** | 135.5 | 1 of 4 |
+| B1 desk | 150 | 146.9 | 132.4 | **162.1** | **177.8** | 2 of 4 |
+| B2 phone, night opened | 200 | **210.2** | 173.0 | **221.0** | **296.7** | 3 of 4 |
+| B2 phone, stepped | 200 | 144.0 | 134.8 | 132.3 | 198.9 | 0 of 4 |
+| B2 desk, opened | 200 | 187.5 | **256.6** | **227.9** | 182.4 | 2 of 4 |
+| B2 desk, stepped | 200 | 154.5 | 142.0 | 167.5 | **212.2** | 1 of 4 |
+| B3 his month less an empty sheet | 50 | **74.2** | **83.1** | **143.0** | **102.7** | 4 of 4 |
+| B3 his month whole | 150 | **213.5** | **220.6** | **320.3** | **244.8** | 4 of 4 |
+| B4 phone, scroll step | 60 | 49.3 | 56.4 | **60.8** | **60.3** | 2 of 4 |
+| B4 desk | 60 | 57.4 | **61.9** | 54.8 | **66.2** | 2 of 4 |
+| B5 an answer tapped | 100 | 50.2 | 55.2 | 63.1 | 53.0 | 0 of 4 |
+| B6 "Why?" drawn | 50 | 38.3 | **58.8** | **70.5** | 40.3 | 2 of 4 |
+| B7 the month model from a year | 50 | 39.2 | 42.3 | 29.4 | 39.7 | 0 of 4 |
+| B8 what the duty nights row adds | 5 | **12.2** | **9.4** | **10.5** | 2.3 | 3 of 4 |
+| Checks failed | | 3 | 5 | 6 | 4 | |
+
+**B3 is missed every time and every run fails B2 somewhere.** B1, B4 and B6 are inside in some runs and over in others.
+B1 "as the app is" (the model built at the step, printed and not judged) read 170.1-217.7 desk and 161.5-181.8 phone in
+the three alone runs.
+
+This machine's figures swing widely between runs at low load (B2 phone opened 173.0 to 296.7 on one tree), and the cause
+was not found. To tell that apart from the mend, `aed6c96` (the speed commit the reviews' mend built on) and the tip were
+run in turn, twice each, up to B2: the tip's runs had B1, B2 and B4 all inside both times (B1 127.5-138.3, B2
+124.1-180.8), while `aed6c96` had B1 over on the phone both times and on the desk once. No slowdown from the mend shows in B1, B2, B4 or B7.
+
+**The desk month with a year of nights** (`month_open.js`, the integrator's measure, the model built in the draw), alone,
+14:35-14:37 UTC, load 0.5-0.8:
+
+| | Run 1: fastest / median | Run 2: fastest / median |
+|---|---|---|
+| Desk 1366, a year (365 records) | **208.8** / 239.3 | **200.1** / 218.4 |
+| Desk 1366, 70 nights | 174.3 / 248.9 | 126.9 / 225.9 |
+| Phone 360, a year | 200.0 / 223.6 | 193.7 / 218.5 |
+| Phone 360, 70 nights | 207.9 / 230.7 | 228.0 / 244.8 |
+
+In seven further runs of the desk, alternating with `aed6c96`, the tip's fastest with a year was 167.0-248.8 (middle
+value 199.5) and `aed6c96`'s 172.7-217.1 (middle value 174.5). The tip was the higher in 5 of the 7 pairs. The ranges
+overlap; a small slowdown on the desk can neither be shown nor ruled out from this, and it was not diagnosed. **So the
+year on the desk is at the 200 ms line, not safely inside it:** over 9 runs of the tip it was at or under 200 in 4
+(167.0-248.8), and under the 250 ms placeholder in all 9. The assembly's and the speed commits' 160.4-178.4 did not
+reproduce reliably.
+
+`scripts/measure-hazri.py` (6.3) was not re-run.
+
+**UX section 7, two rows the review moved.** The flow reviewer walked a clean night (11 stored nights with 0 items, 0
+taps) and a no-show at the board both ways (3 taps each). The owner's month end walked at 7 taps from the Fleet tab.
+Those are the reviewer's walk at `894f63b`, not repeated here.
+
 ---
 
 ## 7. What does not work
 
-1. **The speed budgets: 3 of 8 missed** (6.1, measured alone on 27 Dec 09:31 after the four speed commits; at
-   assembly it was 6 of 8). Still missed:
-   - B2, a night opened or stepped: 272.0-370.2 ms against 200, on all four figures. Owner of the fix: HZ4 / HZ2, the
-     drawing of the 164 rows.
-   - B3, a person's month: 118.3 against 50. Owners: HZ7, and the kit's `inert` on the month behind the sheet.
-   - B8: 8.1 against 5. Here the row's case is the faster one. Owners: HZ7 / HZ5, or the check, deliberately.
+As of the final gate on `ac38863`. The assembly's version of this list is in this file's history.
 
-   B1, B4 and B7 moved inside, B1's desk by 5 ms. B1 as the app is, the model built at the step, is 167.8 ms on the
-   desk, over 150; the suite prints that figure and does not judge it. B4 on the phone got worse, 23.2 -> 38.1 ms,
-   still inside its budget, and the cause was not diagnosed. B2 desk stepped got worse too, 358.7 -> 370.2. The gate
-   is red for the three, and should be.
-2. **The month on the desk with a year of nights is now 160.4 ms (median 195.2) against 200** (6.1 row M,
-   `month_open.js`, 27 Dec 09:35, 6x on this machine; it was 444.8). That is inside 200 and inside the 250 ms
-   placeholder. With the 70 nights the phone is sent it is 200.7, 0.7 ms over 200. A repeat run gave 178.4 and 193.2.
-   That meets the promise **on this machine at 6x only**. Nobody has read it on an office PC (item 7), and that is
-   still the number that decides.
-3. **Done: Leave reads अवकाश in Hindi** (commit `144d3cc`). The owner's check of 22 Dec (`test_next_me.js`, no
-   छुट्टी anywhere in `next/`) was left as it is. `test_next_me.js` is green on the tip (all ok, run 27 Dec on
-   `cb85d81`).
-4. **H2 touches `v2/db.js`, `v2/sync.js` and `v2/cache.js`: accepted by the thread lead on 27 Dec.** The assembler
-   was told of the yes in the brief for the speed commits. It is recorded here, and I found it nowhere else in the
-   repo. If it is ever withdrawn, H2 goes and the hazri is online-only, and HZ1's reads of `S.cache.hazri` change with
-   it.
-5. **`scripts/predeploy-gate.sh` now runs here**, with `GSTACK_CHROMIUM_PATH=/tmp/c109/chrome109`. Its Linux fault
-   was fixed in `2e5eaa2`: the gallery scan's self-test made its temporary file with BSD's `mktemp` form, which GNU
-   refuses. **The final run on the tip comes later**, and it is not in this document. Until it is, nobody should
-   read the gate as green.
-6. **25 suites red on `main` before this branch are red on it after**, each the same check, and two more flake on
-   both (4.1). `test_next_gate.js`
-   was edited by HZ3, and its G3 fails the same way before and after ("the reason typed for the first sending is still
-   in the box, out of sight").
-7. **Not measured, and needed before anyone is told it works:** the month on an office PC; Send on WhatsApp from
-   Chrome 109 on Windows 7 (it opens `wa.me`; unknown there); seconds to a no-show on a real night.
-8. **Q11 (return nights) is answered: the office ticks return nights** on tonight's list, so there is no automatic
-   round-trip rule. That is the default the build was made on (UX 8 Q11, `crew-hazri-datacheck.md`: "the office
-   already ticks return nights. The default the build is made on holds"), so nothing changes. Every proposal rule is
-   still in one server function and its client mirror, if the answer ever changes.
-9. **Every night without a night list raises an item.** Designed (UX 3.1: a night whose list was never set cannot be
-   proposed), but if the crew manager does not set the
-   list every evening, the Inbox fills: the walk's fixture, with one night's list in 28, showed "Hazri: 54 to settle".
+1. **The speed budgets are not met** (6.4). B3, a person's month, was over in all four full runs: 74.2-143.0 ms over an
+   empty sheet against 50, and 213.5-320.3 ms whole against 150. B2, a night, failed in all four on at least one figure
+   (up to 296.7 against 200). B1, B4, B6 and B8 were over in some runs and inside in others. B5 and B7 were inside in
+   all. The gate's speed suite is red, and should be. Owners of the fix as in 6.1: HZ7 and the kit's `inert` for B3,
+   HZ4 / HZ2 for B2.
+2. **The month on the desk with a year of nights sits on the 200 ms line** (6.4): 208.8 and 200.1 in the two final
+   runs, 167.0-248.8 over nine. Inside the 250 ms placeholder. Nobody has read it on an office PC, which is the number
+   that decides.
+3. **Not measured, and needed before anyone is told it works:** anything on an office PC (6x on a Xeon is an
+   assumption); Send on WhatsApp from Chrome 109 on Windows 7; seconds to a no-show on a real night; Supabase over a
+   network; an Android phone whose Chrome is killed in the background, and a real power cut (floor-1 was proved by
+   killing the process).
+4. **The first sign-in after the deploy** pulls everything again once on every owner, supervisor and crew manager device
+   (contract 14, the new read scope). Its cost on the office line was not measured.
+5. **`run-tests.py` is not green:** 24 suites red on `main` before this branch are still red (4.4; 15 layout suites and
+   two Back suites cannot run in this Chrome 109 build), two suites flaked in the full run and are green alone, and the
+   speed suite is this branch's.
+6. **Words the flow review would change** (flow-6, UI section 14): "server", "stored", "reached", "rests on". Not
+   changed. Tonight's Hazri row names the oldest night and counts every night's items (flow-1, second half).
+7. **Read by the data reviewer, not built end to end, and not mended:** a night held 70-100 days on a device does not
+   get marks written after it left the send window; a refused (quarantined) `hz-` is still counted by that phone's
+   month, with no "not sent" on the row (the refused list does say it).
+8. **Every night without a night list raises an item** when there is crew on the proposed buses (UX 3.1). If the list is
+   not set every evening, the Inbox fills.
+9. **For the owner to decide** (raised by the mend, not decided by it):
+   - May a person take his own late mark without giving a reason? Today he may, and it writes a change line (`07d7d85`).
+   - If the first night is moved **later** than nights already stored, those nights can no longer be answered and their
+     month cannot close. Do they still count? (`4cb2ea7`)
+   - B3 and B8 are judged differently from what stage 2 first wrote (`1e2d545`, 6.4). If the first B3 figure is the
+     promise, it is not met by a wide margin.
+
+Settled: Leave reads अवकाश (`144d3cc`); H2's device store is accepted by the thread lead; Q11, the office ticks return
+nights and there is no automatic round-trip rule.
 
 ---
 
@@ -386,5 +503,5 @@ measured.
 - For the owner: when the office PC can be measured (item 7). Items 3, 4 and 8 (the word, H2's yes and Q11) are
   settled, as of 27 Dec.
 - For the builders: the slice named against each missed budget in 6.1.
-- Before a push: `scripts/predeploy-gate.sh` on a machine with gstack, and `scripts/run-tests.py` green but for the
-  reds named here.
+- Before a push: `scripts/predeploy-gate.sh` (green here on `ac38863`, 4.4; the pre-push hook runs it again), and
+  `scripts/run-tests.py` green but for the reds named in 4.4.
