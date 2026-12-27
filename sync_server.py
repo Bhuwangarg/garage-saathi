@@ -7640,10 +7640,10 @@ _hazri_memo = hazri_close.Memo()            # one for the container
 class _HazriSrc:
     """hazri_close's `src` over the connection `over`. Its statements go past _PgConn.execute, which ends the whole
     transaction when one fails: the caller's writes would go with it, where close_due's savepoint is to undo only
-    its own. `writing`: whether it is about to store nights, and so must take the writers' lock."""
+    its own."""
 
-    def __init__(self, over, writing=True):
-        self.over, self.writing, self.rev = over, writing, 0
+    def __init__(self, over):
+        self.over, self.rev = over, None
 
     def execute(self, sql, params=()):
         if isinstance(self.over, _PgConn):
@@ -7657,11 +7657,12 @@ class _HazriSrc:
         self.execute("INSERT INTO sys(k,v) VALUES('hazriFirstNight',?) ON CONFLICT(k) DO NOTHING", (night,))
         return self.first_night()
 
+    def lock(self):
+        """The writers' lock: _base_rev, on Postgres an advisory lock held to the end of the transaction. Its rev is
+        the base of every night written under it, so none takes a rev another row holds (server-bugs D4)."""
+        self.rev = _base_rev(self)
+
     def last_stored(self):
-        # close_due asks this only when a night is to be written: the lock first, so that what is read under it
-        # includes whatever another container has just stored.
-        if self.writing:
-            self.rev = _base_rev(self)
         top = self.execute("SELECT MAX(id) FROM records WHERE store='hazri' AND id LIKE ?", ("hn-%",)).fetchone()[0]
         return top[3:] if top else None
 
@@ -7669,6 +7670,8 @@ class _HazriSrc:
         return bool(self.execute("SELECT 1 FROM records WHERE store='hazri' AND id=?", ("hn-" + night,)).fetchone())
 
     def write(self, night, record):
+        if self.rev is None:
+            raise RuntimeError("a night is stored only under the writers' lock")
         self.rev = _upsert_record(self, "hazri", record["id"], record, record["storedAt"], self.rev)
 
     def _list(self, store, where="", args=()):
@@ -7782,7 +7785,7 @@ def _hazri_health():
     try:
         with _lock:
             c = db()
-            out = hazri_close.health(_HazriSrc(c, writing=False), now_ms())
+            out = hazri_close.health(_HazriSrc(c), now_ms())
             c.close()
         return out
     except Exception as e:

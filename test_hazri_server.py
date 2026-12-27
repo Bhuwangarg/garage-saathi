@@ -520,8 +520,28 @@ def held_to_released():
           and "d-arun" not in held, (a, b, c, man, sorted(items)))
 
 
+def revs():
+    print("\n15. the revs a stored night takes")
+    # Every rev is handed out under the writers' lock and above every rev before it (test_revlock.py, D4). A stored
+    # night that took a rev already held, or one below the rows already there, is never sent to a phone whose cursor
+    # has passed it. Nothing else here would notice: the night is stored and reads back as it should.
+    reset(EVENING)
+    for n in range(4):
+        server_write("gpsevents", {"id": "g-rev%d" % n, "busId": "b1", "at": NOW[0]})
+    before = sql("SELECT MAX(rev) FROM records")[0][0]
+    NOW[0] = R.night_end(R.add_nights(NIGHT, 4)) + HOUR             # five nights due
+    since = quietly(S.pull, before, actor=OWNER)
+    got = sql("SELECT id, rev FROM records WHERE store='hazri' AND id LIKE ? ORDER BY id", ("hn-%",))
+    every = [r for r, in sql("SELECT rev FROM records")]
+    check("15a the five nights take revs above every row there before, and no rev is held twice",
+          len(got) == 5 and all(rev > before for _i, rev in got) and len(every) == len(set(every)), (before, got))
+    check("15b a phone whose cursor was there is sent all five",
+          sorted(r["id"] for r in since["records"] if r["id"].startswith("hn-")) == [i for i, _r in got],
+          sorted(r["id"] for r in since["records"]))
+
+
 SCENES = {1: roles, 2: refusals, 3: replay, 4: scope, 5: stamps, 6: before_write, 7: lazy, 8: ended, 9: two_marks,
-          10: close, 11: month, 12: log, 13: late_tick, 14: held_to_released}
+          10: close, 11: month, 12: log, 13: late_tick, 14: held_to_released, 15: revs}
 
 
 def run(numbers):

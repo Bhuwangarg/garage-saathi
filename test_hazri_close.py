@@ -36,6 +36,7 @@ def eq(name, got, want):
 class Src:
     def __init__(self, first=None):
         self.first, self.nights, self.calls, self.broken = first, {}, 0, False
+        self.locked, self.unlocked_reads = False, []
         self.people = [{"id": "c1", "name": "Test Arun", "crewRole": "driver", "busId": "b1", "driverSlot": 1},
                        {"id": "c2", "name": "Test Bala", "crewRole": "conductor", "busId": "b1"}]
         self.ticks, self.gate, self.marks = None, [], []
@@ -49,8 +50,14 @@ class Src:
         self.first = self.first or date
         return self.first
 
+    def lock(self):
+        self.calls += 1
+        self.locked = True
+
     def last_stored(self):
         self.calls += 1
+        if not self.locked:
+            self.unlocked_reads.append("last_stored")
         return max(self.nights) if self.nights else None
 
     def exists(self, night):
@@ -85,6 +92,8 @@ class Src:
 
     def write(self, night, record):
         self.calls += 1
+        if not self.locked:
+            raise RuntimeError("written without the lock")
         self.nights[night] = record
 
 
@@ -179,6 +188,8 @@ eq("5. the first call sets the first night and stores nothing", C.close_due(src,
 eq("5. which is the running night", src.first, D)
 eq("5. the ended night is stored", C.close_due(src, END, memo), ([D], None))
 calls = src.calls
+eq("5. it was stored under the lock, taken before what to store was read", (src.locked, src.unlocked_reads),
+   (True, []))
 eq("5. a second call stores nothing", C.close_due(src, END + MIN, memo), ([], None))
 eq("5. and asks the source nothing", src.calls, calls)
 eq("5. a fresh container stores nothing either", C.close_due(src, END + MIN, C.Memo()), ([], None))

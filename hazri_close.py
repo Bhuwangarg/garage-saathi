@@ -7,6 +7,7 @@ NO FUNCTION READS THE CLOCK. `now` is the server's and is always handed in.
 
 `src` is whatever holds the records (sync_server.py's adapter over SQL; an in-memory fake in the test):
     first_night() -> date or None      set_first_night(date) -> the date stored, inserted only if absent
+    lock()  the writers' lock, held to the end of the caller's transaction; write() refuses without it
     last_stored() -> night or None     exists(night) -> bool          write(night, record)
     crew()  logins() -> {id: role}     buses()  nightlist(night) -> record or None
     checks(night)  entries(night)
@@ -126,6 +127,9 @@ def close_due(src, now, memo):
         if due < first or src.exists(due):
             memo.done = due
             return [], None
+        # The writers' lock before anything that decides what to store is read, so that it includes whatever another
+        # container has just stored, and every night written takes its rev under it (contract §9, review the-data-3).
+        src.lock()
         stored, nights = [], due_nights(now, first, src.last_stored())
         for night in nights:
             if not src.exists(night):
