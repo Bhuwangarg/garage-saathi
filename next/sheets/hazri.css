@@ -135,3 +135,16 @@
   .hz-arrow:active, .hz-a:active { transform: none; opacity: 0.7; }
   .hz-in { animation: none; }
 }
+
+
+/* The night's people (B2). A night drew its 164 rows at once, each an avatar, two lines and an SVG chevron: about
+   2,650 boxes styled and laid out for a sheet that shows eight. Off screen they are skipped until scrolled to, as the
+   month's rows are. contain-intrinsic-size is the content box: a row's 12px + 12px padding and 1px rule come on top.
+   A row is 59px with no sub or a one-line sub; a sub that wraps makes it 74 on a phone (Hindi 87), and 67 in Hindi
+   from 600px. Measured 27 Dec on the speed fixture; the auto keyword keeps the real size once a row has been seen. */
+.k-row[data-act="hzPerson"] { content-visibility: auto; contain-intrinsic-size: auto 49px; }
+:lang(hi) .k-row[data-act="hzPerson"] { contain-intrinsic-size: auto 62px; }
+@media (min-width: 600px) {
+  .k-row[data-act="hzPerson"] { contain-intrinsic-size: auto 34px; }
+  :lang(hi) .k-row[data-act="hzPerson"] { contain-intrinsic-size: auto 42px; }
+}
