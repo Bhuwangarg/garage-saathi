@@ -9,9 +9,12 @@ NO FUNCTION READS THE CLOCK. `now` is the server's and is always handed in.
     first_night() -> date or None      set_first_night(date) -> the date stored, inserted only if absent
     lock()  the writers' lock, held to the end of the caller's transaction; write() refuses without it
     last_stored() -> night or None     exists(night) -> bool          write(night, record)
+    stored_count(first, last) -> how many nights from first to last have a record
+    stored_nights(first, last) -> those nights
     crew()  logins() -> {id: role}     buses()  nightlist(night) -> record or None
     checks(night)  entries(night)
 """
+import datetime
 import math
 
 import hazri_rules as R
@@ -67,16 +70,22 @@ def stamp_gate(data, old, crew, now):
 
 # ---- storing a night (§9) ----
 
-def due_nights(now, first, last_stored, cap=7):
-    """Ended nights still to store, oldest first. Nights are stored in order, so none is missing before the last."""
+def due_nights(now, first, stored, cap=7):
+    """Ended nights from the first night that have no stored record, oldest first. `stored`: the nights that have one.
+    Not only those after the last stored: the first night may have been moved earlier than it (contract §2)."""
     if not first:
         return []
-    night = max(first, R.add_nights(last_stored, 1)) if last_stored else first
-    running, out = R.night_of(now), []
+    night, running, out = first, R.night_of(now), []
     while night < running and len(out) < cap:
-        out.append(night)
+        if night not in stored:
+            out.append(night)
         night = R.add_nights(night, 1)
     return out
+
+
+def nights_between(first, last):
+    """How many nights there are from `first` to `last`, both counted."""
+    return max(0, (datetime.date.fromisoformat(last) - datetime.date.fromisoformat(first)).days + 1)
 
 
 def _night_of_check(k):
@@ -123,14 +132,14 @@ def close_due(src, now, memo):
         if memo.done and memo.done >= due:
             return [], None
         first = src.first_night() or src.set_first_night(R.night_of(now))
-        # one row answers it on every call but the first after 06:00
-        if due < first or src.exists(due):
+        # one count answers it on every call but the first after 06:00
+        if due < first or src.stored_count(first, due) == nights_between(first, due):
             memo.done = due
             return [], None
         # The writers' lock before anything that decides what to store is read, so that it includes whatever another
         # container has just stored, and every night written takes its rev under it (contract §9, review the-data-3).
         src.lock()
-        stored, nights = [], due_nights(now, first, src.last_stored())
+        stored, nights = [], due_nights(now, first, set(src.stored_nights(first, due)))
         for night in nights:
             if not src.exists(night):
                 src.write(night, build_night(src, night, now))
@@ -145,14 +154,17 @@ def close_due(src, now, memo):
 
 
 def health(src, now):
-    """Read from the stored records, never from what a call to close_due returned."""
+    """Read from the stored records, never from what a call to close_due returned. `behind` is every ended night from
+    the first that has no stored record (contract §9), wherever it falls."""
     first, last = src.first_night(), src.last_stored()
     due = R.add_nights(R.night_of(now), -1)
     behind, oldest = 0, None
-    if first:
-        oldest = max(first, R.add_nights(last, 1)) if last else first
-        while R.add_nights(oldest, behind) <= due:
-            behind += 1
+    if first and first <= due:
+        behind = nights_between(first, due) - src.stored_count(first, due)
+        if behind:
+            have = set(src.stored_nights(first, due))
+            oldest = next(n for n in (R.add_nights(first, k) for k in range(nights_between(first, due)))
+                          if n not in have)
     # no first night at all means close_due has never once got through
     ok = bool(first) and (behind == 0 or now - R.night_end(oldest) <= _GRACE_MS)
     return {"first": first, "last": last, "due": due, "behind": behind, "ok": ok}

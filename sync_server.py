@@ -7669,6 +7669,15 @@ class _HazriSrc:
     def exists(self, night):
         return bool(self.execute("SELECT 1 FROM records WHERE store='hazri' AND id=?", ("hn-" + night,)).fetchone())
 
+    # By the primary key's range: a night's id is hn- and a date of fixed width, so the ids sort as the nights do.
+    def stored_count(self, first, last):
+        return self.execute("SELECT COUNT(*) FROM records WHERE store='hazri' AND id>=? AND id<=?",
+                            ("hn-" + first, "hn-" + last)).fetchone()[0]
+
+    def stored_nights(self, first, last):
+        return [r[0][3:] for r in self.execute("SELECT id FROM records WHERE store='hazri' AND id>=? AND id<=?",
+                                               ("hn-" + first, "hn-" + last)).fetchall()]
+
     def write(self, night, record):
         if self.rev is None:
             raise RuntimeError("a night is stored only under the writers' lock")

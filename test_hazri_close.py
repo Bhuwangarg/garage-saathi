@@ -64,6 +64,16 @@ class Src:
         self.calls += 1
         return night in self.nights
 
+    def stored_count(self, first, last):
+        self.calls += 1
+        return sum(1 for n in self.nights if first <= n <= last)
+
+    def stored_nights(self, first, last):
+        self.calls += 1
+        if not self.locked:
+            self.unlocked_reads.append("stored_nights")
+        return sorted(n for n in self.nights if first <= n <= last)
+
     def crew(self):
         self.calls += 1
         if self.broken:
@@ -149,15 +159,20 @@ C.restore_gate_stamps(partly, {"startedAt": 5})
 eq("2. a check from before this build gains none from the phone", partly, {})
 
 # ---- 3. which nights are due ----
-eq("3. nothing on the first night itself", C.due_nights(ONE_AM, D, None), [])
-eq("3. one night once it has ended", C.due_nights(END, D, None), [D])
+eq("3. nothing on the first night itself", C.due_nights(ONE_AM, D, set()), [])
+eq("3. one night once it has ended", C.due_nights(END, D, set()), [D])
 later = R.night_start(R.add_nights(D, 10))
-first7 = C.due_nights(later, D, None)
+first7 = C.due_nights(later, D, set())
 eq("3. a gap of ten gives seven, oldest first", first7, [R.add_nights(D, k) for k in range(7)])
-eq("3. then the other three", C.due_nights(later, D, first7[-1]), [R.add_nights(D, k) for k in range(7, 10)])
-eq("3. nothing before the first night", C.due_nights(later, R.add_nights(D, 9), R.add_nights(D, 2)),
+eq("3. then the other three", C.due_nights(later, D, set(first7)), [R.add_nights(D, k) for k in range(7, 10)])
+eq("3. nothing before the first night", C.due_nights(later, R.add_nights(D, 9), {R.add_nights(D, 2)}),
    [R.add_nights(D, 9)])
-eq("3. nothing with no first night", C.due_nights(later, None, None), [])
+eq("3. nothing with no first night", C.due_nights(later, None, set()), [])
+eq("3. nights with no record before the first one stored, when the first night was moved earlier",
+   C.due_nights(later, R.add_nights(D, -2), {R.add_nights(D, k) for k in range(10)}),
+   [R.add_nights(D, -2), R.add_nights(D, -1)])
+eq("3. how many nights, both ends counted", [C.nights_between(D, D), C.nights_between("2026-12-31", "2027-01-02"),
+                                             C.nights_between(D, R.add_nights(D, -1))], [1, 3, 0])
 
 
 # ---- 4. the record ----
@@ -193,7 +208,7 @@ eq("5. it was stored under the lock, taken before what to store was read", (src.
 eq("5. a second call stores nothing", C.close_due(src, END + MIN, memo), ([], None))
 eq("5. and asks the source nothing", src.calls, calls)
 eq("5. a fresh container stores nothing either", C.close_due(src, END + MIN, C.Memo()), ([], None))
-eq("5. having read the first night and one row", src.calls - calls, 2)
+eq("5. having read the first night and one count", src.calls - calls, 2)
 
 src, memo = Src(D), C.Memo()
 src.broken = True
@@ -209,6 +224,21 @@ src, memo = Src(D), C.Memo()
 eq("5. a long gap is stored seven at a time", len(C.close_due(src, later, memo)[0]), 7)
 eq("5. and the rest on the next call", len(C.close_due(src, later, memo)[0]), 3)
 
+# The owner moves HAZRI_FIRST_NIGHT earlier than the nights already stored (contract §2, §14): the nights between have
+# no stored record, and §9 stores every night from the first that has none (review the-data-2).
+src, memo = Src(D), C.Memo()
+C.close_due(src, later, memo)
+C.close_due(src, later, memo)
+src.first, src.locked, memo = R.add_nights(D, -9), False, C.Memo()      # a setting changes with a fresh container
+eq("5. the first night moved earlier: the seven oldest nights without a record are stored",
+   C.close_due(src, later, memo), ([R.add_nights(D, k) for k in range(-9, -2)], None))
+eq("5. and the other two on the next call", C.close_due(src, later, memo), ([R.add_nights(D, -2), R.add_nights(D, -1)],
+                                                                             None))
+eq("5. then nothing", C.close_due(src, later, memo), ([], None))
+calls = src.calls
+eq("5. and after that the source is asked nothing", [C.close_due(src, later + MIN, memo), src.calls - calls],
+   [([], None), 0])
+
 # ---- 6. health ----
 src = Src(D)
 eq("6. ten minutes past 06:00 is still ok", C.health(src, END + 10 * MIN),
@@ -220,6 +250,11 @@ eq("6. once stored it is ok again", C.health(src, END + 20 * MIN),
 eq("6. a night missed for a day is not excused by a new morning",
    C.health(Src(D), END + 24 * HOUR + 10 * MIN)["ok"], False)
 eq("6. no first night on record is not ok", C.health(Src(), END)["ok"], False)
+src = Src(D)
+C.close_due(src, END + 24 * HOUR, C.Memo())
+src.first = R.add_nights(D, -3)
+eq("6. the first night moved three earlier: three behind, and not ok", C.health(src, END + 24 * HOUR),
+   {"first": R.add_nights(D, -3), "last": R.add_nights(D, 1), "due": R.add_nights(D, 1), "behind": 3, "ok": False})
 
 print("%d failed" % len(fails) if fails else "all passed")
 sys.exit(1 if fails else 0)

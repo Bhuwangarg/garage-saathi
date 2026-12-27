@@ -342,6 +342,22 @@ def lazy():
           body["hazri"]["ok"] is True and body["hazri"]["last"] == NIGHT and bool(stored("hazri", "hn-" + NIGHT))
           and body["permsOk"] is True, body.get("hazri"))
 
+    # The owner moves HAZRI_FIRST_NIGHT three nights earlier (contract §2, §14), and a fresh container starts on it.
+    earlier = R.add_nights(NIGHT, -3)
+    os.environ["HAZRI_FIRST_NIGHT"] = earlier
+    try:
+        S._hazri_memo = hazri_close.Memo()
+        h = quietly(S._hazri_health)
+        check("7f the first night moved earlier: /health counts the three nights with no record, and is not ok",
+              h.get("first") == earlier and h.get("behind") == 3 and h.get("ok") is False, h)
+        got = hazri_ids(OWNER)
+        h = quietly(S._hazri_health)
+        check("7g the next request stores them, and /health is ok again",
+              got == ["hn-" + R.add_nights(earlier, k) for k in range(4)] and h.get("behind") == 0
+              and h.get("ok") is True, (got, h))
+    finally:
+        os.environ["HAZRI_FIRST_NIGHT"] = NIGHT
+
 
 def ended():
     print("\n8. a night that has ended")
