@@ -168,7 +168,7 @@ var NextHazriPerson = (function (root) {
     }
 
     function picture(src, caption, none) {
-      return src ? '<figure class="hz-pic"><img alt="' + esc(caption) + '" src="' + K().pic(src) + '"><figcaption>' + esc(caption) + '</figcaption></figure>'
+      return src ? '<figure class="hz-pic"><img alt="' + esc(caption) + '" src="' + root.Kit.pic(src) + '"><figcaption>' + esc(caption) + '</figcaption></figure>'
         : '<div class="hz-pic"><div class="hz-pic-none">' + esc(none) + '</div></div>';
     }
     /* side by side for a person to look at; nothing is compared */
