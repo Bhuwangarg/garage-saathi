@@ -49,6 +49,9 @@ import bustime_store   # bus timing: docs/superpowers/specs/2026-12-21-bus-timin
 import bustime_jobs
 import insurance_jobs
 import insurance_rules
+import hazri_rules      # the crew hazri: docs/v2/plan/crew-hazri-contract.md
+import hazri_close
+import hazri_month
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, urlencode
@@ -496,6 +499,7 @@ OWN_ANSWER_ROUTES = frozenset((
     "/changelog",         # 16 Dec: who changed what, the owner's alone (saathi-next-changelog-ui.md)
     "/insurance/active",  # which buses are in service, for the logins that keep the insurance policies
     "/push/vapid",        # the key a browser needs before it can be sent an alert (saathi-next-follow-up-ui.md section 5)
+    "/hazri/month",       # an older month of the crew hazri: its three roles (crew-hazri-contract.md §10.2)
 ))
 
 
@@ -991,7 +995,7 @@ _PHOTO = '"data:image/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]*"'
 def _no_photos(c):
     """The column `data` with "data:" in place of every photo inside it, so that the photos stay in the database. What is
     read this way is to be looked at and never written back. Turso has no such function: from there it comes whole."""
-    if not isinstance(c, (_PgConn, sqlite3.Connection)):
+    if not isinstance(getattr(c, "over", c), (_PgConn, sqlite3.Connection)):
         return "data"
     return "regexp_replace(data, '%s', '\"data:\"', 'g')" % _PHOTO
 
@@ -1345,7 +1349,7 @@ def _base_rev(c):
     connection left open, would otherwise hold up every write in every other one
     until somebody found it; Postgres now ends such a transaction after a minute.
     The setting ends with the transaction, and no write here pauses that long."""
-    if isinstance(c, _PgConn):
+    if isinstance(getattr(c, "over", c), _PgConn):
         c.execute("SELECT pg_advisory_xact_lock(%d), set_config('idle_in_transaction_session_timeout', '%d', true)"
                   % (_REV_LOCK, _WRITER_SILENT_MS))
     return c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
@@ -2044,12 +2048,16 @@ WRITE_ROLES = {
     # never be able to push these: forged "no pending challans" rows would hide a
     # real liability, and the data is billable to fetch.
     "challans":      set(),
+    # The crew hazri's marks (crew-hazri-contract.md §1). A phone writes `hz-` entries only; the stored night and
+    # the closed month are the server's (hazri_rules.guard_entry).
+    "hazri": set(v2_perms.HAZRI_ROLES),
 }
 
 # Loud at import, in CI and in a test. /health re-asks it per request (perms_ok).
 v2_perms.assert_write_roles_follow(WRITE_ROLES)
 v2_perms.assert_claim_roles(WRITE_ROLES)
 v2_perms.assert_insurance_roles(WRITE_ROLES)
+v2_perms.assert_hazri_roles(WRITE_ROLES)
 
 
 def perms_ok():
@@ -2061,6 +2069,7 @@ def perms_ok():
         v2_perms.assert_write_roles_follow(WRITE_ROLES)
         v2_perms.assert_claim_roles(WRITE_ROLES)
         v2_perms.assert_insurance_roles(WRITE_ROLES)
+        v2_perms.assert_hazri_roles(WRITE_ROLES)
     except Exception:
         return False
     # The TABLE, not read_roles(): `components` also carries the mechanic's v1
@@ -2240,6 +2249,9 @@ _REPLAY_STAMPED = {
     "jobcards":   _SERVER_ONLY["jobcards"],
     "parts":      _SERVER_ONLY["parts"],
     "buses":      _SERVER_ONLY["buses"],
+    "hazri":      hazri_rules.REPLAY_STAMPED,
+    # The night a check belongs to and who sat on the bus then (crew-hazri-contract.md §8): a phone never had them.
+    "gatechecks": hazri_close.GATE_STAMPS,
 }
 
 
@@ -2732,7 +2744,16 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
     manager = actor["role"] in MANAGER_ROLES
 
     if store == "gatechecks":
-        return _guard_gatecheck(data, actor, old, manager, c)
+        reason = _guard_gatecheck(data, actor, old, manager, c)
+        if reason is None:
+            # The board is read only when it is stamped: at first receipt and on a change of status.
+            crew = (list(_store_rows(c, "drivers", photos=False).values())
+                    if c is not None and (not old or data.get("status") != old.get("status")) else ())
+            hazri_close.stamp_gate(data, old, crew, now_ms())
+        return reason
+
+    if store == "hazri":
+        return hazri_rules.guard_entry(rid, data, actor, old, _hazri_read(c), now_ms())
 
     if store == "rbalias":
         return _guard_rbalias(data, actor, old, c)
@@ -7247,7 +7268,8 @@ CHANGELOG_SKIP = frozenset({"usage"}) | frozenset(SERVER_INGEST_ONLY)
 # wrote it and when, and nothing stood there before. A hundred check-ins a day would bury the changes. A change or
 # removal of one is logged (a gate check's once it has been sent, see _cl_filling). And a login: the request that makes
 # it has its own line (_log_login), and the apps send its record besides.
-CHANGELOG_NO_ADD = frozenset({"attendance", "dutylog", "nightlist", "gatechecks", "ledger", "triplog", "users"})
+CHANGELOG_NO_ADD = frozenset({"attendance", "dutylog", "nightlist", "gatechecks", "ledger", "triplog", "users",
+                              "hazri"})         # a mark is a log already; a changed one writes its own line (push)
 CHANGELOG_DAYS = int(os.environ.get("CHANGELOG_DAYS", "365"))
 # Kept with no time limit, as the fills themselves are: a corrected figure can be questioned long afterwards.
 CHANGELOG_FOREVER = ("fuel", "def")
@@ -7268,6 +7290,7 @@ _CL_ABOUT = {
     "crewnotes": ("crewId",), "attendance": ("userId", "at"), "dutylog": ("crewName", "regNo"), "nightlist": ("date",),
     "triplog": ("busId", "day"), "ledger": ("partId",), "purchases": ("billNo", "supplier", "at"),
     "gatepasses": ("no", "unitName"), "audits": ("at",),
+    "hazri": ("crewId", "date"),
 }
 # Objects whose parts are looked at one by one: "Papers: changed" would not say that a licence's date was moved.
 _CL_OPEN = {"buses": ("docs",), "drivers": ("docs",), "gatechecks": ("items",), "nightlist": ("buses",)}
@@ -7608,6 +7631,234 @@ def _stale_refusal(store, rid, row, actor=None):
     return entry
 
 
+# ---- the crew hazri: the night's end, and the month (crew-hazri-contract.md §9, §10) -----------------------------
+# Production runs no process at 06:00, so a night is stored by the first request after it that needs it, and in push()
+# before any record is applied: a board change that arrives at 06:00:30 does not move the night that has ended.
+_hazri_memo = hazri_close.Memo()            # one for the container
+
+
+class _HazriSrc:
+    """hazri_close's `src` over the connection `over`. Its statements go past _PgConn.execute, which ends the whole
+    transaction when one fails: the caller's writes would go with it, where close_due's savepoint is to undo only
+    its own. `writing`: whether it is about to store nights, and so must take the writers' lock."""
+
+    def __init__(self, over, writing=True):
+        self.over, self.writing, self.rev = over, writing, 0
+
+    def execute(self, sql, params=()):
+        if isinstance(self.over, _PgConn):
+            return self.over._run(sql.replace("?", "%s"), params)
+        return self.over.execute(sql, params)
+
+    def first_night(self):
+        return _hazri_first(self)
+
+    def set_first_night(self, night):
+        self.execute("INSERT INTO sys(k,v) VALUES('hazriFirstNight',?) ON CONFLICT(k) DO NOTHING", (night,))
+        return self.first_night()
+
+    def last_stored(self):
+        # close_due asks this only when a night is to be written: the lock first, so that what is read under it
+        # includes whatever another container has just stored.
+        if self.writing:
+            self.rev = _base_rev(self)
+        top = self.execute("SELECT MAX(id) FROM records WHERE store='hazri' AND id LIKE ?", ("hn-%",)).fetchone()[0]
+        return top[3:] if top else None
+
+    def exists(self, night):
+        return bool(self.execute("SELECT 1 FROM records WHERE store='hazri' AND id=?", ("hn-" + night,)).fetchone())
+
+    def write(self, night, record):
+        self.rev = _upsert_record(self, "hazri", record["id"], record, record["storedAt"], self.rev)
+
+    def _list(self, store, where="", args=()):
+        return list(_store_rows(self, store, where, args, photos=False).values())
+
+    def crew(self):
+        return self._list("drivers")
+
+    def logins(self):
+        return {uid: role for uid, role in self.execute("SELECT id,role FROM users").fetchall()}
+
+    def buses(self):
+        return self._list("buses")
+
+    def nightlist(self, night):
+        return _store_row(self, "nightlist", "nl-" + night)
+
+    def checks(self, night):
+        # by the row's stamp, an hour to spare for a phone's clock; hazri_close keeps those of this night
+        return self._list("gatechecks", "updatedAt>=?", (hazri_rules.night_start(night) - 3600000,))
+
+    def entries(self, night):
+        return _hazri_entries(self, night)
+
+
+def _hazri_sound(e):
+    """Whether the rules can read a stored entry. The guard lets no other in; one edited by hand is left out, where
+    it would otherwise raise for every mark of its night and keep the night from being stored."""
+    over = e.get("over") or []
+    return (e.get("mark") in hazri_rules.MARKS + ("clear", None)
+            and all(isinstance(e.get(k), (str, type(None))) for k in ("crewId", "item"))
+            and isinstance(over, list) and all(isinstance(i, str) for i in over))
+
+
+def _hazri_entries(c, night):
+    rows = _store_rows(c, "hazri", "id LIKE ?", ("hz-%s-%%" % night,))
+    return [e for e in rows.values() if _hazri_sound(e)]
+
+
+def _hazri_first(c):
+    """The first night the hazri is kept for, or None until a request has set it."""
+    told = os.environ.get("HAZRI_FIRST_NIGHT", "").strip()
+    if hazri_rules.is_day(told):
+        return told
+    row = c.execute("SELECT v FROM sys WHERE k='hazriFirstNight'").fetchone()
+    return row[0] if row else None
+
+
+def _hazri_read(c):
+    """What hazri_rules.guard_entry asks of the store."""
+    def read(kind, key):
+        if kind == "night":
+            return _store_row(c, "hazri", "hn-" + key)
+        if kind == "month":
+            return _store_row(c, "hazri", "hm-" + key)
+        if kind == "entries":
+            return _hazri_entries(c, key)
+        if kind == "crew":
+            return _crew_by_id(c, key)
+        return _hazri_first(c)
+    return read
+
+
+def _hazri_due():
+    """Whether this container has anything to ask about: a comparison in memory, for every request after the first."""
+    now = now_ms()
+    due = hazri_rules.add_nights(hazri_rules.night_of(now), -1)
+    return now >= _hazri_memo.wait_until and not (_hazri_memo.done and _hazri_memo.done >= due)
+
+
+def _hazri_close(c):
+    """Store the nights that have ended, inside the transaction open on `c`, behind a savepoint. True when some were,
+    which took revs. It never raises for a night that cannot be stored: only the kind of error is logged, since a
+    database quotes the row in its message."""
+    if not _hazri_due():
+        return False
+    memo, before = _hazri_memo, _hazri_memo.done
+    src = _HazriSrc(c)
+    stored, failed = [], None
+    try:
+        src.execute("SAVEPOINT hazri")
+        stored, failed = hazri_close.close_due(src, now_ms(), memo)
+        if failed:
+            src.execute("ROLLBACK TO SAVEPOINT hazri")
+        src.execute("RELEASE SAVEPOINT hazri")
+    except Exception as e:
+        failed, memo.wait_until = type(e).__name__, now_ms() + 60000
+    if stored or failed:
+        # The caller's transaction may still roll back: remember only what a later read finds stored.
+        memo.done = before
+    if failed:
+        print("hazri: a night was not stored: %s" % failed)
+    return bool(stored) and not failed
+
+
+def _hazri_close_now():
+    """_hazri_close for a request with no transaction open. It costs the request nothing, its answer included."""
+    if not _hazri_due():
+        return
+    try:
+        with _lock:
+            c = db()
+            _hazri_close(c)
+            c.commit()
+            c.close()
+    except Exception as e:
+        print("hazri: a night was not stored: %s" % type(e).__name__)
+
+
+def _hazri_health():
+    try:
+        with _lock:
+            c = db()
+            out = hazri_close.health(_HazriSrc(c, writing=False), now_ms())
+            c.close()
+        return out
+    except Exception as e:
+        return {"ok": False, "error": type(e).__name__}
+
+
+def _hazri_month_rows(c, ym):
+    """(id, data, updatedAt, rev) of everything stored for a month, by the id alone: never through the send window."""
+    hn, hz, hm = hazri_month.month_ranges(ym)
+    return [(rid, d, u, rv) for rid, d, u, rv in (
+        (r[0], json.loads(r[1]), r[2], r[3]) for r in c.execute(
+            "SELECT id,data,updatedAt,rev FROM records WHERE store='hazri' AND (id LIKE ? OR id LIKE ? OR id=?) "
+            "ORDER BY id", (hn, hz, hm)).fetchall()) if not d.get("_deleted")]
+
+
+def hazri_month_read(ym):
+    """The answer of GET /hazri/month."""
+    if not hazri_month.is_month(ym):
+        return 400, {"error": "bad_month"}
+    with _lock:
+        c = db()
+        first = _hazri_first(c)
+        records = [{"store": "hazri", "id": rid, "data": d, "updatedAt": u, "rev": rv}
+                   for rid, d, u, rv in _hazri_month_rows(c, ym)]
+        c.close()
+    return 200, {"month": ym, "firstNight": first, "records": records, "serverTime": now_ms()}
+
+
+def hazri_close_month(ym, actor):
+    """The answer of POST /hazri/close: judged and written under the writers' lock, so a month is closed once."""
+    _hazri_close_now()
+    if not hazri_month.is_month(ym):
+        return 400, {"error": "bad_month"}
+    with _lock:
+        c = db()
+        rev = _base_rev(c)
+        nights, entries, existing = {}, {}, None
+        for rid, d, _u, _rv in _hazri_month_rows(c, ym):
+            if rid.startswith("hm-"):
+                existing = d
+            elif rid.startswith("hn-"):
+                nights[rid[3:]] = d
+            elif _hazri_sound(d):
+                entries.setdefault(rid[3:13], []).append(d)
+        now = now_ms()
+        code, body, record = hazri_month.close_month(ym, now, _hazri_first(c), nights, entries, existing, actor)
+        if code == 200:
+            if not body["already"]:
+                _upsert_record(c, "hazri", record["id"], record, now, rev)
+            u, rv = c.execute("SELECT updatedAt,rev FROM records WHERE store='hazri' AND id=?",
+                              (record["id"],)).fetchone()
+            body["record"] = {"store": "hazri", "id": record["id"], "data": record, "updatedAt": u, "rev": rv}
+        c.commit()
+        c.close()
+    return code, body
+
+
+def _hazri_change_line(c, lines, rid, data, actor):
+    """The log's line for a change to a night that has ended (hazri_rules §5 #14): the mark that stood, the new one
+    and the reason. Asked before the entry is stored, so that "before" is without it. The log costs nobody their
+    mark."""
+    if (not data.get("reason") or data.get("afterClose")
+            or data["receivedAt"] < hazri_rules.night_end(data["night"])):
+        return
+    try:
+        read, night, crew = _hazri_read(c), data["night"], data.get("crewId")
+        stored, was = read("night", night), None
+        if stored:
+            now = hazri_rules.settle(stored, read("entries", night), read("month", night[:7]), data["receivedAt"])
+            was = (now["people"].get(crew) or {}).get("mark")
+        lines.append(_log_line(actor, "hazri", rid, "change", {"crewId": crew, "date": night},
+                               {"mark": [was, data.get("mark")], "reason": [None, data["reason"]]}))
+    except Exception as e:
+        print("change log: no line for hazri/%s: %s" % (rid, type(e).__name__))
+
+
 def push(records, actor=None):
     """Apply pushed records. When `actor` (the authenticated user) is given, enforce
     the write matrix and stamp immutable server-truth provenance (_by/_byRole/_org)
@@ -7622,6 +7873,8 @@ def push(records, actor=None):
         c = db()
         _heard_again(c)
         rev = _base_rev(c)
+        if _hazri_close(c):          # before any record: the night that ended is stored as it stood
+            rev = _base_rev(c)
         applied = 0
         rejected = 0
         refused = []
@@ -7959,6 +8212,10 @@ def push(records, actor=None):
             # A driver took a report back, and a supervisor's phone that had not heard so has made a job card from it.
             answered = (store == "driverreports" and actor is not None and actor["role"] in MANAGER_ROLES
                         and _answered_all_the_same(data, existing, upd, row[0] or 0 if row is not None else 0))
+            # A gate check's four stamps are the server's: put back before anything below compares the two, so a
+            # phone that lacks them, or made its own up, neither is refused for it nor changes them.
+            if store == "gatechecks" and actor and isinstance(data, dict):
+                hazri_close.restore_gate_stamps(data, existing if isinstance(existing, dict) else None)
             # Idempotent replay, checked before every rule below.
             #
             # A phone that pushed successfully and lost the RESPONSE retries the
@@ -8225,6 +8482,8 @@ def push(records, actor=None):
                         and not (existing or {}).get("unsafe")):
                     unsafe.append(data)
                 _log_change(lines, store, rid, m["before"] if m else existing, data, actor)
+                if store == "hazri" and actor and row is None:
+                    _hazri_change_line(c, lines, rid, data, actor)
                 heard = (_hear(heard, actor["id"], said, upd, as_sent) if said
                          else _hear(heard, actor["id"], unsaid, upd, False) if unsaid and _HEARD_COL == "heard" else None)
                 rev = _upsert_record(c, store, rid, data, upd, rev, heard)
@@ -8303,6 +8562,8 @@ def backfill_contacts(records, actor):
     with _lock:
         c = db()
         rev = _base_rev(c)
+        if _hazri_close(c):          # this writes crew records: the night that ended is stored first
+            rev = _base_rev(c)
         for r in records or []:
             if not isinstance(r, dict):
                 continue
@@ -8500,6 +8761,9 @@ HISTORY_DAYS = {
     # it is compared with makes the comparison quietly wrong.
     "nightlist":  int(os.environ.get("NIGHTLIST_HISTORY_DAYS", "365")),
 }
+# The hazri's window is judged on the night in a record's id, not on when it was written, so it is not in HISTORY_DAYS:
+# hazri_rules.kept_sql in pull() and hazri_rules.kept in redact_for, one rule.
+HAZRI_HISTORY_DAYS = hazri_rules.history_days(os.environ.get("HAZRI_HISTORY_DAYS"))
 # And who has a screen for it at all. A driver's phone was downloading the
 # complete stock-movement ledger of the garage.
 # Kept as the record of WHY each window exists, but it no longer decides who may
@@ -8626,6 +8890,8 @@ def redact_for(actor, rec):
     # (`nightlist`) safe — it reaches nobody until it is named in the table.
     if not v2_perms.may_read(role, st):
         return None
+    if st == "hazri":
+        return rec if hazri_rules.kept(rec.get("id") or d.get("id") or "", now_ms(), HAZRI_HISTORY_DAYS) else None
     # The per-record ownership rule, as a backstop on the SQL predicate pull()
     # already applied, derived from the same map rather than restated.
     #
@@ -8776,6 +9042,7 @@ def pull(since, limit=None, actor=None, only=None, defer=None):
     would let the client advance its cursor past records it never received.
     """
     limit = limit or PULL_LIMIT
+    _hazri_close_now()          # before the page is read, so that it carries a night that has just ended
     # Leave out the stores this actor could never be sent anyway. Both queries below
     # must use the same filter, or completing a rev group would quietly readmit a
     # row the page had just excluded.
@@ -8857,14 +9124,20 @@ def pull(since, limit=None, actor=None, only=None, defer=None):
         if actor:
             gap += " AND (store<>'meta' OR id='garage'%s)" % (
                 " OR updatedAt>=%d" % (now_ms() - AWAY_SENT_MS) if actor.get("role") in MANAGER_ROLES else "")
-        plain_gap = gap              # without what reads a record's fields; see the fallback below
-        gap += "".join(own_sql)
+        # The hazri's older nights are left out by the query, not read and thrown away. It reads the id alone, so
+        # the fallback below keeps it.
+        window_sql, window_args = "", []
+        if ("hazri" in skip) == bool(only):          # `skip` is what is left out, or with `only` what is taken
+            frag, window_args = hazri_rules.kept_sql(now_ms(), HAZRI_HISTORY_DAYS)
+            window_sql = " AND " + frag
+        plain_gap = gap + window_sql  # without what reads a record's fields; see the fallback below
+        gap += "".join(own_sql) + window_sql
         # One list of bound values for the gap, in the order the placeholders
         # appear. `skip` stays the store-name list, because the two queries below
         # each splice it between their own parameters and a second meaning for
         # one name is how a placeholder count comes to disagree with its
         # arguments.
-        gap_args = list(skip) + own_params
+        gap_args = list(skip) + own_params + window_args
         # The bound is read BEFORE the page and the page is clamped to it. Read the
         # other way round -- which is how this was -- a record committed between the
         # two statements lands inside maxrev but outside the page, and since a page
@@ -8888,7 +9161,7 @@ def pull(since, limit=None, actor=None, only=None, defer=None):
             # error's kind is logged: Postgres quotes the row in its message.
             print("pull: own-rows filter failed (%s); page read without it, since=%d"
                   % (type(e).__name__, since))
-            rows, full = _pull_page(c, since, maxrev, limit, plain_gap, list(skip))
+            rows, full = _pull_page(c, since, maxrev, limit, plain_gap, list(skip) + window_args)
         c.close()
     recs = []
     mine = (actor or {}).get("id", "") + "/"
@@ -10935,6 +11208,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/favicon.ico" and self._serve_static("/icons/icon-192.png"):
             return
         if u.path in ("/", "/health"):
+            _hazri_close_now()                             # the cron's call: it is what stores a night by 06:02
             _gps_hydrate()                                 # accurate live count on serverless (fresh container)
             _turso_live = bool(_USE_TURSO and _TURSO_OK)   # actually connected, not just configured
             # `persistent` must mean "survives a redeploy", which disk-backed SQLite
@@ -11004,6 +11278,8 @@ class Handler(BaseHTTPRequestHandler):
                                      # reads only the status has already stayed green
                                      # through the outage it existed to catch.
                                      "permsOk": perms_ok(),
+                                     # Whether every ended night is stored, read from the records themselves.
+                                     "hazri": _hazri_health(),
                                      # Whether a claim can be mailed: a yes/no and the limit,
                                      # never the host, the user, an address or the password.
                                      "mailSet": claim_mail.mail_set(claim_mail.config()),
@@ -11023,6 +11299,17 @@ class Handler(BaseHTTPRequestHandler):
                 rows = c.execute("SELECT id,name,role FROM users ORDER BY role,name").fetchall()
                 c.close()
             return self._send(200, {"users": [{"id": r[0], "name": r[1], "role": r[2]} for r in rows]})
+        if u.path == "/hazri/month":
+            me = self._auth_user()
+            if not me:
+                return self._send(401, {"error": "unauthorized"})
+            if not v2_perms.may_hazri(me.get("role")):
+                return self._send(403, {"error": "forbidden"})
+            if self._rate_limited(me, "sync"):
+                return None
+            _hazri_close_now()
+            code, out = hazri_month_read((parse_qs(u.query).get("ym") or [""])[0])
+            return self._send(code, out, cache="no-store")
         if u.path == "/changelog":                   # who changed what: the owner's alone (saathi-next-changelog-ui.md)
             me = self._auth_user()
             if not me:
@@ -11508,6 +11795,17 @@ class Handler(BaseHTTPRequestHandler):
                 b = self._body()
             threading.Thread(target=_wa_handle, args=(b,), daemon=True).start()
             return self._send(200, {"ok": True})
+
+        if u.path == "/hazri/close":         # close a month of the crew hazri (the owner)
+            me = self._auth_user()
+            if not me:
+                return self._send(401, {"error": "unauthorized"})
+            if not v2_perms.may_close_hazri(me.get("role")):
+                return self._send(403, {"error": "forbidden"})
+            if self._rate_limited(me, "sync"):
+                return None
+            code, out = hazri_close_month(self._body().get("month"), me)
+            return self._send(code, out, cache="no-store")
 
         if u.path == "/auth/users":          # create staff (owner/supervisor only)
             me = self._auth_user()
