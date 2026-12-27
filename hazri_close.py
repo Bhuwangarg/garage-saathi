@@ -11,9 +11,15 @@ NO FUNCTION READS THE CLOCK. `now` is the server's and is always handed in.
     crew()  logins() -> {id: role}     buses()  nightlist(night) -> record or None
     checks(night)  entries(night)
 """
+import math
+
 import hazri_rules as R
 
 GATE_STAMPS = ("night", "receivedAt", "board", "boardAt")
+# A check that first arrives after the night its phone says it was started in has ended keeps that night when the start
+# is more than TRUST_MS and less than this before receipt. Twenty hours is the window Next used to take a check as
+# tonight's before the night was stamped; a phone a whole day behind is not believed.
+_HELD_CHECK_MS = 20 * 3600000
 _RETRY_MS = 60000
 _LATE_MS = 3600000
 # /health's cron runs every 2 minutes, so a night still missing after this long is not merely unasked for
@@ -32,11 +38,26 @@ def restore_gate_stamps(data, old):
             data.pop(k, None)
 
 
+def night_at_receipt(started, now):
+    """The night a check belongs to at its first receipt. The server's, unless the check sat on the phone: started in a
+    night that has since ended, more than ten minutes and less than twenty hours before it arrived. Then it keeps that
+    night, which was stored before the push applied it (contract §9), so the check can change no stored night; it only
+    stops being read as the next night's check. The phone's clock can only move a check back, never ahead: a start
+    more than 5 minutes ahead of the server is refused before this (the gate guard)."""
+    running = R.night_of(now)
+    if isinstance(started, bool) or not isinstance(started, (int, float)) or not math.isfinite(started):
+        return running
+    if R.TRUST_MS < now - started < _HELD_CHECK_MS and R.night_of(started) < running:
+        return R.night_of(started)
+    return running
+
+
 def stamp_gate(data, old, crew, now):
-    """After the guard accepted. `startedAt` is never read: it is the phone's clock."""
+    """After the guard accepted. The board and the receipt are the server's clock; `startedAt`, the phone's, is read
+    only to keep a check that sat on the phone in its own night (night_at_receipt)."""
     # A check from before this build stays without a night; build_night falls back to its startedAt.
     if not old:
-        data["night"], data["receivedAt"] = R.night_of(now), now
+        data["night"], data["receivedAt"] = night_at_receipt(data.get("startedAt"), now), now
     if not old or data.get("status") != old.get("status"):
         seats = R.seats_of(crew).get(str(data.get("busId")))
         data["board"] = seats or {"d1": None, "d2": None, "con": None, "over": []}

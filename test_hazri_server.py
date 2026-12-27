@@ -284,6 +284,19 @@ def stamps():
           not r["refused"] and got["status"] == "approved" and got["boardAt"] == NOW[0] and got["board"]["d2"] is None
           and got["night"] == NIGHT and got["receivedAt"] == ONE_AM and sent["board"]["d2"] == "d-bala", (r, got))
 
+    # Passed at 21:00, the phone went dark, and its first push lands at 07:00 the next morning.
+    nxt = R.add_nights(NIGHT, 1)
+    reset(EVENING, lists=(NIGHT, nxt))
+    NOW[0] = END + HOUR
+    r = send(SUP, "gatechecks", gate("g-late", "b1", "d-arun", "released", GOOD, startedAt=EVENING))
+    got = stored("gatechecks", "g-late") or {}
+    NOW[0] = R.night_end(nxt) + MIN
+    pull(OWNER)
+    bus = ((stored("hazri", "hn-" + nxt) or {}).get("buses") or {}).get("b1") or {}
+    check("5d a check that first lands after 06:00 keeps the night it was started in, and is not the next night's",
+          not r["refused"] and got.get("night") == NIGHT and got.get("receivedAt") == END + HOUR
+          and bus.get("counted") == "end" and bus.get("checks") == [], (r, got, bus))
+
 
 def before_write():
     print("\n6. the night is stored before the write that moves the board")

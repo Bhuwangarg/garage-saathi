@@ -3,7 +3,8 @@
 
 crew-hazri-contract.md §2 (the first night), §8 and §9. What this file holds, each because getting it wrong is silent:
 
-  * A gate check's night and board are the server's. A phone's clock or a forged stamp never decides them.
+  * A gate check's board and receipt are the server's, and so is its night, but for a check that sat on the phone
+    after the night it was started in had ended: that one keeps its own night. A forged stamp never decides any.
   * A stored night is written once, from the entries that had reached the server by its end.
   * A failure costs no request and is tried again, and /health says so from what is stored.
 
@@ -104,6 +105,18 @@ for label, started in (("on time", ONE_AM), ("4 minutes fast", ONE_AM + 4 * MIN)
 data = {"busId": "b9", "status": "open"}
 C.stamp_gate(data, None, CREW, ONE_AM)
 eq("1. a bus with nobody on it has empty seats", data["board"], EMPTY)
+# A check that sat on the phone (it went dark after the selfie): the night it was started in has ended by the time it
+# arrives, and it is not the next night's check. Its board is still read at the server's time.
+NINE_PM, SEVEN_AM = ONE_AM - 4 * HOUR, END + HOUR          # 26 Dec 21:00 IST, 27 Dec 07:00 IST
+for label, started, now, want in (
+        ("started 21:00, first received 07:00: the night it was started in", NINE_PM, SEVEN_AM, D),
+        ("4 minutes slow, 2 minutes after 06:00: the server's night", END - 2 * MIN, END + 2 * MIN, R.add_nights(D, 1)),
+        ("a whole day behind at 07:00: the server's night", SEVEN_AM - 24 * HOUR, SEVEN_AM, R.add_nights(D, 1)),
+        ("received 21 hours after it was started: the server's night", NINE_PM, NINE_PM + 21 * HOUR,
+         R.add_nights(D, 1))):
+    data = {"busId": "b1", "status": "released", "startedAt": started}
+    C.stamp_gate(data, None, CREW, now)
+    eq("1. " + label, [data.get(k) for k in C.GATE_STAMPS], [want, now, BOARD, now])
 
 # ---- 2. later writes ----
 old = {"busId": "b1", "status": "open"}
