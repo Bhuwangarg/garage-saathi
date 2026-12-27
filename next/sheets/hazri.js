@@ -30,7 +30,8 @@ var NextHazri = (function (root) {
   function cmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
   function byStr(a, b) { return cmp(String(a), String(b)); }
   function byId(a, b) { return byStr(a.id, b.id); }
-  function keys(o) { return Object.keys(o).sort(byStr); }
+  // Object.keys gives strings, and the default order of strings is byStr's: the same order, without a call per comparison
+  function keys(o) { return Object.keys(o).sort(); }
   function mapById(rows) { var o = Object.create(null); arr(rows).forEach(function (r) { if (r && r.id != null) o[r.id] = r; }); return o; }
 
   /* ===== the rules: hazri_rules.py, the same JSON in and out ================================================ */
@@ -39,6 +40,9 @@ var NextHazri = (function (root) {
   function nightOf(ms) { return iso(Math.floor((ms - NIGHT_UTC) / DAY) * DAY); }
   function nightStart(date) { return Date.parse(date + 'T00:00:00Z') + NIGHT_UTC; }
   function addNights(date, n) { return iso(Date.parse(date + 'T00:00:00Z') + n * DAY); }
+  // the night after: asked for each night of Leave in a month, and the same answer every time
+  var dayAfter = Object.create(null);
+  function nextNight(date) { return dayAfter[date] !== undefined ? dayAfter[date] : (dayAfter[date] = addNights(date, 1)); }
 
   /* v2/seats.js with ids for records (contract §6 rule 2). Its own copy, because the server has its own and the
      vectors run all three. */
@@ -105,8 +109,11 @@ var NextHazri = (function (root) {
   }
   function differ(top) { return top.some(function (x) { return says(x) !== says(top[0]); }); }
   function count(people) {
-    var c = { duty: 0, off: 0, leave: 0, absent: 0 };
-    Object.keys(people).forEach(function (k) { if (has(c, people[k].mark)) c[people[k].mark]++; });
+    var c = { duty: 0, off: 0, leave: 0, absent: 0 }, ks = Object.keys(people), i, m;
+    for (i = 0; i < ks.length; i++) {
+      m = people[ks[i]].mark;
+      if (m === 'duty' || m === 'off' || m === 'leave' || m === 'absent') c[m]++;
+    }
     return c;
   }
 
@@ -329,21 +336,34 @@ var NextHazri = (function (root) {
     var read = Object.create(null);
     arr(stored.entries).forEach(function (id) { read[id] = true; });
     var post = mine.filter(function (e) { return !read[e.id]; });
+    /* Each person's hand marks from after, in post's order, gathered once: a month settles 164 people a night for 31
+       nights, and nearly all of them have none. A crew id is a string; any other never matched a person's key. */
+    var hand = Object.create(null);
+    post.forEach(function (e) {
+      if (typeof e.crewId !== 'string' || e.late || e.afterClose || e.mark === null || e.mark === undefined || !(e.reason || e.item)) return;
+      (hand[e.crewId] || (hand[e.crewId] = [])).push(e);
+    });
 
-    var was = stored.people || {}, people = {}, derived = [];
+    // counted as each is settled: count(people) again would walk all 164 a second time
+    var was = stored.people || {}, people = {}, derived = [], counts = { duty: 0, off: 0, leave: 0, absent: 0 };
+    function tally(m) { if (m === 'duty' || m === 'off' || m === 'leave' || m === 'absent') counts[m]++; }
     keys(was).forEach(function (c) {
-      var top = heads(post.filter(function (e) {
-        return e.crewId === c && !e.late && !e.afterClose && e.mark !== null && e.mark !== undefined && !!(e.reason || e.item);
-      }));
-      if (!top.length) {
-        var p0 = {};
-        ['mark', 'busId', 'seat', 'rests', 'entryId'].forEach(function (k) { if (has(was[c], k)) p0[k] = was[c][k]; });
+      var after = hand[c], top = after ? heads(after) : null;
+      if (!top || !top.length) {
+        var w0 = was[c], p0 = {};
+        if (has(w0, 'mark')) p0.mark = w0.mark;
+        if (has(w0, 'busId')) p0.busId = w0.busId;
+        if (has(w0, 'seat')) p0.seat = w0.seat;
+        if (has(w0, 'rests')) p0.rests = w0.rests;
+        if (has(w0, 'entryId')) p0.entryId = w0.entryId;
         people[c] = p0;
+        tally(p0.mark);
         return;
       }
       var e = top[0], p = { mark: e.mark, rests: 'mark', entryId: e.id };
       if (e.mark === 'duty') { p.busId = nul(e.busId); p.seat = nul(e.seat); }
       people[c] = p;
+      tally(p.mark);
       if (differ(top)) {
         derived.push({ id: 'marks:' + c + ':' + e.id, kind: 'marks', crewId: c,
           ref: { entries: top.map(function (x) { return x.id; }) }, answers: twoHeads(c, top), derived: true });
@@ -373,7 +393,7 @@ var NextHazri = (function (root) {
       people: people, items: items,
       open: items.filter(function (i) { return i.settled === null && !i.afterClose; }).length,
       afterClose: items.filter(function (i) { return i.afterClose && i.settled === null; }).map(function (i) { return i.ref.entryId; }),
-      counts: count(people)
+      counts: counts
     };
   }
 
@@ -423,11 +443,36 @@ var NextHazri = (function (root) {
     return x;
   }
 
+  /* What the readers work out from the stores, kept while none of it can have changed: each night as the models read it
+     and each proposal, filled in as they are asked for. A month draw, the person's month opened from it, the Inbox and a
+     night stepped back to read the same nights again; a year of them is settled once per change, not once per draw.
+
+     It is the same rows when every store is the same array of the same length (an array is replaced when its store is
+     read again, v2/cache.js load(); a mark made here is pushed onto it, intoRows), the same months held, the same night
+     tonight, and the same rule functions. Nothing else in a night's model can change: the rules read no clock (`at`
+     only once a night has ended, and then it is the night's end), so `now` counts only as which night tonight is.
+     And the records of that night are as they were: see `stamp`. */
+  var shared = null;
+  function sharedFor(c, x, tonight) {
+    var s = shared, i;
+    if (s && s.x === x && s.tonight === tonight && s.propose === api.propose && s.rulesPropose === api.rules.propose &&
+        s.settle === api.rules.settle) {
+      for (i = 0; i < STORES.length; i++) if (s.stores[i] !== c[STORES[i]] || s.lengths[i] !== arr(c[STORES[i]]).length) break;
+      if (i === STORES.length) return s;
+    }
+    s = { x: x, tonight: tonight, propose: api.propose, rulesPropose: api.rules.propose, settle: api.rules.settle,
+      stores: STORES.map(function (n) { return c[n]; }), lengths: STORES.map(function (n) { return arr(c[n]).length; }),
+      drivers: mapById(c.drivers), buses: mapById(c.buses), nights: Object.create(null), proposals: Object.create(null),
+      months: Object.create(null) };
+    shared = s;
+    return s;
+  }
+
   function world(cache, now) {
-    var c = cache || {};
-    var w = { cache: c, now: now, x: hazriIndex(c.hazri), tonight: nightOf(now),
-      loading: !STORES.every(function (s) { return Array.isArray(c[s]); }),
-      drivers: mapById(c.drivers), buses: mapById(c.buses) };
+    var c = cache || {}, x = hazriIndex(c.hazri), tonight = nightOf(now), s = sharedFor(c, x, tonight);
+    var w = { cache: c, now: now, x: x, tonight: tonight, s: s,
+      loading: !STORES.every(function (n) { return Array.isArray(c[n]); }),
+      drivers: s.drivers, buses: s.buses };
     /* The first night. The server says it with a fetched month. Failing that it is the earliest night held, but only
        where that is clearly inside what the server sends: a phone's oldest night is otherwise just its oldest. */
     var x = w.x, seen = w.tonight;
@@ -464,12 +509,48 @@ var NextHazri = (function (root) {
     });
   }
 
+  /* A night's own records, each with its own values and the length of each list among them, to tell whether one was
+     changed where it stands rather than replaced (the month's browser check C5 takes the items out of a stored night in
+     the page's rows). One level deep. A record of a whole store (a driver, a bus) is not stamped: it is replaced, never
+     changed where it stands (v2/cache.js sig()), and the array it is in is compared above. */
+  var END = {};
+  function stamp(recs) {
+    var out = [], i, k, r, v;
+    for (i = 0; i < recs.length; i++) {
+      r = recs[i];
+      out.push(r);
+      if (!r || typeof r !== 'object') continue;
+      for (k in r) {
+        if (!has(r, k)) continue;
+        v = r[k];
+        out.push(k, v, Array.isArray(v) ? v.length : -1);
+      }
+      out.push(END);
+    }
+    return out;
+  }
+  function unchanged(was, recs) {
+    var now = stamp(recs), i;
+    if (now.length !== was.length) return false;
+    for (i = 0; i < now.length; i++) if (now[i] !== was[i]) return false;
+    return true;
+  }
+  /* what one night is read from: the stored night, its month's close and its entries; or, until it is stored, its
+     entries, its list and its gate checks */
+  function recordsOf(w, date) {
+    var hn = w.x.hn[date] || null, entries = w.x.hz[date] || [];
+    if (hn) return [hn, w.x.hm[date.slice(0, 7)] || null].concat(entries);
+    return [listFor(w.cache, date)].concat(entries, checksFor(w.cache, date));
+  }
+
   /* One night as the models read it: the stored night with what came after, or until that arrives the proposal. With
      `only`, the same for one person, so a person's month does not work out everybody's. */
   function nightData(w, date, only) {
+    var whole = only === undefined, had = whole ? w.s.nights[date] : undefined;
+    if (had !== undefined && unchanged(had.stamp, recordsOf(w, date))) return had;
     var hn = w.x.hn[date] || null, ended = !!hn || w.now >= endOf(date);
     var all = w.x.hz[date] || [];
-    var src = hn || api.propose(w.cache, date, w.now);
+    var src = hn || proposalOf(w, date);
     var people = src.people || {}, items = arr(src.items), entries = all;
     if (only !== undefined) {
       var sp = has(people, only) ? people[only] : null, p1 = {};
@@ -485,35 +566,67 @@ var NextHazri = (function (root) {
     var open = arr(res.items).filter(function (i) { return i.settled === null && !i.afterClose; });
     var openIds = Object.create(null), mineOpen = Object.create(null);
     open.forEach(function (i) { openIds[i.id] = true; if (i.crewId) mineOpen[i.crewId] = i.id; });
-    var itemOf = Object.create(null);
-    Object.keys(res.people).forEach(function (c) {
-      var from = src.people && src.people[c];
-      var id = mineOpen[c] || (from && from.item && openIds[from.item] ? from.item : null);
-      if (id) itemOf[c] = id;
-    });
-    return { date: date, hn: hn, src: src, res: res, ended: ended, endsAt: endOf(date), open: open, itemOf: itemOf, entries: all };
+    var data = { date: date, hn: hn, src: src, res: res, ended: ended, endsAt: endOf(date), open: open, openIds: openIds, mineOpen: mineOpen,
+      entries: all };
+    if (whole) { data.stamp = stamp(recordsOf(w, date)); w.s.nights[date] = data; }
+    return data;
   }
+  function proposalOf(w, date) {
+    var had = w.s.proposals[date];
+    if (had !== undefined && unchanged(had.stamp, recordsOf(w, date))) return had.p;
+    var p = api.propose(w.cache, date, w.now);
+    w.s.proposals[date] = { p: p, stamp: stamp(recordsOf(w, date)) };
+    return p;
+  }
+  /* The open item each person's mark on that night waits on: worked out the first time it is asked, and kept with the
+     night, so a month drawn again reads it and does not work it out again. */
+  function itemOf(data, c) { return data.open.length ? waitsOf(data)[c] || null : null; }
+  function waitsOf(data) {
+    var m = data.waits;
+    if (m) return m;
+    m = data.waits = Object.create(null);
+    who(data).forEach(function (k) {
+      var from = data.src.people && data.src.people[k];
+      var id = data.mineOpen[k] || (from && from.item && data.openIds[from.item] ? from.item : null);
+      if (id) m[k] = id;
+    });
+    return m;
+  }
+  // the people of a night's model, kept with it for the same reason
+  function who(data) { return data.who || (data.who = Object.keys(data.res.people)); }
 
   /* ===== the night ========================================================================================== */
 
   function locale() { return root.W && root.W.lang() === 'hi' ? 'hi-IN' : 'en-IN'; }
+  /* A name is the same every time it is asked in the same language, and the browser is slow to give one (1 to 2 ms a
+     month model on Chrome 109 at 6x, the profile of 27 Dec): each is worked out once. */
+  var dateNames = Object.create(null);
+  function once(key, make) { return dateNames[key] !== undefined ? dateNames[key] : (dateNames[key] = make()); }
   // Tonight's dateLine, word for word
   function nightName(date) {
-    var d = new Date(date + 'T12:00:00Z'), loc = locale();
-    try {
-      return d.toLocaleDateString(loc, { weekday: 'long', timeZone: 'UTC' }) + ', ' + d.getUTCDate() + ' ' + d.toLocaleDateString(loc, { month: 'long', timeZone: 'UTC' });
-    } catch (e) { return date; }
+    var loc = locale();
+    return once('n|' + loc + '|' + date, function () {
+      var d = new Date(date + 'T12:00:00Z');
+      try {
+        return d.toLocaleDateString(loc, { weekday: 'long', timeZone: 'UTC' }) + ', ' + d.getUTCDate() + ' ' + d.toLocaleDateString(loc, { month: 'long', timeZone: 'UTC' });
+      } catch (e) { return date; }
+    });
   }
   function monthName(ym) {
-    try { return new Date(ym + '-15T12:00:00Z').toLocaleDateString(locale(), { month: 'long', year: 'numeric', timeZone: 'UTC' }); } catch (e) { return ym; }
+    var loc = locale();
+    return once('m|' + loc + '|' + ym, function () {
+      try { return new Date(ym + '-15T12:00:00Z').toLocaleDateString(loc, { month: 'long', year: 'numeric', timeZone: 'UTC' }); } catch (e) { return ym; }
+    });
   }
 
   function roleOf(d) { return d && d.crewRole === 'conductor' ? 'conductor' : 'driver'; }
   function nameOf(w, c) { var d = w.drivers[c]; return d && d.name ? String(d.name) : ''; }
   function regOf(w, data, busId) {
     if (!busId) return '';
-    var b = w.buses[busId], s = data && data.src.buses && data.src.buses[busId];
-    return (b && b.regNo) || (s && s.reg) || '';
+    var b = w.buses[busId];
+    if (b && b.regNo) return b.regNo;
+    var s = data && data.src.buses && data.src.buses[busId];
+    return (s && s.reg) || '';
   }
   function byNameThenId(a, b) { return cmp(a.name.toLowerCase(), b.name.toLowerCase()) || byStr(a.crewId, b.crewId); }
   function seatName(seat) { return SEATED.indexOf(seat) >= 0 ? seat : null; }
@@ -614,9 +727,10 @@ var NextHazri = (function (root) {
 
   /* His latest consecutive night of hand Leave from `date`, or null when it is that night only. */
   function leaveUntil(w, crewId, date) {
-    var last = date, i;
+    var last = date, next = date, i;
     for (i = 1; i <= MAX_AHEAD; i++) {
-      var next = addNights(date, i), top = handHeads(w.x, crewId, next);
+      next = nextNight(next);
+      var top = handHeads(w.x, crewId, next);
       if (!top.length || top[0].mark !== 'leave') break;
       last = next;
     }
@@ -626,7 +740,7 @@ var NextHazri = (function (root) {
   function mine(x, crewId, date) {
     return (x.hz[date] || []).filter(function (e) { return e.crewId === crewId && !e.afterClose; });
   }
-  function handHeads(x, crewId, date) { return heads(mine(x, crewId, date)); }
+  function handHeads(x, crewId, date) { return x.hz[date] ? heads(mine(x, crewId, date)) : []; }
 
   function unsentIds() {
     var S = root.Sync, ids = null, o = Object.create(null);
@@ -651,7 +765,7 @@ var NextHazri = (function (root) {
       seat: duty ? seatName(p.seat) : null,
       rests: { by: by, at: at, who: by === 'mark' && e ? byName(e) : null },
       until: p.mark === 'leave' ? leaveUntil(w, c, data.date) : null,
-      item: data.itemOf[c] || null,
+      item: itemOf(data, c) || null,
       unsent: data.entries.some(function (x) { return x.crewId === c && waiting[x.id]; }),
       gate: gatePhoto(w, data, busId)
     };
@@ -709,10 +823,17 @@ var NextHazri = (function (root) {
 
   /* ===== the month ========================================================================================== */
 
+  // the nights of a month, the same every time: kept, and read, never changed
+  var monthNights = Object.create(null);
   function nightsOf(ym) {
+    if (monthNights[ym] !== undefined) return monthNights[ym];
     var out = [], d = ym + '-01';
-    while (d.slice(0, 7) === ym) { out.push(d); d = addNights(d, 1); }
-    return out;
+    while (d.slice(0, 7) === ym) { out.push(d); d = nextNight(d); }
+    return (monthNights[ym] = out);
+  }
+  function addTo(t, m) {
+    if (m === 'duty') t.duty++; else if (m === 'off') t.off++; else if (m === 'leave') t.leave++; else if (m === 'absent') t.absent++;
+    else t[m]++;
   }
 
   /* month() and personMonth() are one body: `only` keeps each night's work to one person. */
@@ -730,15 +851,25 @@ var NextHazri = (function (root) {
 
     var nights = dates.map(function (date) {
       if ((date < w.first && !w.x.hn[date]) || date > w.tonight) return null;
-      var data = nightData(w, date, only);
-      if (data.res.open) out.open.push({ date: date, n: data.res.open });
-      out.late = out.late.concat(lateOf(w, data));
-      return data;
+      return nightData(w, date, only);
     });
-    var ids = Object.create(null);
-    nights.forEach(function (data) { if (data) Object.keys(data.res.people).forEach(function (c) { ids[c] = true; }); });
+    /* who is on any of them: kept with the month while it is the same nights */
+    var whole = only === undefined, got = whole ? w.s.months[ym] : undefined, i;
+    for (i = 0; got && i < nights.length; i++) if (got.nights[i] !== nights[i]) got = undefined;
+    if (got === undefined) {
+      var ids = Object.create(null);
+      nights.forEach(function (data) { if (data) who(data).forEach(function (c) { ids[c] = true; }); });
+      got = { nights: nights, ids: keys(ids) };
+      if (whole) w.s.months[ym] = got;
+    }
+    var waits = nights.map(function (data) {
+      if (!data) return null;
+      if (data.res.open) out.open.push({ date: data.date, n: data.res.open });
+      out.late = out.late.concat(lateOf(w, data));
+      return data.open.length ? waitsOf(data) : null;
+    });
 
-    out.people = keys(ids).map(function (c) {
+    out.people = got.ids.map(function (c) {
       var d = w.drivers[c] || null;
       var row = {
         crewId: c, name: nameOf(w, c), role: roleOf(d), rec: d,
@@ -752,16 +883,15 @@ var NextHazri = (function (root) {
         var p = data && data.res.people[c];
         /* Tonight has not ended: drawn as still to come, with its proposal beside it in `mark` and in the totals. */
         if (date === w.tonight && !(data && data.ended)) cell.s = 'future';
-        if (!p) return cell;
-        if (cell.s === 'future') cell.mark = p.mark; else cell.s = p.mark;
-        cell.open = !!data.itemOf[c];
+        if (!p) { if (cell.s === 'nr') out.nr = true; return cell; }
+        if (cell.s === 'future') cell.mark = p.mark; else if ((cell.s = p.mark) === 'nr') out.nr = true;
+        cell.open = !!(waits[i] && waits[i][c]);
         if (p.mark === 'duty') { cell.reg = regOf(w, data, p.busId); cell.seat = seatName(p.seat); }
         if (p.mark === 'leave') { var u = leaveUntil(w, c, date); if (u) cell.until = u; }
-        row.totals[p.mark]++;
-        out.totals[p.mark]++;
+        addTo(row.totals, p.mark);
+        addTo(out.totals, p.mark);
         return cell;
       });
-      if (row.nights.some(function (x) { return x.s === 'nr'; })) out.nr = true;
       return row;
     }).sort(byNameThenId);
     return out;
@@ -769,9 +899,52 @@ var NextHazri = (function (root) {
 
   function month(cache, ym, now) { return monthData(world(cache, now), ym); }
 
-  function personMonth(cache, crewId, ym, now) {
-    var w = world(cache, now), m = monthData(w, ym, crewId);
-    if (m.people.length) return m.people[0];
+  /* With `month`, an object, it is also told what month() says of the month itself (its nights, state, first month and
+     close), from the same reading: a person's month sheet needs those, and month() builds every row of the month to say
+     them (7 to 10 ms of B3's draw at 6x, the profile of 27 Dec). */
+  var MONTH_FACTS = ['ym', 'name', 'n', 'state', 'first', 'current', 'ended', 'closed'];
+  /* A person's month is asked for again with nothing it is read from changed: the person sheet's duty nights row, then
+     his month opened from it, each time either is drawn again, and Send (1.6 to 3.6 ms at 6x, B8's and B3's profiles of
+     27 Dec, round 2). So it is kept with the shared reading (sharedFor: the same stores, months held, night tonight and
+     rules), as a night is, and used again while every record it was read from is as it was (stamp): each night of the
+     month it reads, the month's close, and the hand marks of the nights after the last of them, which a run of Leave is
+     read on through (leaveUntil, up to MAX_AHEAD nights). What is handed out is a copy each time. */
+  function personRecords(w, ym) {
+    var dates = nightsOf(ym), recs = [w.x.hm[ym] || null], last = null, d, i;
+    function add(list) { for (var j = 0; j < list.length; j++) recs.push(list[j]); }
+    for (i = 0; i < dates.length; i++) {
+      d = dates[i];
+      if ((d < w.first && !w.x.hn[d]) || d > w.tonight) continue;
+      add(recordsOf(w, d));
+      last = d;
+    }
+    for (i = 0, d = last; last !== null && i < MAX_AHEAD; i++) {
+      d = nextNight(d);
+      if (w.x.hz[d]) add(w.x.hz[d]);
+    }
+    return recs;
+  }
+  function copied(o) {
+    if (!o || typeof o !== 'object') return o;
+    var c = {}, k;
+    for (k in o) if (has(o, k)) c[k] = o[k];
+    return c;
+  }
+  function personMonth(cache, crewId, ym, now, month) {
+    var w = world(cache, now), saved = w.s.persons || (w.s.persons = Object.create(null)), key = crewId + '|' + ym;
+    var recs = personRecords(w, ym), had = saved[key], m, i;
+    if (had !== undefined && unchanged(had.stamp, recs)) m = had.m;
+    else { m = monthData(w, ym, crewId); saved[key] = { m: m, stamp: stamp(recs) }; }
+    if (month && typeof month === 'object') {
+      for (i = 0; i < MONTH_FACTS.length; i++) month[MONTH_FACTS[i]] = copied(m[MONTH_FACTS[i]]);
+      month.name = monthName(ym);                // in the language it is now
+    }
+    if (m.people.length) {
+      var row = copied(m.people[0]);
+      row.nights = row.nights.map(copied);
+      row.totals = copied(row.totals);
+      return row;
+    }
     var d = w.drivers[crewId] || null;
     return { crewId: crewId, name: nameOf(w, crewId), role: roleOf(d), rec: d, reg: '', leftOn: null, nights: [],
       totals: { duty: 0, off: 0, leave: 0, absent: 0 } };

@@ -367,6 +367,114 @@ test('one function: and through NextHazri.rules.settle, ended nights and tonight
   same(now.open, { total: 0, nights: [] });
 });
 
+/* ===== what the model keeps between calls ==================================================================== */
+
+/* hazri.js keeps each night as the models read it, and each month's nights, for as long as nothing they were read from
+ * can have changed (the speed work of 27 Dec: a month of 164 people was settled again at every draw). Each part of what
+ * says "changed" is made to happen here on rows the model has already read, and read back at once. */
+test('what is kept is dropped as soon as what it was read from changes: a mark written here, a store pushed onto or read again, the night turning, the rules replaced', async () => {
+  const c = fleet(), YM = '2026-12', i = 25;
+  const cell = (m, id) => m.people.filter((p) => p.crewId === id)[0].nights[i];
+  const read = (now) => ({ night: H.night(c, D, now || EVENING), month: H.month(c, YM, now || EVENING),
+    his: H.personMonth(c, 'a', YM, now || EVENING), open: H.open(c, now || EVENING) });
+  let r = read();
+  same([person(r.night, 'a').mark, cell(r.month, 'a').mark, cell(r.month, 'a').open, r.his.nights[i].mark, r.open.total], ['duty', 'duty', false, 'duty', 0]);
+  read();
+
+  /* a mark made on this phone: pushed onto the same rows array, and read before anything reads the store again */
+  await H.write(ctxFor(c), { crewId: 'a', date: D, mark: 'absent', via: 'seat' });
+  r = read();
+  same([person(r.night, 'a').mark, kinds(r.night), cell(r.month, 'a').mark, cell(r.month, 'a').open, r.month.open, r.his.nights[i].mark, r.his.nights[i].open, r.open.total],
+    ['absent', ['seated'], 'absent', true, [{ date: D, n: 1 }], 'absent', true, 1], 'the mark written here');
+
+  /* another store pushed onto in place: a gate check on b2 with Sur on its board */
+  c.gatechecks.push(check('g1', 'b2', 'released', { d1: 's' }, 21));
+  r = read();
+  same([person(r.night, 's').mark, person(r.night, 's').rests.by, person(r.night, 'd').mark, cell(r.month, 's').mark], ['duty', 'gate', 'off', 'duty'], 'the gate check');
+
+  /* a store read again: a new array as long as the last, one record in it changed (Bala has left) */
+  c.drivers = c.drivers.map((x) => (x.id === 'b' ? Object.assign({}, x, { status: 'left' }) : x));
+  r = read();
+  assert.ok(!person(r.night, 'b') && !r.month.people.some((p) => p.crewId === 'b'), 'Bala has left');
+  /* and one pushed onto the same array */
+  c.drivers.push(crew('n', 'Test Nand'));
+  r = read();
+  assert.ok(r.month.people.some((p) => p.crewId === 'n'), 'the new driver is in the month');
+  assert.strictEqual(person(r.night, 'n').mark, 'off');
+
+  /* the same rows the next morning: a night whose list was never set asks for it once it has ended */
+  const u = fleet({ nightlist: [], hazri: [mark('s', 'off', 19)] });
+  same(kinds(H.night(u, D, EVENING)), []);
+  H.month(u, YM, EVENING); H.open(u, EVENING);
+  same(kinds(H.night(u, D, MORNING)), ['unset'], 'the night turned');
+  same(H.open(u, MORNING).nights.map((n) => [n.date, n.n]), [[D, 1]]);
+  /* and has ended, and waits for its stored record */
+  r = read(MORNING);
+  same([r.night.ended, r.night.wait, cell(r.month, 'a').s, cell(r.month, 'a').mark], [true, true, 'absent', undefined], 'the night turned');
+  /* and the stored record arriving */
+  c.hazri.push(stored(c, D, c.hazri.filter((e) => e.night === D)));
+  r = read(MORNING);
+  same([r.night.stored, r.night.wait, person(r.night, 'a').mark], [true, false, 'absent'], 'the stored night');
+
+  /* the rules replaced on the same rows (the "one function" checks stub them) */
+  const keep = H.propose;
+  H.propose = (cache) => ({ people: allAbsent(cache.drivers.reduce((o, d) => { o[d.id] = d; return o; }, {})), items: [], buses: {}, list: [], listSet: true,
+    busCounts: { noGate: 0, emptySeat: 0 } });
+  let stubbed;
+  try { stubbed = H.night(c, NEXT_D, MORNING); } finally { H.propose = keep; }
+  assert.ok(stubbed.people.every((p) => p.mark === 'absent'), 'the replaced propose was read');
+  assert.ok(H.night(c, NEXT_D, MORNING).people.some((p) => p.mark === 'duty'), 'and the real one again');
+});
+
+/* The month's browser check C5 takes the items out of a stored night in the page's own rows, and puts them back. */
+test('a night\'s record changed where it stands, not replaced, is read again at once: a stored night\'s items, an entry\'s mark', () => {
+  const c = week(), rec = c.hazri.filter((r) => r.id === 'hn-2026-12-25')[0];
+  const sur = (m) => m.people.filter((p) => p.crewId === 's')[0].nights[25];
+  let m = H.month(c, '2026-12', EVENING);
+  same([m.open, H.open(c, EVENING).total, H.night(c, '2026-12-25', EVENING).items.length, sur(m).mark], [[{ date: '2026-12-25', n: 1 }], 1, 1, 'leave']);
+  const items = rec.items;
+  rec.items = [];
+  m = H.month(c, '2026-12', EVENING);
+  same([m.open, H.open(c, EVENING).total, H.night(c, '2026-12-25', EVENING).items.length], [[], 0, 0], 'the items taken out');
+  rec.items = items;
+  m = H.month(c, '2026-12', EVENING);
+  same([m.open, H.open(c, EVENING).total, H.night(c, '2026-12-25', EVENING).items.length], [[{ date: '2026-12-25', n: 1 }], 1, 1], 'and put back');
+  /* somebody on a stored night who is on no other: a row of his own in the month */
+  const first = c.hazri.filter((r) => r.id === 'hn-2026-12-24')[0];
+  first.people = Object.assign({ z: { mark: 'off', rests: 'none' } }, first.people);
+  m = H.month(c, '2026-12', EVENING);
+  same(m.people.filter((p) => p.crewId === 'z').map((p) => [p.nights[23].s, p.totals.off]), [['off', 1]], 'a person added to a stored night');
+  /* tonight's hand mark for Sur, changed in its own record */
+  const e = c.hazri.filter((r) => String(r.id).indexOf('hz-') === 0 && r.night === D && r.crewId === 's')[0];
+  e.mark = 'absent';
+  same([sur(H.month(c, '2026-12', EVENING)).mark, person(H.night(c, D, EVENING), 's').mark, H.personMonth(c, 's', '2026-12', EVENING).nights[25].mark],
+    ['absent', 'absent', 'absent'], 'the entry changed');
+});
+
+test('a night\'s and a month\'s names, kept once worked out, follow a change of language', () => {
+  const c = week();
+  W.setLang('en');
+  try {
+    assert.strictEqual(H.month(c, '2026-12', EVENING).name, 'December 2026');
+    assert.strictEqual(H.night(c, D, EVENING).name, 'Saturday, 26 December');
+    W.setLang('hi');
+    assert.ok(/[\u0900-\u097F]/.test(H.month(c, '2026-12', EVENING).name), 'the month in Hindi');
+    assert.ok(/[\u0900-\u097F]/.test(H.night(c, D, EVENING).name), 'the night in Hindi');
+    W.setLang('en');
+    assert.strictEqual(H.month(c, '2026-12', EVENING).name, 'December 2026');
+  } finally { W.setLang('en'); }
+});
+
+test('a model handed out is the caller\'s own: changing it changes nothing kept', () => {
+  const c = week(), first = H.month(c, '2026-12', EVENING), want = plain(first);
+  first.people.pop(); first.people[0].nights[23].s = 'changed'; first.open.length = 0; first.totals.duty = -1;
+  same(H.month(c, '2026-12', EVENING), want);
+  const n = H.night(c, D, EVENING), nw = plain(n);
+  n.people.length = 0; n.items.length = 0;
+  same(H.night(c, D, EVENING), nw);
+  assert.notStrictEqual(H.personMonth(c, 'a', '2026-12', EVENING), H.personMonth(c, 'a', '2026-12', EVENING));
+});
+
 /* ===== the rest ============================================================================================= */
 
 test('markOf is the latest hand mark; history is newest first with the stored mark last', () => {
