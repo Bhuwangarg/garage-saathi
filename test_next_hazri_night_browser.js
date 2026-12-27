@@ -230,6 +230,45 @@ check('the arrows step a night and keep the cursor; a chip narrows the groups; t
   must(await p.evaluate(() => document.querySelectorAll('.k-sheet:not(.k-page)').length <= 2), 'more than two sheets');
 });
 
+/* ================================================================= the night drawn once, and never an old one */
+
+/* The sheet is specified (its model and body made) and a mark arrives before the kit draws it: the night that opens is
+ * the one there is now, at once, before any later redraw could mend it. onOpen used to draw the body a second time
+ * whatever it said, which laid 164 people out twice (B2); it now draws only what differs. Taking the second drawing
+ * away altogether turns this red. Asked on the phone and on the desk, whose hosts draw the spec's body first. */
+async function openedAsNow({ p }) {
+  await seed(p);
+  const r = await p.evaluate(() => {
+    const reg = App.registry().sheets, made = reg.hazriNight, tonight = NextHazri.nightOf(Sync.now());
+    const groupOf = (root) => { const row = root.querySelector('#hz-n-groups [data-act="hzPerson"][data-args="hz-d6"]'); return row ? row.closest('.k-groupw').querySelector('.k-section-t').textContent : null; };
+    const counts = (root) => (root.querySelector('.hz-counts') || {}).textContent || '';
+    let specified = null;
+    reg.hazriNight = function (args, ctx) {
+      reg.hazriNight = made;
+      const spec = made(args, ctx);
+      const was = document.createElement('div');
+      was.innerHTML = spec.body;
+      specified = { group: groupOf(was), counts: counts(was) };
+      /* Gopal Free, on no bus and so Off, is marked on Leave by somebody else while the sheet opens */
+      const mark = { id: 'hz-' + tonight + '-hz-d6-leave-check', night: tonight, crewId: 'hz-d6', mark: 'leave', busId: null, seat: null,
+        over: [], via: 'night', madeAt: Sync.now(), receivedAt: Sync.now(), byName: 'Test', updatedAt: Sync.now() };
+      S.cache.hazri.push(mark);
+      DB.putRaw('hazri', mark);              // and on the device, so that a later load of the store keeps it
+      return spec;
+    };
+    try { App.context(App.isDesk()).open('hazriNight', { date: tonight }); } finally { reg.hazriNight = made; }
+    const root = document.querySelector('.dk-detail .dk-d[data-sheet="hazriNight"]') || Array.from(document.querySelectorAll('.k-sheet[data-sheet="hazriNight"]')).pop();
+    return { specified, opened: root ? { group: groupOf(root), counts: counts(root) } : null };
+  });
+  must(r.specified && r.specified.group === 'Off · 4' && /0 leave/.test(r.specified.counts), 'the check did not specify the night before the mark: ' + json(r));
+  must(r.opened && r.opened.group === 'Leave · 1' && /1 leave · 0 absent · 3 off/.test(r.opened.counts), 'the night opened as it was specified, not as it is: ' + json(r));
+  await sleep(600);
+  const n = await night(p);
+  must(n.groups.indexOf('Leave · 1') >= 0 && n.rows.some((x) => /Gopal Free/.test(x) && /Marked by Test/.test(x)), 'after a moment: ' + json(n));
+}
+check('a night specified before a mark arrives opens with the mark (the phone)', 'cm', PHONE, openedAsNow);
+check('a night specified before a mark arrives opens with the mark (the desk)', 'u-owner', DESK, openedAsNow);
+
 /* ================================================================= the states of UI 5.5 */
 
 check('loading is a skeleton with no search, and arrives; before the hazri, and a night not on this phone, say so', 'cm', PHONE, async ({ p }) => {

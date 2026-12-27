@@ -123,6 +123,22 @@ test('marks: words, tones, badges and the clock', () => {
   assert(/दिसंबर|दिसम्बर/.test(U.monthName('2026-12', 'hi')));
 });
 
+/* The names of months and of the first night are made once and kept (Chrome 109 is slow to make one): kept for the
+ * language they were asked in, so the language changed under them gives the other language's name, both ways. */
+test('a month\'s and the first night\'s names follow the language, asked again and again', () => {
+  const hi = /दिसंबर|दिसम्बर/, en = (s) => /December/.test(s) && !hi.test(s);
+  const first = () => (U.state('before', { first: '2026-12-03' }).match(/<p[^>]*>([^<]*)<\/p>/) || [])[1] || '';
+  assert(en(U.monthName('2026-12')) && en(first()), 'English first: ' + U.monthName('2026-12') + ' / ' + first());
+  W.setLang('hi');
+  try {
+    assert(hi.test(U.monthName('2026-12')), 'in Hindi, the month kept from English: ' + U.monthName('2026-12'));
+    assert(hi.test(first()), 'in Hindi, the first night kept from English: ' + first());
+    assert(hi.test(U.monthName('2026-12', 'hi')) && en(U.monthName('2026-12', 'en')), 'a language asked for is that language');
+  } finally { W.setLang('en'); }
+  assert(en(U.monthName('2026-12')) && en(first()), 'English again: ' + U.monthName('2026-12') + ' / ' + first());
+  assert.strictEqual(U.monthName('2027-01'), 'January 2027');
+});
+
 test('madeSub: the same minute, a replaced time, and both times', () => {
   const l = (more) => Object.assign({ byName: 'Mohan', madeAt: at('26', '20', '12'), receivedAt: at('26', '20', '12') + 20000 }, more);
   assert.strictEqual(U.madeSub(l()), 'Mohan · 20:12');

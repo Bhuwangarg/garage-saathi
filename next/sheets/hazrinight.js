@@ -436,9 +436,11 @@ var NextHazriNight = (function (root) {
         });
         K().on(h.el, 'hzList', function (b) { ctx.open('nightList', {}, b); });
         K().on(h.el, 'hzMonth', function (b) { ctx.open('hazriMonth', { ym: H().monthOf(st.date), page: true }, b); });
-        /* the body may be an old one (the desk draws a sheet again from its first), so it is made afresh */
-        var v = view(n), html = body(n, v);
-        h.update(html);
+        /* The body may be an old one: the desk draws a sheet again from its first, and the stores can change between the
+           spec and the opening. So it is made afresh, and drawn only where it says something else than what was drawn:
+           the kit and the desk say what they put in the body (kit.js said). Drawn twice, 164 people are laid out twice. */
+        var v = view(n), html = body(n, v), box = h.el.querySelector('.k-sheet-body');
+        if (!box || box.__said !== html) h.update(html);
         h.el.__night = html;
         wire(n, v);
       }

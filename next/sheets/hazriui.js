@@ -115,7 +115,16 @@ var NextHazriUi = (function (root) {
   /* a date of the calendar, held at noon so that no zone moves it to the day beside it */
   function noon(date) { var p = String(date).split('-'); return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2] || 15), 12); }
   function dayShort(date) { return K().day(noon(date).getTime()); }
-  function monthName(ym, lang) { return noon(ym).toLocaleDateString(locale(lang), { month: 'long', year: 'numeric' }); }
+  /* A month's name, and the first night's, are the same every time they are asked in the same language, and Chrome 109
+     builds a formatter for each one asked: 0.7 ms a call at 6x when warm, 2.5 to 6.4 ms of a night's draw in the CPU
+     profiles of 27 Dec (the night asks twice, the month and a person's month as well). Each is made once per language:
+     the key is the locale the words are in now, so a change of language is a new name. */
+  var named = Object.create(null);
+  function once(key, make) { return named[key] !== undefined ? named[key] : (named[key] = make()); }
+  function monthName(ym, lang) {
+    var loc = locale(lang);
+    return once('m|' + loc + '|' + ym, function () { return noon(ym).toLocaleDateString(loc, { month: 'long', year: 'numeric' }); });
+  }
 
   /* A time made well before it reached the server shows both, and the gap is the warning. Where the server replaced the
      phone's time (its clock ran ahead), only the server's is true. */
@@ -153,7 +162,10 @@ var NextHazriUi = (function (root) {
   function firstName(first) {
     var s = String(first || '');
     if (/^\d{4}-\d\d$/.test(s)) return monthName(s);
-    if (/^\d{4}-\d\d-\d\d$/.test(s)) return noon(s).toLocaleDateString(locale(), { day: 'numeric', month: 'long' });
+    if (/^\d{4}-\d\d-\d\d$/.test(s)) {
+      var loc = locale();
+      return once('d|' + loc + '|' + s, function () { return noon(s).toLocaleDateString(loc, { day: 'numeric', month: 'long' }); });
+    }
     return s;
   }
   function state(kind, o) {
