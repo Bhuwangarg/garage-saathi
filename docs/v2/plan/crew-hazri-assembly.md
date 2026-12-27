@@ -17,6 +17,10 @@ console error. It is **not fast enough**: 6 of the 8 speed budgets are missed, a
 month on the desk with a year of stored nights) is about 2.2 times its budget. Two suites are red on the tip for reasons
 that are not the machine.
 
+**Update, 27 Dec, after the four speed commits (6.1, 7).** 3 of the 8 budgets are still missed: B2, B3 and B8. The
+desk month with a year of nights reads 160.4 ms against 200 on this machine at 6x. Nobody has read it on an office
+PC. `test_next_me.js` is green (item 3). `test_next_gate.js` G3 is red as before (item 6).
+
 ---
 
 ## 1. What is on the branch
@@ -250,7 +254,48 @@ server; the phone holds the 70 nights the server sends, B7 is given the year.
 | B7 | `NextHazri.month` for one month from a year | 50 ms | 77.0 (the call alone 74.5) | **Missed, 1.5x** | HZ1 (`hazri.js`) |
 | B8 | The person sheet with and without the duty nights row | 5 ms apart | 13.1 | **Missed** | HZ7 / HZ5 (the `personHazri` row) |
 
-Where the time goes was diagnosed by HZ8's builder; I confirmed two by reading and did not profile the rest:
+**After the speed commits (27 Dec).** Four commits answer this table: `8413e26` (the model, `hazri.js`), `2f7c23d`
+(the night, `hazrinight.js` and `hazriui.js`), `9b560b1` (the month, `hazrimonth.js` and `hazri.css`) and `cb85d81`
+(the person's month, `hazripersonmonth.js`). The same suite was run alone in full on the tip at 27 Dec 09:31-09:34
+UTC. The 1-minute load was 0.24 at the start, the suite printed 0.4-0.9 against each figure, and "not judged: none".
+It ended **3 FAILED** (B2, B3, B8). The figures are for the four commits together, and none is split between them.
+The earlier figures are kept beside the new ones.
+
+| # | What | Budget | At assembly (00:45) | After (09:31) | Verdict now | Slice that has to change |
+|---|---|---|---|---|---|---|
+| B1 | A month stepped, 164 rows drawn, the slower direction (judged) | 150 ms | phone 347.6, desk 336.1 | phone 125.7, desk 145.0 | **Inside** (desk by 5 ms) | |
+| B1 as the app is | the same, model built at the step (printed, not judged) | (150) | phone 435.4, desk 366.9 | phone 136.5, desk 167.8 | the desk is over 150 | HZ6 |
+| B2 | A night opened / stepped, 164 people, 3 items | 200 ms | phone 522.1 / 281.2, desk 601.3 / 358.7 | phone 358.4 / 272.0, desk 327.3 / 370.2 | **Missed, up to 1.85x** (the desk step is 11.5 ms worse) | HZ4 / HZ2: the drawing of the rows |
+| B3 | A person's month drawn | 50 ms | 295.8 | 118.3 | **Missed, 2.4x** | HZ7, and the kit (below) |
+| B4 | A 600px scroll step, 90th percentile | 60 ms | phone 23.2, desk 133.3 | phone 38.1, desk 36.2 | **Inside** (the phone is worse, see below) | |
+| B5 | An answer tapped, to its card fading | 100 ms | 52.5 | 43.7 | Inside | |
+| B6 | The seat picker's "Why?" drawn | 50 ms | 31.4 | 29.0 | Inside | |
+| B7 | `NextHazri.month` for one month from a year | 50 ms | 77.0 (the call alone 74.5) | 42.4 (the call alone 29.9) | **Inside** | |
+| B8 | The person sheet with and without the duty nights row | 5 ms apart | 13.1 | 8.1, with the row the *faster* (73.9 against 82.0) | **Missed** (the suite judges the gap either way) | HZ7 / HZ5, or the check |
+| M | The month before on the desk, a year of nights (`month_open.js`, 6.2) | 200 (250 placeholder) | desk 444.8 (median 476.1); 70 nights 364.7 | desk 160.4 (median 195.2); 70 nights 200.7 | **Inside 200** with the year. With 70 nights it is 0.7 ms over 200, inside 250 | |
+
+M in full, run 1 (09:35, load 0.19-0.57): desk 1366 with the year, fastest 160.4 and median 195.2. Desk with 70 nights,
+200.7 and 206.7. Phone 360 with the year, 196.7 and 204.5 (it was 406.9). Phone with 70 nights, 163.0 and 220.0 (it
+was 338.6). A repeat, run 2 (load 0.35-0.43): desk with the year 178.4, desk with 70 nights 193.2, phone with the
+year 190.8, phone with 70 nights 189.1. All of this is at 6x on this Xeon. None of it is from an office PC.
+
+What these figures do not say, and where the rest of the time goes. The figures below are the builders', taken under
+the load shown, and not re-measured alone:
+- **B2.** The night model costs 0.6 ms a call and the body string 8 ms. What is left is one drawing of the body's
+  1,645 elements (164 rows, 169 inline SVGs), about 180 ms at 6x on a quiet machine. The night builder put
+  `content-visibility` on the night's rows, injected into the page only and **not in the tree**, and measured 83.8-149.9
+  ms against 266.1-380.0 without, at load 1.75-2.77. That is indicative only. The change would be `hazri.css`'s, and it
+  needs its own screenshots.
+- **B3.** The model is now about 12-14 ms of it (the model builder's figure, round 1, load 0.8-0.9). The person builder's
+  variants (round 3, load 1.0) measured 142.5 ms as the page is, 92.9 without `inert` on the month underneath, 111.8
+  with his body bare, and 52.8 with both. Setting `inert` on the 2,124-element month behind the sheet (`kit.js`, the
+  sheet stack) is the largest part, and it is the kit's, not a hazri slice's. None of it is in the tree.
+- **B4 on the phone** went from 23.2 to 38.1 ms, still inside 60. This was not diagnosed. A guess, not measured: the
+  month's strips now get their gradient as they come into view (`9b560b1`), and that falls inside the scroll step.
+- **B8** is red on a gap in which the row's case is the faster one. Whether the check should judge only the row
+  costing more is the check owner's call, in its own commit. It was not changed.
+
+Where the time went at assembly. HZ8's builder diagnosed it; I confirmed two of the causes by reading the code and did not profile the rest:
 - B2: `hazrinight.js` builds the night model and the body when the sheet is specified, then builds both again in
   `onOpen` ("the body may be an old one"). HZ8 measured skipping the second draw at 678 -> 368 ms (their figure, under
   load; not re-measured here).
@@ -263,7 +308,7 @@ Where the time goes was diagnosed by HZ8's builder; I confirmed two by reading a
 
 | Measure | Wanted | Measured | How |
 |---|---|---|---|
-| The month on the office PC, a year of stored nights | Inside the desk budget. The spec states no single figure; I read it as B7 + B1 = 200 ms. `DECISIONS.md` 9's desk placeholder is 250 ms | **Desk 1366: 444.8 ms** (median 476.1) with the year on the device; 364.7 ms (median 446.4) with the 70 nights the phone is sent. Phone 360: 406.9 / 338.6 | `month_open.js` (session scratchpad): the month before opened as the app opens it, to its 164 rows and the next frame, 6x, load 0.4-0.5. **Not on an office PC**: nobody has measured that, and it is the number that decides |
+| The month on the office PC, a year of stored nights | Inside the desk budget. The spec states no single figure; I read it as B7 + B1 = 200 ms. `DECISIONS.md` 9's desk placeholder is 250 ms | **Desk 1366: 444.8 ms** (median 476.1) with the year on the device; 364.7 ms (median 446.4) with the 70 nights the phone is sent. Phone 360: 406.9 / 338.6. **After the speed commits (27 Dec 09:35, 6.1 row M): desk 160.4 (median 195.2) / 200.7; phone 196.7 / 163.0** | `month_open.js` (session scratchpad): the month before opened as the app opens it, to its 164 rows and the next frame, 6x, load 0.4-0.5. **Not on an office PC**: nobody has measured that, and it is the number that decides |
 | Taps, a night with nothing wrong | 0 | 0 | The server stores the night unasked, and a clean night proposes no item: 9 of the 16 proposal vectors, "a clean night" first, have none, and both rule sets pass them. Not walked on a clean night: the walk's ended nights all lacked a list |
 | Taps, a no-show at the board, either way | 3 | 3 | Walked one way: the seat, "Take him off", "Did not come", and the server held `absent`. The other way (the seat, a name, "Did not come") counted from the code |
 | Old places emptied | "Days in" gone for crew | Gone | Walked |
@@ -292,29 +337,43 @@ measured.
 
 ## 7. What does not work
 
-1. **The speed budgets: 6 of 8 missed** (6.1). B1 (HZ6, HZ2), B2 (HZ4), B3 (HZ7, HZ1), B4 on the desk (HZ2, or the
-   spec), B7 (HZ1), B8 (HZ7, HZ5). The gate is red for it, and should be.
-2. **The month on the desk with a year of nights is 444.8 ms against 200** (6.2), on this machine at 6x; over the
-   250 ms desk placeholder too. The UX doc's promise is not met here, and it has not been read on an office PC at all.
-3. **`test_next_me.js` is red: the Hindi word for Leave.** The small-rules check of 22 Dec (the owner's) says छुट्टी
-   appears nowhere in `next/`, because a driver going off duty read it as asking for a day off. The UI spec chose
-   छुट्टी for Leave on purpose (UI 14, D2), and the UX doc cites the same rule. Six files carry it: `tonight.js`,
-   `hazriui.js`, `hazrinight.js`, `hazriperson.js`, `hazrimonth.js`, `hazripersonmonth.js`. **The owner decides**:
-   either the check is narrowed to the off-duty words (a deliberate change, its own commit), or HZ2-HZ7 take another
-   word for Leave. I did neither.
-4. **H2 touches `v2/db.js`, `v2/sync.js` and `v2/cache.js`.** The brief said `v2/` is untouched but for `caps.js`.
-   Saathi Next syncs through `v2/sync.js`, so the store cannot reach Next without it. The thread lead's yes is not
-   recorded anywhere I could find. If the answer is no, H2 goes and the hazri is online-only, as the backend cut says,
-   and HZ1's reads of `S.cache.hazri` have to change with it: every sheet would break at that seam.
-5. **`scripts/predeploy-gate.sh` did not run** (4.2). Its exit 0 here is a skip.
+1. **The speed budgets: 3 of 8 missed** (6.1, measured alone on 27 Dec 09:31 after the four speed commits; at
+   assembly it was 6 of 8). Still missed:
+   - B2, a night opened or stepped: 272.0-370.2 ms against 200, on all four figures. Owner of the fix: HZ4 / HZ2, the
+     drawing of the 164 rows.
+   - B3, a person's month: 118.3 against 50. Owners: HZ7, and the kit's `inert` on the month behind the sheet.
+   - B8: 8.1 against 5. Here the row's case is the faster one. Owners: HZ7 / HZ5, or the check, deliberately.
+
+   B1, B4 and B7 moved inside, B1's desk by 5 ms. B1 as the app is, the model built at the step, is 167.8 ms on the
+   desk, over 150; the suite prints that figure and does not judge it. B4 on the phone got worse, 23.2 -> 38.1 ms,
+   still inside its budget, and the cause was not diagnosed. B2 desk stepped got worse too, 358.7 -> 370.2. The gate
+   is red for the three, and should be.
+2. **The month on the desk with a year of nights is now 160.4 ms (median 195.2) against 200** (6.1 row M,
+   `month_open.js`, 27 Dec 09:35, 6x on this machine; it was 444.8). That is inside 200 and inside the 250 ms
+   placeholder. With the 70 nights the phone is sent it is 200.7, 0.7 ms over 200. A repeat run gave 178.4 and 193.2.
+   That meets the promise **on this machine at 6x only**. Nobody has read it on an office PC (item 7), and that is
+   still the number that decides.
+3. **Done: Leave reads अवकाश in Hindi** (commit `144d3cc`). The owner's check of 22 Dec (`test_next_me.js`, no
+   छुट्टी anywhere in `next/`) was left as it is. `test_next_me.js` is green on the tip (all ok, run 27 Dec on
+   `cb85d81`).
+4. **H2 touches `v2/db.js`, `v2/sync.js` and `v2/cache.js`: accepted by the thread lead on 27 Dec.** The assembler
+   was told of the yes in the brief for the speed commits. It is recorded here, and I found it nowhere else in the
+   repo. If it is ever withdrawn, H2 goes and the hazri is online-only, and HZ1's reads of `S.cache.hazri` change with
+   it.
+5. **`scripts/predeploy-gate.sh` now runs here**, with `GSTACK_CHROMIUM_PATH=/tmp/c109/chrome109`. Its Linux fault
+   was fixed in `2e5eaa2`: the gallery scan's self-test made its temporary file with BSD's `mktemp` form, which GNU
+   refuses. **The final run on the tip comes later**, and it is not in this document. Until it is, nobody should
+   read the gate as green.
 6. **25 suites red on `main` before this branch are red on it after**, each the same check, and two more flake on
    both (4.1). `test_next_gate.js`
    was edited by HZ3, and its G3 fails the same way before and after ("the reason typed for the first sending is still
    in the box, out of sight").
 7. **Not measured, and needed before anyone is told it works:** the month on an office PC; Send on WhatsApp from
    Chrome 109 on Windows 7 (it opens `wa.me`; unknown there); seconds to a no-show on a real night.
-8. **Q11 (return nights) is still the owner's open question.** The build takes the UX doc's default, with every
-   proposal rule in one server function and its client mirror, so the answer changes two files and the vectors.
+8. **Q11 (return nights) is answered: the office ticks return nights** on tonight's list, so there is no automatic
+   round-trip rule. That is the default the build was made on (UX 8 Q11, `crew-hazri-datacheck.md`: "the office
+   already ticks return nights. The default the build is made on holds"), so nothing changes. Every proposal rule is
+   still in one server function and its client mirror, if the answer ever changes.
 9. **Every night without a night list raises an item.** Designed (UX 3.1: a night whose list was never set cannot be
    proposed), but if the crew manager does not set the
    list every evening, the Inbox fills: the walk's fixture, with one night's list in 28, showed "Hazri: 54 to settle".
@@ -324,7 +383,8 @@ measured.
 ## 8. Handover
 
 - The branch: `claude/project-thread-knaref`, not pushed.
-- For the owner: item 3 (the word), item 4 (H2's yes), Q11, and when the office PC can be measured.
+- For the owner: when the office PC can be measured (item 7). Items 3, 4 and 8 (the word, H2's yes and Q11) are
+  settled, as of 27 Dec.
 - For the builders: the slice named against each missed budget in 6.1.
 - Before a push: `scripts/predeploy-gate.sh` on a machine with gstack, and `scripts/run-tests.py` green but for the
   reds named here.
