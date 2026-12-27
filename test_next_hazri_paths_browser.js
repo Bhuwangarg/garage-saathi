@@ -288,4 +288,35 @@ K.check('C19 reduce motion: what fades in (.hz-in) has no animation, and an answ
   await t.close();
 });
 
+/* ================================================================= the-floor-1 and the-floor-3 */
+
+/* A Leave until a far date is one act. Night by night it was a transaction and a whole read of the store again for each
+ * night: a power cut part way kept the first nights only, and the PC answered late for seconds after (61 nights: 63 reads
+ * of the store, long tasks summing 6.3 s at 6x). Counted with no signal, so that no pull writes the store meanwhile. */
+K.check('a Leave of 31 nights is one transaction and one read of the store again, and all 31 go out', async () => {
+  const t = await signedIn(K.idOf('cm'), 360, 740);
+  const night = await t.eval('NextHazri.nightOf(Sync.now())');
+  const until = await t.eval('NextHazri.nightOf(NextHazri.nightBounds(' + json(night) + ').start + 30 * 86400000 + 3600000)');
+  await t.send('Network.enable');
+  await t.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await t.waitFor('navigator.onLine === false', 5000, 'no signal');
+  await sleep(500);
+  await t.eval('(function(){ var c = window.__hzc = { tx: 0, reads: 0 }, tx = IDBDatabase.prototype.transaction, all = DB.all;'
+    + ' IDBDatabase.prototype.transaction = function (names, mode) { if (mode === "readwrite" && [].concat(names).indexOf("hazri") >= 0) c.tx++; return tx.apply(this, arguments); };'
+    + ' DB.all = function (s) { if (s === "hazri") c.reads++; return all.apply(this, arguments); }; return true; })()');
+  await t.eval('NextHazri.writeLeave(App.context(false), "c-hz-free", ' + json(night) + ', ' + json(until) + ').then(function () { return true; })');
+  await sleep(3000);
+  const c = await t.eval('window.__hzc');
+  const ids = await t.eval('S.cache.hazri.filter(function (r) { return r.crewId === "c-hz-free" && r.mark === "leave" && r.until === ' + json(until) + '; })'
+    + '.map(function (r) { return r.id; })');
+  assert(ids.length === 31, 'the nights of the Leave on the device: ' + ids.length);
+  assert(c.tx === 1, 'readwrite transactions over hazri for the Leave: ' + c.tx);
+  assert(c.reads <= 2, 'whole reads of the hazri store after it: ' + c.reads);
+  const listed = await t.eval('Sync.pendingIds("hazri")');
+  assert(ids.every((id) => listed.indexOf(id) >= 0), 'not all 31 are listed to send: ' + ids.filter((id) => listed.indexOf(id) < 0).length + ' missing');
+  await t.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await t.waitFor('(function(){ var l = Sync.pendingIds("hazri"); return ' + json(ids) + '.every(function (id) { return l.indexOf(id) < 0; }); })()', 30000, 'the 31 nights sent');
+  await t.close();
+});
+
 K.run({ independent: true });

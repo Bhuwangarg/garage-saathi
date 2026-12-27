@@ -526,11 +526,13 @@ test('a mark not yet sent is flagged on its person', () => {
 /* ===== writes: contract §4 ================================================================================== */
 
 function ctxFor(cache, now) {
-  const writes = [];
+  const writes = [], calls = [];
   return {
-    writes, user: { id: 'u-test', name: 'Test Writer' }, now: () => now || EVENING, rows: (s) => cache[s] || [],
+    writes, calls, user: { id: 'u-test', name: 'Test Writer' }, now: () => now || EVENING, rows: (s) => cache[s] || [],
     /* early, and then never finished: a write that waited for the re-read would hang */
-    write: (store, obj, opts) => { writes.push([store, plain(obj)]); opts.early(obj); return new Promise(() => {}); }
+    write: (store, obj, opts) => { calls.push(1); writes.push([store, plain(obj)]); opts.early(obj); return new Promise(() => {}); },
+    /* several in one transaction and one re-read (next/app.js): `calls` says how many records each call wrote */
+    writeMany: (store, objs, opts) => { calls.push(objs.length); objs.forEach((o) => writes.push([store, plain(o)])); opts.early(objs); return new Promise(() => {}); }
   };
 }
 /* what each entry says, without the id and the time */
@@ -568,12 +570,14 @@ test('writeLeave: one entry a night; a shorter end clears the Leave that ran on'
   await H.writeLeave(ctx, 's', D, '2026-12-29');
   same(ctx.writes.map((w) => [w[1].night, w[1].mark, w[1].until, w[1].via]),
     ['2026-12-26', '2026-12-27', '2026-12-28', '2026-12-29'].map((d) => [d, 'leave', '2026-12-29', 'leave']));
+  same(ctx.calls, [4], 'the four nights in one write: one transaction and one re-read (the-floor-1, the-floor-3)');
   shape(ctx);
   const made = ctx.writes.map((w) => w[1].id);
-  ctx.writes.length = 0;
+  ctx.writes.length = 0; ctx.calls.length = 0;
   await H.writeLeave(ctx, 's', D, '2026-12-27');
   same(ctx.writes.map((w) => [w[1].night, w[1].mark, w[1].over]), [['2026-12-26', 'leave', [made[0]]], ['2026-12-27', 'leave', [made[1]]],
     ['2026-12-28', 'clear', [made[2]]], ['2026-12-29', 'clear', [made[3]]]]);
+  same(ctx.calls, [4], 'the shorter Leave and the clears after it, in one write');
   assert.strictEqual(H.markOf({ hazri: c.hazri }, 's', '2026-12-28'), null);
 });
 
@@ -585,6 +589,7 @@ test('answer: each effect of the chosen answer, or one entry that changes nobody
   await H.answer(ctx, item('held:b2'), 0);
   same(said(ctx).map((e) => [e.crewId, e.mark, e.busId, e.seat, e.item, e.answer, e.via]),
     [['d', 'duty', 'b2', 'd1', 'held:b2', 0, 'item'], ['e', 'duty', 'b2', 'd2', 'held:b2', 0, 'item']]);
+  same(ctx.calls, [2], 'both effects in one write');
   shape(ctx);
   ctx = ctxFor(c); await H.answer(ctx, item('empty:b3'), 0);
   same(said(ctx), [{ night: D, crewId: null, mark: null, busId: null, seat: null, over: [], via: 'item', item: 'empty:b3', answer: 0 }]);
@@ -608,6 +613,7 @@ test('setRan: the answer in hazri, Off for those on a bus left unticked, and no 
   await H.setRan(ctx, D, ['b1']);
   same(said(ctx), [{ night: D, crewId: null, mark: null, busId: null, seat: null, over: [], via: 'ran', item: 'unset', answer: 1, buses: ['b1'] },
     { night: D, crewId: 'd', mark: 'off', busId: null, seat: null, over: [], via: 'ran', item: 'unset', answer: 1 }]);
+  same(ctx.calls, [2], 'the answer and its Off in one write');
   shape(ctx);
   same(c.nightlist, []);
   const n = H.night(Object.assign({}, c, { hazri: c.hazri.slice() }), D, MORNING);

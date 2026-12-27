@@ -1032,9 +1032,8 @@ var NextHazri = (function (root) {
     if (!rows.some(function (r) { return r && r.id === rec.id; })) rows.push(rec);
   }
 
-  function put(ctx, o) {
-    var now = ctx.now(), crewId = o.crewId || null;
-    var x = hazriIndex(ctx.rows('hazri'));
+  function entryOf(ctx, o, x, now) {
+    var crewId = o.crewId || null;
     var rec = {
       id: newId(o.date, now), night: o.date, crewId: crewId, mark: o.mark || null,
       busId: o.mark === 'duty' ? o.busId || null : null, seat: o.mark === 'duty' ? o.seat || null : null,
@@ -1046,6 +1045,10 @@ var NextHazri = (function (root) {
     if (o.until) rec.until = o.until;
     if (o.item) { rec.item = o.item; rec.answer = o.answer; }
     if (o.buses) rec.buses = o.buses;
+    return rec;
+  }
+  function put(ctx, o) {
+    var rec = entryOf(ctx, o, hazriIndex(ctx.rows('hazri')), ctx.now());
     var who = ctx.user && ctx.user.name;
     return new Promise(function (done, fail) {
       ctx.write('hazri', rec, { early: function (saved) {
@@ -1055,7 +1058,23 @@ var NextHazri = (function (root) {
       } }).then(done, fail);
     });
   }
-  function putAll(ctx, list) { return Promise.all(list.map(function (o) { return put(ctx, o); })); }
+  /* The entries of one act (a Leave night by night, an answer's effects, "which ran" and its Offs) are written together:
+     one transaction, so a cut part way keeps all or none, and one read of the store after it, not one a night (review
+     the-floor-1, the-floor-3). Each names the heads that stood before the act, as when they were written one by one. */
+  function putAll(ctx, list) {
+    var x = hazriIndex(ctx.rows('hazri')), now = ctx.now();
+    var recs = list.map(function (o) { return entryOf(ctx, o, x, now); });
+    var who = ctx.user && ctx.user.name;
+    return new Promise(function (done, fail) {
+      ctx.writeMany('hazri', recs, { early: function () {
+        recs.forEach(function (rec) {
+          if (who) madeHere[rec.id] = who;
+          intoRows(ctx, rec);
+        });
+        done(recs);
+      } }).then(done, fail);
+    });
+  }
 
   /* o.via says where it was made (UX §7 counts it): the person's night unless the caller says otherwise. With o.item
      it is the owner's "Take it" on a late mark, the one item answered with a reason. */
