@@ -280,10 +280,38 @@ for name, kw in (
         ("the other answer", {"mark": "duty", "busId": "b1", "seat": "extra", "item": "over:c-arun", "answer": 1}),
         ("nothing changed", {"mark": None, "crewId": None, "item": "empty:b1", "answer": 0}),
         ("choose a bus", {"mark": "duty", "busId": "b1", "seat": "d2", "item": "empty:b1", "answer": 1}),
-        ("choose the buses", {"mark": None, "crewId": None, "item": "unset", "answer": 1, "buses": ["b1"]}),
-        ("off with the buses", {"item": "unset", "answer": 1})):
+        ("choose the buses", {"mark": None, "crewId": None, "item": "unset", "answer": 1, "buses": ["b1"]})):
     made = taken("an answer, " + name, entry(NEXT, **kw), **LATE)
     eq("an answer is not late: " + name, made.get("late"), None)
+
+# An unset night's "choose which ran" writes Off only for a man on duty on a bus asked about that the answer left
+# unticked (hazri.js setRan). Off for anybody else is a change, and a change needs a reason (review authorization-1).
+UNSET = dict(STORED, list=["b1", "b2"], items=[
+    {"id": "unset", "kind": "unset", "ref": {"buses": ["b1", "b2"]}, "answers": [{"effects": []}, {"choose": "buses"}]}],
+    people={"c-arun": {"mark": "duty", "busId": "b1", "seat": "d1", "rests": "end"},
+            "c-bala": {"mark": "duty", "busId": "b2", "seat": "d1", "rests": "end"}})
+
+
+def ran(eid, buses, answer=1, received=NEXT - 60000):
+    return {"id": "hz-%s-%s" % (N, eid), "night": N, "crewId": None, "mark": None, "item": "unset", "answer": answer,
+            "buses": buses, "over": [], "madeAt": received, "receivedAt": received}
+
+
+OFF = {"item": "unset", "answer": 1}
+made = taken("Off for a man whose bus the answer left unticked", entry(NEXT, **OFF), night=UNSET,
+             entries=[ran("ran1", ["b2"])], **LATE)
+eq("an answer is not late: off with the buses", made.get("late"), None)
+for name, kw in (
+        ("nobody chose which ran", {}),
+        ("the answer was that all ran", {"entries": [ran("all0", None, answer=0)]}),
+        ("his bus was ticked as having run", {"entries": [ran("ran1", ["b1", "b2"])]}),
+        ("the answer chosen last ticked his bus", {"entries": [ran("ran1", ["b2"]), ran("ran2", ["b1", "b2"],
+                                                                                        received=NEXT - 1000)]})):
+    refused("Off with the buses, " + name, REASON, entry(NEXT, **OFF), night=UNSET, **dict(LATE, **kw))
+refused("Off with the buses for a man on a bus nobody was asked about", REASON,
+        entry(NEXT, **OFF), night=dict(UNSET, people=dict(UNSET["people"], **{
+            "c-arun": {"mark": "duty", "busId": "b9", "seat": "d1", "rests": "mark"}})),
+        entries=[ran("ran1", [])], **LATE)
 for name, kw in (
         ("an item not on the night", {"mark": "absent", "item": "over:c-bala", "answer": 0}),
         ("an answer that does not fit", {"mark": "absent", "item": "over:c-arun", "answer": 0}),

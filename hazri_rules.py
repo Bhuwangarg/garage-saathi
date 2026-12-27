@@ -485,9 +485,22 @@ def _shape_ok(d, night):
     return isinstance(crew_id, str) and bool(crew_id) and (mark is not None or item is not None)
 
 
-def _fits(data, stored, items):
-    """§5 #15: the entry is what one answer of one item of this night writes."""
-    item = next((i for i in items if i["id"] == data["item"]), None)
+def _left_unticked(crew_id, item, now, entries):
+    """Whether the latest "which ran" answer to `item` left unticked a bus he stands on duty on, one it asked about.
+    Off for him is then what that answer writes (next/sheets/hazri.js setRan); for anybody else it is a change."""
+    ran = [e for e in entries if e.get("item") == item["id"] and e.get("answer") == 1 and e.get("mark") is None
+           and isinstance(e.get("buses"), list) and not e.get("_deleted") and not e.get("afterClose")]
+    if not ran:
+        return False
+    latest = max(ran, key=lambda e: (_num(e.get("receivedAt")), str(e.get("id"))))
+    p = now["people"].get(crew_id) or {}
+    return (p.get("mark") == "duty" and p.get("busId") in ((item.get("ref") or {}).get("buses") or ())
+            and p.get("busId") not in latest["buses"])
+
+
+def _fits(data, stored, now, entries):
+    """§5 #15: the entry is what one answer of one item of this night writes. `now` is the night as settle gives it."""
+    item = next((i for i in now["items"] if i["id"] == data["item"]), None)
     if item is None or data["answer"] >= len(item["answers"]):
         return False
     answer = item["answers"][data["answer"]]
@@ -496,7 +509,8 @@ def _fits(data, stored, items):
     if answer.get("choose") == "bus":
         return mark == "duty" and data["busId"] == item["busId"] and data["seat"] in _SEATED and on_roster
     if answer.get("choose") == "buses":
-        return (mark is None and data.get("buses") is not None) or (mark == "off" and on_roster)
+        return ((mark is None and data.get("buses") is not None)
+                or (mark == "off" and on_roster and _left_unticked(crew_id, item, now, entries)))
     if mark is None:
         return crew_id is None or crew_id == item.get("crewId")
     return any(all(data.get(k) == f.get(k) for k in ("crewId", "mark", "busId", "seat"))
@@ -578,9 +592,10 @@ def guard_entry(rid, data, actor, old, read, now):
             if not any(k.get("status") in _LET_GO for k in checks):
                 return REFUSALS["bus"]
         return None
-    if item is not None and stored and _fits(
-            data, stored, settle(stored, read("entries", night) or [], closed, now)["items"]):
-        return None
+    if item is not None and stored:
+        entries = read("entries", night) or []
+        if _fits(data, stored, settle(stored, entries, closed, now), entries):
+            return None
     # made in time and only slow to arrive: kept, and changes nothing until somebody takes it
     if made < end:
         data["late"] = True

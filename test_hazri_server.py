@@ -360,6 +360,20 @@ def ended():
           not r["refused"] and stored("hazri", late["id"])["late"] is True and "late:" + late["id"] in items,
           (r, items))
 
+    # A night nobody set a list for: Off through "which ran" is what that answer writes, and no more.
+    reset(END + HOUR, lists=())
+    pull(OWNER)
+    a = mark(SUP, entry("un00", crew_id=None, mark=None, item="unset", answer=0))
+    r = mark(CM, entry("un01", "d-deep", "off", item="unset", answer=1))
+    check("8d after 'all ran', Off for a man on a bus that ran is a change, and needs a reason",
+          not a["refused"] and why(r) == ["a change to a night that has ended needs a reason"]
+          and settled()["people"]["d-deep"]["mark"] == "duty", (a, r))
+    batch = [entry("un02", crew_id=None, mark=None, item="unset", answer=1, buses=["b1"], via="ran"),
+             entry("un03", "d-deep", "off", item="unset", answer=1, via="ran")]
+    r = quietly(S.push, [{"store": "hazri", "id": e["id"], "data": e, "updatedAt": NOW[0] + 1} for e in batch], CM)
+    check("8e the phone's 'which ran' with b2 unticked and Off for the man on b2, in one push: both taken",
+          r["applied"] == 2 and not r["refused"] and settled()["people"]["d-deep"]["mark"] == "off", r)
+
 
 def two_marks():
     print("\n9. two different marks")
@@ -451,6 +465,28 @@ def log():
     check("12b a change with a reason writes exactly one, sent twice or not",
           got == [("hazri", e["id"], "change", {"crewId": "d-arun", "date": NIGHT},
                    {"mark": ["duty", "leave"], "reason": [None, "phoned in"]})], got)
+
+    # A mark that reached the server after the night ended, taken by answering its late: item. It asks no reason, so
+    # this line is all the owner has of a stored mark moved after the end (review authorization-1).
+    slow = entry("lg03", "d-chand", "absent", madeAt=END - MIN)
+    mark(CM, slow)
+    kept_ = entry("lg04", "d-chand", None, item="late:" + slow["id"], answer=0)
+    took = entry("lg05", "d-chand", "absent", item="late:" + slow["id"], answer=1)
+    a, b = mark(CM, kept_), mark(CM, took)
+    mark(CM, took)
+    got = [(i, a_, json.loads(about), json.loads(fields)) for s, i, a_, about, fields in lines()
+           if i in (slow["id"], kept_["id"], took["id"])]
+    check("12c taking a late mark writes one line, the mark before and after; keeping the stored one writes none",
+          not a["refused"] and not b["refused"] and settled()["people"]["d-chand"]["mark"] == "absent"
+          and got == [(took["id"], "change", {"crewId": "d-chand", "date": NIGHT}, {"mark": ["duty", "absent"]})],
+          (a, b, got))
+    slow = entry("lg06", "d-deep", "duty", busId="b1", seat="d2", madeAt=END - MIN)
+    mark(SUP, slow)
+    took = entry("lg07", "d-deep", "duty", busId="b1", seat="d2", item="late:" + slow["id"], answer=1)
+    r = mark(SUP, took)
+    got = [json.loads(fields) for s, i, a_, about, fields in lines() if i == took["id"]]
+    check("12d one that moves him from bus to bus names the buses",
+          not r["refused"] and got == [{"mark": ["duty", "duty"], "busId": ["b2", "b1"]}], (r, got))
 
 
 def late_tick():

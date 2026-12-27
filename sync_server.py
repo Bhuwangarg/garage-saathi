@@ -7842,19 +7842,29 @@ def hazri_close_month(ym, actor):
 
 def _hazri_change_line(c, lines, rid, data, actor):
     """The log's line for a change to a night that has ended (hazri_rules §5 #14): the mark that stood, the new one
-    and the reason. Asked before the entry is stored, so that "before" is without it. The log costs nobody their
-    mark."""
-    if (not data.get("reason") or data.get("afterClose")
+    and the reason. And for a mark that reached the server after the night ended, taken by answering its `late:` item:
+    that asks no reason, and of all the answers it alone can set any mark on any bus, so without a line a stored mark
+    would move with nothing in the owner's log (review authorization-1). Asked before the entry is stored, so that
+    "before" is without it. The log costs nobody their mark."""
+    taken = (not data.get("reason") and data.get("mark") is not None
+             and str(data.get("item") or "").startswith("late:"))
+    if ((not data.get("reason") and not taken) or data.get("afterClose")
             or data["receivedAt"] < hazri_rules.night_end(data["night"])):
         return
     try:
         read, night, crew = _hazri_read(c), data["night"], data.get("crewId")
-        stored, was = read("night", night), None
+        stored, was = read("night", night), {}
         if stored:
             now = hazri_rules.settle(stored, read("entries", night), read("month", night[:7]), data["receivedAt"])
-            was = (now["people"].get(crew) or {}).get("mark")
-        lines.append(_log_line(actor, "hazri", rid, "change", {"crewId": crew, "date": night},
-                               {"mark": [was, data.get("mark")], "reason": [None, data["reason"]]}))
+            was = now["people"].get(crew) or {}
+        if taken and (was.get("mark"), was.get("busId")) == (data["mark"], data.get("busId")):
+            return                                      # it said what already stood
+        fields = {"mark": [was.get("mark"), data.get("mark")]}
+        if was.get("mark") == data.get("mark") == "duty":
+            fields["busId"] = [was.get("busId"), data.get("busId")]      # On duty to On duty says only with the bus
+        if data.get("reason"):
+            fields["reason"] = [None, data["reason"]]
+        lines.append(_log_line(actor, "hazri", rid, "change", {"crewId": crew, "date": night}, fields))
     except Exception as e:
         print("change log: no line for hazri/%s: %s" % (rid, type(e).__name__))
 
