@@ -225,6 +225,21 @@ def replay():
     check("3b a different entry under the same id is refused",
           why(r) == ["a hazri mark cannot be changed or deleted once written"]
           and stored("hazri", e["id"]) == first, r)
+    # What the phone's start-up relies on (v2/sync.js requeueMarks): a mark the server took comes back to the phone
+    # with its receivedAt, which it does only if it is stamped above the phone's own copy (v2/pullapply.js keeps the
+    # newer); and the copy the phone still has, sent again with its own old stamp, is taken as the same, not refused.
+    e2 = entry("tw02", crew_id="d-bala")
+    sent = NOW[0] + 1
+    mark(SUP, e2)
+    back = [x for x in pull(SUP)["records"] if x["id"] == e2["id"]]
+    check("3c a mark taken is stamped above the phone's stamp and comes back with its receivedAt",
+          len(back) == 1 and back[0]["updatedAt"] > sent and back[0]["data"].get("updatedAt") > sent
+          and back[0]["data"].get("receivedAt") is not None, (sent, back))
+    was = stored("hazri", e2["id"])
+    NOW[0] += MIN
+    r = quietly(S.push, [{"store": "hazri", "id": e2["id"], "data": json.loads(json.dumps(e2)), "updatedAt": sent}], SUP)
+    check("3d the phone's copy sent again with its own old stamp is not refused and changes nothing",
+          not r["refused"] and stored("hazri", e2["id"]) == was, r)
 
 
 def scope():

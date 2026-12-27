@@ -2949,6 +2949,35 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       }
     }
     if (added) savePhotoQ();
+    await requeueMarks(gen);
+  }
+  /* A CREW HAZRI MARK MADE HERE THAT NEVER REACHED THE SERVER (review the-floor-1). The list of what is still to send
+   * is in the small storage, and Chrome writes that to the disk well after IndexedDB has the record (more than 30 s and
+   * less than 60 s, the review measured): a mark made with no signal and a power cut inside that was on the device,
+   * shown as made, and never sent, so nothing that reads the server had it (the month, its Close, the salary sheet).
+   * The server stamps `receivedAt` on every hz- entry it takes, and stores it above the phone's own stamp, so the next
+   * pull brings that copy back here (test_hazri_server.py 3c); one made here and never taken has none. Each of those
+   * goes back on the list, before the first tick, as a photo does above. Not one the server refused (quarantine: it
+   * would only be refused again), nor one already listed here or in another tab. An entry is never changed once
+   * written (contract §5 #3), so sending one the server took and this phone has not pulled yet is a no-op there (3d).
+   * The fault is the data layer's and older than the hazri; the hazri's entries are the ones that carry the stamp to
+   * tell them by. Its cost, Chrome 109 at 6x, the speed suite's 70 stored nights: one read of the store, 67 to 120 ms,
+   * and 128 to 188 ms with 3,500 entries besides; an empty store, as every role but the hazri's has, 2 to 14 ms. */
+  async function requeueMarks(gen) {
+    let rows = [];
+    try { rows = (await DB.all('hazri')) || []; } catch (e) { return; }
+    if (gen !== copyGen) return;
+    readList();
+    let added = 0;
+    for (const r of rows) {
+      if (!r || r._deleted || typeof r.id !== 'string' || r.id.indexOf('hz-') !== 0 || r.receivedAt != null) continue;
+      const key = 'hazri|' + r.id;
+      if (outbox.has(key) || others.has(key) || quarantine[key]) continue;
+      takeUp(key);
+      if (!outboxBy[key] && actor) outboxBy[key] = actor;
+      added++;
+    }
+    if (added) { saveOutbox(); kick(); }
   }
 
   // ---- Offline photo queue --------------------------------------------------

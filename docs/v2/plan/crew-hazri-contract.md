@@ -568,6 +568,12 @@ only after this 200 (UI §8.3, D24).
   - A test proves the two agree over a sweep of ids and instants.
   - `hazri` is **not** in `HISTORY_DAYS`, so the rule has one home.
 - **The phone.** `v2/cache.js` `LOCAL_HISTORY_DAYS.hazri = 100` (70 + 30, per that file's rule).
+- **A mark the server never took.** At start and when a person's copy opens, `v2/sync.js` puts back on the list to
+  send each `hz-` entry of the copy that has no `receivedAt`, before the first tick, except one the server refused
+  (`requeueMarks`). The list is in the small storage, which Chrome writes to the disk well after IndexedDB has the
+  record: a power cut in between kept the mark on the phone and off the list. It relies on two things the server
+  does (`test_hazri_server.py` 3c and 3d): a mark it takes is stored above the phone's own stamp, so the next pull
+  brings it back with its `receivedAt`; and the phone's copy sent again is the same write (§12).
 - **Measured in slice H5, on the fleet fixture**, before this window is called right:
   - the first sync's bytes and pages for a crew manager with 70 nights stored, and with 365;
   - the time to store one night;
@@ -581,7 +587,7 @@ only after this 200 (UI §8.3, D24).
 
 | Write | Sent twice, or retried after a lost answer | Why |
 |---|---|---|
-| A `hz-` entry | Applied silently: stored once | Its id is minted once on the device and travels with every retry. `_REPLAY_STAMPED["hazri"]` = `("madeAt", "madeAtUnverified", "receivedAt", "by", "byRole", "byName", "at", "late", "afterClose")`, so a retry that differs only in the server's fields is the same write. Any other difference is refused (§5 #3) |
+| A `hz-` entry | Applied silently: stored once | Its id is minted once on the device and travels with every retry. `_REPLAY_STAMPED["hazri"]` = `("madeAt", "madeAtUnverified", "receivedAt", "by", "byRole", "byName", "at", "late", "afterClose")`, so a retry that differs only in the server's fields is the same write, a phone's start-up sending again (§11) included. Any other difference is refused (§5 #3) |
 | A double tap, or two phones answering the same item | Both land, as two entries | Identical heads agree (§6.1). The second entry fits the settled item (§5 #15 takes settled items too), so it is not refused |
 | A gate check's stamps | Kept from the first receipt | §8; they join `_REPLAY_STAMPED["gatechecks"]` |
 | Storing a night | One `hn-` | Insert-if-absent under the write lock (§9) |
@@ -696,3 +702,4 @@ Beside these, each slice has its own red-by check (`crew-hazri-backend-slices.md
 | 2026-12-27 | **§8 and the §15 row on a phone 15 minutes fast**: a gate check that sat on the phone (its start more than 10 minutes and less than 20 hours before its first receipt, in a night that has ended) keeps the night it was started in (`hazri_close.night_at_receipt`, in `d7576d5`). The text said the night was always the server's and `startedAt` never read | Review the-data-1: a check passed at 21:00 and first received at 07:00 was the next night's gate reading of that bus, read at 07:00, and Tonight took it as that night's check | The frontend lead, through this table: Tonight reads `night` as before |
 | 2026-12-27 | **§9**: the first call after 06:00 reads a count of the stored nights by the primary key's range, not one row (`4cb2ea7`); `close_due` takes `src.lock()` before it reads what to store, and a night written without it is refused (`0421510`); due nights and `behind` count from the first night wherever the gap is (`4cb2ea7`) | Reviews the-data-2 and the-data-3: a first night moved earlier left its nights unstored with `/health` ok and Close refused for good; and nothing went red when a stored night took its rev outside the lock | Nobody outside the server: no shape changed |
 | 2026-12-27 | **UX §6, "Two people at once"**: a gate check's night is the server's clock but for a check that sat on the phone, as §8 above (`d7576d5`). The UX said always the server's clock | The same change as §8; the UX is where the owner reads it | The owner, through the UX |
+| 2026-12-27 | **§11, a mark the server never took, and §12**: at start and when a copy opens, `v2/sync.js` sends again each `hz-` entry of its copy that has no `receivedAt` and was not refused (`requeueMarks`) | Review the-floor-1: the list of what is still to send is in the small storage, written to the disk well after IndexedDB; a mark made with no signal and a power cut in between was on the phone, shown as made, and never sent. The fault is the data layer's and older than the hazri | Nobody: no shape changed, and the server already took a mark sent twice as one |

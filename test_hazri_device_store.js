@@ -158,6 +158,13 @@ async function serve(srv, url, opts) {
   if (u.indexOf('/push') >= 0) {
     const b = JSON.parse(opts.body);
     srv.pushes.push(clone(b.records));
+    // `stamps`: as sync_server.py does (test_hazri_server.py 3c), a mark it takes is stored one above the stamp it
+    // came with and carries `receivedAt`, so the phone's next pull brings it back with it.
+    if (srv.stamps) b.records.filter((r) => r.store === 'hazri' && /^hz-/.test(r.id)).forEach((r) => {
+      const at = r.updatedAt + 1, rev = 1 + Math.max(1, ...Object.keys(srv.table).map((k) => srv.table[k].rev));
+      srv.table['hazri|' + r.id] = { store: 'hazri', id: r.id, rev, updatedAt: at,
+        data: Object.assign(clone(r.data), { updatedAt: at, receivedAt: at, by: 'u-sup' }) };
+    });
     return res(200, { ok: true, applied: b.records.length, rejected: 0, refused: [], maxRev: 1 });
   }
   if (u.indexOf('/pull') >= 0) {
@@ -350,6 +357,61 @@ async function main() {
       JSON.stringify({ thrown, off, asked }));
     await stopped(h);
     check('6. neither call changes a store', rowsOf(dev) === before);
+  }
+
+  /* ---- 7. the power goes before the list reaches the disk (review the-floor-1) ---------------------------------
+   * Chrome commits IndexedDB at once and holds the small storage back (more than 30 s and less than 60 s, measured by
+   * the review). A mark made with no signal and the power cut inside that: the mark is on the device, and the list that
+   * says it still has to go is as it was before it. At the next start every hz- entry here that the server never took
+   * (no `receivedAt`, which the server stamps on each it accepts) goes back on the list, and nothing else does. */
+  {
+    const dev = device(), srv = newServer();
+    const h = await started(dev, srv);
+    const nightNow = '2026-12-26';
+    const hz = (tag, extra) => Object.assign({ id: 'hz-' + nightNow + '-' + tag, night: nightNow, crewId: 'c-test', mark: 'absent',
+      busId: null, seat: null, over: [], via: 'night', madeAt: Date.UTC(2026, 11, 26, 15, 0) }, extra || {});
+    const TAKEN = hz('taken', { receivedAt: Date.UTC(2026, 11, 26, 15, 1), by: 'u-sup' });     // as a pull brings it
+    const STORED = { id: 'hn-2026-12-25', night: '2026-12-25', people: {}, items: [], storedAt: Date.UTC(2026, 11, 26, 0, 31) };
+    await h.DB.putRaw('hazri', clone(TAKEN));
+    await h.DB.putRaw('hazri', clone(STORED));
+    await dev.idb.quiet();
+    const outboxKey = Object.keys(dev.ls).filter((k) => /^v2Outbox/.test(k) && !/^v2OutboxBy/.test(k));
+    const atDisk = clone(dev.ls);                                   // the small storage as the disk last had it
+    h.ctx.navigator.onLine = false;
+    h.ctx.fetch = async () => { throw new TypeError('Failed to fetch'); };
+    const MARK = hz('cut'), REFUSED = hz('refused', { mark: 'leave' });
+    await h.DB.put('hazri', clone(MARK));
+    await h.DB.put('hazri', clone(REFUSED));
+    await dev.idb.quiet();
+    const listedBefore = outboxKey.some((k) => (dev.ls[k] || '').indexOf('hazri|' + MARK.id) >= 0);
+    await stopped(h);
+    // the cut: the database keeps both marks, the small storage loses what it had not written; the server had refused one
+    dev.ls = atDisk;
+    const qKey = Object.keys(dev.ls).filter((k) => /^v2Quarantine/.test(k))[0] || 'v2Quarantine';
+    const q = JSON.parse(dev.ls[qKey] || '{}');
+    q['hazri|' + REFUSED.id] = { at: 1, status: 403, reason: 'a change to a night that has ended needs a reason' };
+    dev.ls[qKey] = JSON.stringify(q);
+    const lost = !Object.keys(dev.ls).some((k) => /^v2Outbox/.test(k) && (dev.ls[k] || '').indexOf(MARK.id) >= 0);
+    srv.pushes.length = 0;
+    srv.stamps = true;
+    const h2 = await started(dev, srv);
+    await ticks(h2, 3);
+    await stopped(h2);
+    const went = [].concat.apply([], srv.pushes).filter((r) => r.store === 'hazri').map((r) => r.id);
+    srv.pushes.length = 0;
+    const h3 = await started(dev, srv);
+    await ticks(h3, 3);
+    await stopped(h3);
+    const third = [].concat.apply([], srv.pushes).filter((r) => r.store === 'hazri').map((r) => r.id);
+    check('7. the cut is made: the mark was listed, and after it the list on the disk does not have it',
+      listedBefore && lost && !!rowOf(dev, 'hazri', MARK.id), JSON.stringify({ listedBefore, lost, outboxKey }));
+    check('7. at the next start the mark made here that the server never took is sent, once',
+      went.filter((id) => id === MARK.id).length === 1, JSON.stringify(went));
+    check('7. …and not one the server has (it has a receivedAt), nor a stored night, nor one it refused',
+      went.indexOf(TAKEN.id) < 0 && went.indexOf(STORED.id) < 0 && went.indexOf(REFUSED.id) < 0, JSON.stringify(went));
+    check('7. …and once the server\'s copy is back with its receivedAt, the start after sends none of them again',
+      !third.length && (rowOf(dev, 'hazri', MARK.id) || {}).receivedAt != null,
+      JSON.stringify({ third, mark: rowOf(dev, 'hazri', MARK.id) }));
   }
 
   console.log(fails ? '\n' + fails + ' FAILED' : '\nall passed');
