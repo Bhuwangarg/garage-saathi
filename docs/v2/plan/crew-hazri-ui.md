@@ -337,6 +337,7 @@ act.
 |---|---|---|---|
 | The list was never set (ended night; only when a bus had crew on the board or was let go at the gate) | bus icon, "Which buses ran?" (`hzRanTitle`) | "Nobody set the list for this night. 38 buses had crew on the board." (`hzWUnset`) | "Yes, all 38 ran" (`hzAAllRan`) · "Choose which ran" (`hzAChooseRan`): opens `hazriRan` |
 | Marked Absent or Leave, but seated on a bus on the list | person | "Marked Absent by Mohan at 20:12. On the board at 21:05, gate check: RJ14 PA 1023, Driver 1." (`hzWSeated`, `hzAtGate`) | "Absent" · "On duty on RJ14 PA 1023" `<small>` "Driver 1" (`hzAOnBus`) |
+| The same, on a night still running with no gate check for his bus | person | "Marked Absent by Mohan at 20:12. On the board now: RJ14 PA 1023, Driver 1." (`hzWSeatedNow`). The board is read now, so no time is said: the clock of the drawing would make the card say another minute each minute (D20; C6) | as above |
 | On two buses that both went through the gate | person | "On two buses that went through the gate: RJ14 PA 1023 at 21:05, and RJ14 PB 1037 at 22:40." (`hzWTwo`) | "On duty on RJ14 PB 1037" `<small>` "Driver 2 · gate check 22:40" (`hzAGateAt`) · "On duty on RJ14 PA 1023" `<small>` "Driver 1 · gate check 21:05" |
 | In a bus's overflow | person | "Extra driver on RJ14 PA 1023. A bus has seats for 2 drivers and 1 conductor." (`hzWOver`) | "Off" · "On duty on RJ14 PA 1023" `<small>` "Extra driver" (`hzExtraDriver` / `hzExtraConductor`) |
 | On the list, nobody seated at the night's end, no gate check | bus | "On the night's list. Nobody was on its seats at 06:00, and it had no gate check." (`hzWEmpty`) | "It did not run" (`hzADidNotRun`) · "Choose who was on it" (`hzAChooseWho`): opens `hazriBus` |
@@ -1150,6 +1151,7 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzCountedWillNot | Counted for now: will not run | अभी गिना जा रहा है: नहीं चलेगी |
 | hzCountedRan | Counted for now: ran | अभी गिना जा रहा है: चली |
 | hzWSeated | Marked {0} by {1} at {2}. On the board at {3}: {4}, {5}. | {1} ने {2} बजे {0} लगाई। {3} बजे बोर्ड पर: {4}, {5}। |
+| hzWSeatedNow | Marked {0} by {1} at {2}. On the board now: {3}, {4}. | {1} ने {2} बजे {0} लगाई। अभी बोर्ड पर: {3}, {4}। |
 | hzAtGate | {0}, gate check | {0}, गेट चेक |
 | hzWTwo | On two buses that went through the gate: {0} at {1}, and {2} at {3}. | दो बसों पर था जो गेट से निकलीं: {0} {1} बजे, और {2} {3} बजे। |
 | hzWOver | Extra {0} on {1}. A bus has seats for 2 drivers and 1 conductor. | {1} पर अतिरिक्त {0}। बस में 2 ड्राइवर और 1 कंडक्टर की सीट होती है। |
@@ -1456,7 +1458,7 @@ Each check must go red when the thing it covers is broken. "Red by" says how to 
 | C3 | Every `hz` word has `en` and `hi` and no emoji (the repo's word test), and no `hz` word contains `!` (a line added to that test) | Dropping a `hi`; adding `!` to `hzSettled` |
 | C4 | B1-B8 at 6x on the fleet fixture | B1: removing `content-visibility` from `.hz-mrow` (`NEXTHZS_BREAK=cv`). B4: work added at each scroll (`NEXTHZS_BREAK=slow`); without `content-visibility` B4 gets faster, so that does not turn it red. |
 | C5 | Hindi and English at 360x740, in a 600px sheet at 1366x768, and on the desk at 1366x768 and 1280x720. For every text element of all six sheets, the seat question, the Close dialog and the footers: `scrollWidth <= clientWidth + 1`, and nothing scrolls sideways. | Removing `sh-wrap` from a night row's sub |
-| C6 | Tonight's row, then the night, then a person, then "Put somebody on his seat": at most two `.k-sheet:not(.k-page)` exist, and only the top entry takes taps. Back returns to the person's night as it was. | Opening the seat picker without `page` |
+| C6 | Tonight's row, then the night, then a person, then "Put somebody on his seat": at most two `.k-sheet:not(.k-page)` exist, and only the top entry takes taps. Back returns to the person's night as it was, though a minute has turned while the seat picker was open. | Opening the seat picker without `page`; the board of a night still running said at the minute it is drawn |
 | C7 | The seat question is asked on take-off and on picking a name for a held seat, for a bus on tonight's list. It is not asked for a bus not on the list, an empty seat, `args.why`, or a reader without `hazri`. | Dropping the running test |
 | C8 | "Did not come" writes Absent for tonight and takes him off. Picking a name for a held seat leaves the old holder on no seat: not Driver 2, not overflow. | Calling `fillSeat` without `emptySeat` |
 | C9 | Seating a man marked Absent tonight writes On duty by the seater. His Absent mark stays in the night's history. | Skipping `markSeated` |

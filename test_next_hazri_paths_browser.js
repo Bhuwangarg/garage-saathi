@@ -3,7 +3,7 @@
  * What one sheet draws and writes is that sheet's own test_next_hazri_*.
  *
  *   C6   the crew manager on a 360 by 740 phone: Tonight's Hazri row, the night, a person, "Put somebody on his seat",
- *        and Back.
+ *        and Back. The app's clock turns a minute while the seat picker is open, as it does for anybody who reads it.
  *   C21  the owner on the desk at 1366 by 768, by keyboard alone, from the side bar to a changed mark. Every key is a
  *        real one, given to the page as an input event.
  *   C19  "reduce motion" asked of the browser: nothing of the hazri's fades in or shrinks under a finger.
@@ -12,6 +12,7 @@
  * Env: NEXTHZP_ONLY  part of a check's name: the run stops after that check · CHROME_BIN
  *      NEXTHZP_BREAK  the feature broken inside the page, to see the check that covers it go red (no file is edited):
  *        nopage   the seat picker opened without `page`                  (C6)
+ *        clock    a running night's board said at the minute it is drawn  (C6)
  *        nofocus  no control gets the cursor back after a redraw          (C21)
  *        motion   the stylesheet's reduced-motion block deleted          (C19)
  * Every login gets a random PIN, never printed. Every name and number here is invented. */
@@ -124,6 +125,10 @@ K.check('C6 Tonight, the night, a person, "Put somebody on his seat": two sheets
   if (BREAK === 'nopage') {
     await t.eval('(function(){ var reg = App.registry().sheets, was = reg.seatPicker; reg.seatPicker = function (a, ctx) { var b = {}, k; for (k in a) if (k !== "page") b[k] = a[k]; return was(b, ctx); }; return true; })()');
   }
+  if (BREAK === 'clock') {        // the board of a night still running said at the minute it is drawn, as it was until 27 Dec
+    await t.eval('(function(){ var was = NextHazri.night; NextHazri.night = function (c, d, now) { var n = was.apply(this, arguments);'
+      + ' (n.items || []).forEach(function (i) { if (i.kind === "seated" && !i.facts.gate && i.facts.readAt === null) i.facts.readAt = now; }); return n; }; return true; })()');
+  }
   await sleep(600);
   await t.press('[data-control="hazri-night"]', 'Tonight\'s Hazri row');
   await layers(t, ['hazriNight'], 'the night');
@@ -140,11 +145,19 @@ K.check('C6 Tonight, the night, a person, "Put somebody on his seat": two sheets
     ['title', 'sub', 'body'].forEach((k) => assert(is[k] === was[k], 'after ' + how + ' the ' + k + ' changed: ' + json([was[k], is[k]])));
     assert(Math.abs(is.scroll - was.scroll) <= 1, 'after ' + how + ' the scroll went from ' + was.scroll + ' to ' + is.scroll);
   };
+  /* Somebody reads the list of who could take the seat, and a minute turns meanwhile. The app's clock (Sync.now, which
+     every sheet reads) goes a minute on, or back where on would end the night. Until 27 Dec the person's night said
+     "On the board at 21:43" with the minute it was drawn: Back drew it again saying 21:44, the body was made anew, and
+     the cursor left "Put somebody on his seat" for the page. Red only when a real minute turned between the two reads
+     (CI on 2f7fa3d); now every run. */
+  const minuteOn = '(function(){ var was = Sync.now, d = NextHazri.nightOf(was() + 60000) === NextHazri.nightOf(was()) ? 60000 : -60000;'
+    + ' Sync.now = function () { return was() + d; }; return d; })()';
   const seat = async () => {
     await t.press('[data-act="hzPutSeat"]', 'put somebody on his seat');
     await t.waitFor('!!document.querySelector("#fl-sp-body")', 8000, 'the seat picker');
     const got = await layers(t, ['hazriNight', 'hazriPerson', 'seatPicker'], 'the seat picker');
     assert(got[2].page, 'the seat picker is not a page: ' + json(got));
+    assert(Math.abs(await t.eval(minuteOn)) === 60000, 'the app\'s clock did not move');
     await sleep(300);
   };
   await seat();

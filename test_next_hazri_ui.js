@@ -29,7 +29,7 @@ const test = (name, fn) => tests.push({ name, fn });
 const at = (d, h, m) => Date.parse('2026-12-' + d + 'T' + h + ':' + m + ':00+05:30');
 const online = (v) => Object.defineProperty(global, 'navigator', { value: { onLine: v }, configurable: true, writable: true });
 
-const IDS = ('hzTitle hzNightOf hzFirstNight hzClosedOther hzOffline hzWaitArrive hzNotOnPhone hzBegan hzThisNight hzToSettle hzNToSettle hzOneToSettle hzDuty hzOff hzLeave hzAbsent hzAll hzSearch hzMonthBefore hzMonthAfter hzThisMonth hzOpen hzClosedBy hzUntilShort hzShared hzNoNumber hzCounted hzCountedNotRun hzCountedRan hzWSeated hzAtGate hzWTwo hzWOver hzDriverLc hzConductorLc hzExtraDriver hzExtraConductor hzWEmpty hzWHeld hzWOffList hzWTwoMarks hzWLate hzWUnset hzAOnBus hzAGateAt hzADidNotRun hzAChooseWho hzAWentLater hzADidNotGo hzARan hzAAllRan hzAChooseRan hzAThey hzATheyOff hzAndMore hzAStored hzMade hzMadeReached hzSettled hzRanTitle hzTheList hzQ hzQSub hzQGoes hzQAbsent hzQAbsentS hzQLeave hzQLeaveS hzQMove hzQMoveS hzWEmptyNow hzCountedWillNot hzAWillNotRun hzWUnsetOne hzAAllRanOne').split(' ');
+const IDS = ('hzTitle hzNightOf hzFirstNight hzClosedOther hzOffline hzWaitArrive hzNotOnPhone hzBegan hzThisNight hzToSettle hzNToSettle hzOneToSettle hzDuty hzOff hzLeave hzAbsent hzAll hzSearch hzMonthBefore hzMonthAfter hzThisMonth hzOpen hzClosedBy hzUntilShort hzShared hzNoNumber hzCounted hzCountedNotRun hzCountedRan hzWSeated hzAtGate hzWTwo hzWOver hzDriverLc hzConductorLc hzExtraDriver hzExtraConductor hzWEmpty hzWHeld hzWOffList hzWTwoMarks hzWLate hzWUnset hzAOnBus hzAGateAt hzADidNotRun hzAChooseWho hzAWentLater hzADidNotGo hzARan hzAAllRan hzAChooseRan hzAThey hzATheyOff hzAndMore hzAStored hzMade hzMadeReached hzSettled hzRanTitle hzTheList hzQ hzQSub hzQGoes hzQAbsent hzQAbsentS hzQLeave hzQLeaveS hzQMove hzQMoveS hzWEmptyNow hzCountedWillNot hzAWillNotRun hzWUnsetOne hzAAllRanOne hzWSeatedNow').split(' ');
 
 /* ================================================================= C1: the stylesheet */
 
@@ -147,8 +147,8 @@ test('the hazri docs and sheets, and the crew form, show no phone number but an 
 
 /* ================================================================= C3 and W1: the words */
 
-test('C3: the 75 ids, each with English and Hindi, no emoji or symbol and no exclamation mark', () => {
-  assert.strictEqual(IDS.length, 75);
+test('C3: the 76 ids, each with English and Hindi, no emoji or symbol and no exclamation mark', () => {
+  assert.strictEqual(IDS.length, 76);
   assert.deepStrictEqual(Object.keys(U.WORDS).sort(), IDS.slice().sort());
   const all = W.all();
   IDS.forEach((id) => {
@@ -316,6 +316,17 @@ CASES.forEach(([kind, more, title, why, counted, answers]) => {
       off.forEach((b) => assert(b.indexOf('aria-disabled="true"') > 0 && b.indexOf('data-why="' + esc(reason) + '"') > 0, b));
     });
   });
+});
+
+test('itemCard seated: the board of a night still running is the board now, not the minute it is drawn; at the end, 06:00', () => {
+  const facts = (readAt) => Object.assign({}, CASES[1][1].facts, { gate: false, readAt });
+  const card = (readAt) => U.itemCard(itemOf('seated', Object.assign({}, CASES[1][1], { facts: facts(readAt) })), {});
+  const now = card(null);
+  assert(now.indexOf('<p class="hz-item-w">Marked Absent by Mohan at 20:12. On the board now: RJ14 PA 1023, Driver 1.</p>') > 0, now);
+  assert.strictEqual(card(undefined), now);
+  assert(card(at('27', '06', '00')).indexOf('On the board at 06:00: RJ14 PA 1023, Driver 1.') > 0);
+  W.setLang('hi');
+  try { const hi = card(null); assert(hi.indexOf('लगाई। अभी बोर्ड पर: RJ14 PA 1023, ड्राइवर 1।</p>') > 0 && hi.indexOf('बजे बोर्ड पर') < 0, hi); } finally { W.setLang('en'); }
 });
 
 test('itemCard unset at one bus: "1 bus had", "Yes, it ran"', () => {

@@ -179,7 +179,7 @@ Answer = { mark?, busId?, reg?, seat?, gateAt?, byName?, madeAt?, receivedAt?, r
 | `kind` | `facts` | `answers[0]` / `answers[1]` (UI §5.2 table) |
 |---|---|---|
 | `unset` | `{ n }` buses with crew on the board | `{ ran: true }` "Yes, all n ran" / `{ opens: 'hazriRan' }` |
-| `seated` | `{ mark, byName, madeAt, readAt, reg, seat, gate }` | `{ mark }` / `{ mark: 'duty', busId, reg, seat }` |
+| `seated` | `{ mark, byName, madeAt, readAt, reg, seat, gate }`; `readAt` the gate check's time or the night's end, null while the night runs and no gate check read his bus (the board now) | `{ mark }` / `{ mark: 'duty', busId, reg, seat }` |
 | `twoGates` | `{ a: { reg, seat, gateAt }, b: { ... } }`, b the later | duty on b / duty on a, each `{ mark: 'duty', busId, reg, seat, gateAt }` |
 | `overflow` | `{ role, reg }` | `{ mark: 'off' }` / `{ mark: 'duty', busId, reg, seat }` |
 | `empty` | `{ reg }` | `{ ran: false }` / `{ opens: 'hazriBus' }` |

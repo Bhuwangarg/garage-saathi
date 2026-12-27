@@ -41,6 +41,7 @@ var NextHazriUi = (function (root) {
     hzCountedWillNot: { en: 'Counted for now: will not run', hi: 'अभी गिना जा रहा है: नहीं चलेगी' },
     hzCountedRan: { en: 'Counted for now: ran', hi: 'अभी गिना जा रहा है: चली' },
     hzWSeated: { en: 'Marked {0} by {1} at {2}. On the board at {3}: {4}, {5}.', hi: '{1} ने {2} बजे {0} लगाई। {3} बजे बोर्ड पर: {4}, {5}।' },
+    hzWSeatedNow: { en: 'Marked {0} by {1} at {2}. On the board now: {3}, {4}.', hi: '{1} ने {2} बजे {0} लगाई। अभी बोर्ड पर: {3}, {4}।' },
     hzAtGate: { en: '{0}, gate check', hi: '{0}, गेट चेक' },
     hzWTwo: { en: 'On two buses that went through the gate: {0} at {1}, and {2} at {3}.', hi: 'दो बसों पर था जो गेट से निकलीं: {0} {1} बजे, और {2} {3} बजे।' },
     hzWOver: { en: 'Extra {0} on {1}. A bus has seats for 2 drivers and 1 conductor.', hi: '{1} पर अतिरिक्त {0}। बस में 2 ड्राइवर और 1 कंडक्टर की सीट होती है।' },
@@ -191,7 +192,10 @@ var NextHazriUi = (function (root) {
     var f = item.facts || {};
     switch (item.kind) {
       case 'unset': return f.n === 1 ? tt('hzWUnsetOne') : tt('hzWUnset', [f.n]);
-      case 'seated': return tt('hzWSeated', [markWord(f.mark), f.byName, clock(f.madeAt), f.gate ? tt('hzAtGate', [clock(f.readAt)]) : clock(f.readAt), f.reg, seatWord(f.seat)]);
+      case 'seated':
+        // a board read at no time yet is the board now (NextHazri: readAt null), never the minute it is drawn
+        if (!f.gate && (f.readAt === null || f.readAt === undefined)) return tt('hzWSeatedNow', [markWord(f.mark), f.byName, clock(f.madeAt), f.reg, seatWord(f.seat)]);
+        return tt('hzWSeated', [markWord(f.mark), f.byName, clock(f.madeAt), f.gate ? tt('hzAtGate', [clock(f.readAt)]) : clock(f.readAt), f.reg, seatWord(f.seat)]);
       case 'twoGates': return tt('hzWTwo', [f.a.reg, clock(f.a.gateAt), f.b.reg, clock(f.b.gateAt)]);
       case 'overflow': return tt('hzWOver', [tt(f.role === 'conductor' ? 'hzConductorLc' : 'hzDriverLc'), f.reg]);
       case 'empty': return running ? tt('hzWEmptyNow') : tt('hzWEmpty', { t: endsAt() });

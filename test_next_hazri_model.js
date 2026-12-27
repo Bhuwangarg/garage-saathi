@@ -179,7 +179,11 @@ test('Absent, then seated again by the seater, is On duty; Absent while still se
   same(kinds(still), ['seated']);
   assert.strictEqual(person(still, 'a').mark, 'absent');
   same(still.items[0].answers, [{ mark: 'absent' }, { mark: 'duty', busId: 'b1', reg: 'XX00 HZ 0001', seat: 'd1' }]);
-  same(still.items[0].facts, { mark: 'absent', byName: 'Test Mohan', madeAt: at(D, 19), reg: 'XX00 HZ 0001', seat: 'd1', gate: false, readAt: EVENING });
+  /* the night still runs and no gate check read his bus: the board is the board now, read at no time */
+  same(still.items[0].facts, { mark: 'absent', byName: 'Test Mohan', madeAt: at(D, 19), reg: 'XX00 HZ 0001', seat: 'd1', gate: false, readAt: null });
+  /* ...so its item is the same a minute on: what the card says does not move with the clock (paths C6, 27 Dec) */
+  same(H.night(fleet({ hazri: [absent] }), D, EVENING + 60000).items, still.items, 'a minute on');
+  same(H.night(fleet({ hazri: [absent] }), D, MORNING).items[0].facts.readAt, at(NEXT_D, 6), 'ended: the board at the night\'s end');
   const again = H.night(fleet({ hazri: [absent, mark('a', 'duty', 20, { busId: 'b1', seat: 'd1', over: [absent.id] })] }), D, EVENING);
   assert.strictEqual(person(again, 'a').mark, 'duty');
   same(again.items, []);

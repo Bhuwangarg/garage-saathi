@@ -687,9 +687,14 @@ var NextHazri = (function (root) {
       out.facts = { n: arr(ref.buses).length };
       a = [{ ran: true }, { opens: 'hazriRan' }];
     } else if (it.kind === 'seated') {
+      /* readAt: when the board he is seated on was read, at the gate check or at the night's end. On a night still
+         running with neither it is read now, which is no time (null; "board now", as the rows and his night say it). It
+         was the clock of the call, so the night said another minute each minute, and whatever drew it again after one had
+         turned (Back from the seat picker, a pull landing) made the whole body anew: the cursor went to the page, and
+         test_next_hazri_paths_browser.js C6 was red whenever a minute turned inside it (CI on 2f7fa3d, 27 Dec). */
       var e = entry(ref.entryId);
       out.facts = { mark: e.mark, byName: byName(e), madeAt: e.madeAt, reg: reg, seat: ref.seat, gate: ref.counted === 'gate',
-        readAt: ref.counted === 'gate' ? checkAt(data, busId, ref.checkId) : data.ended ? data.endsAt : w.now };
+        readAt: ref.counted === 'gate' ? checkAt(data, busId, ref.checkId) : data.ended ? data.endsAt : null };
     } else if (it.kind === 'two') {
       var later = busOfCheck(data, ref.checks[0]), earlier = busOfCheck(data, ref.checks[1]);
       a[0].gateAt = checkAt(data, later, ref.checks[0]);
