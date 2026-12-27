@@ -15,6 +15,7 @@
  *        clock    a running night's board said at the minute it is drawn  (C6)
  *        nofocus  no control gets the cursor back after a redraw          (C21)
  *        motion   the stylesheet's reduced-motion block deleted          (C19)
+ *        split    a Leave written in two transactions, half its nights each (the-floor-1)
  * Every login gets a random PIN, never printed. Every name and number here is invented. */
 'use strict';
 process.env.TZ = process.env.TZ || 'Asia/Kolkata';
@@ -305,7 +306,15 @@ K.check('C19 reduce motion: what fades in (.hz-in) has no animation, and an answ
 
 /* A Leave until a far date is one act. Night by night it was a transaction and a whole read of the store again for each
  * night: a power cut part way kept the first nights only, and the PC answered late for seconds after (61 nights: 63 reads
- * of the store, long tasks summing 6.3 s at 6x). Counted with no signal, so that no pull writes the store meanwhile. */
+ * of the store, long tasks summing 6.3 s at 6x). Counted with no signal, so that no pull writes the store meanwhile.
+ *
+ * What is counted is the transactions that carry the Leave's own entries, not every readwrite transaction over hazri
+ * while the check looks. The store has other writers, and one of them is not a pull: the housekeeping prune
+ * (Cache.prune, 8 s after the page starts, next/session.js) is a readwrite transaction over hazri, and on a loaded box it
+ * fell inside the 3 s this check waits. That was every red run of "readwrite transactions over hazri for the Leave: 2"
+ * (27 Dec 2026, 8 of 26 at 16 suites at once, the page keeping each transaction's stack: DB.putMany for the Leave, then
+ * DB.pruneBefore from Cache.prune 2.2 to 3.0 s later); the Leave was one transaction in all 40 runs. So the prune is run
+ * here beside the Leave every time, and the check holds with it there: counted the old way, it is red on every run. */
 K.check('a Leave of 31 nights is one transaction and one read of the store again, and all 31 go out', async () => {
   const t = await signedIn(K.idOf('cm'), 360, 740);
   const night = await t.eval('NextHazri.nightOf(Sync.now())');
@@ -314,16 +323,27 @@ K.check('a Leave of 31 nights is one transaction and one read of the store again
   await t.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
   await t.waitFor('navigator.onLine === false', 5000, 'no signal');
   await sleep(500);
-  await t.eval('(function(){ var c = window.__hzc = { tx: 0, reads: 0 }, tx = IDBDatabase.prototype.transaction, all = DB.all;'
-    + ' IDBDatabase.prototype.transaction = function (names, mode) { if (mode === "readwrite" && [].concat(names).indexOf("hazri") >= 0) c.tx++; return tx.apply(this, arguments); };'
+  /* every readwrite transaction over hazri, each with the ids put into hazri on it */
+  await t.eval('(function(){ var c = window.__hzc = { txs: [], reads: 0 }, tx = IDBDatabase.prototype.transaction, put = IDBObjectStore.prototype.put, all = DB.all;'
+    + ' IDBDatabase.prototype.transaction = function (names, mode) { var x = tx.apply(this, arguments);'
+    + ' if (mode === "readwrite" && [].concat(names).indexOf("hazri") >= 0) { x.__hzc = []; c.txs.push(x.__hzc); } return x; };'
+    + ' IDBObjectStore.prototype.put = function (v) { if (this.name === "hazri" && this.transaction.__hzc) this.transaction.__hzc.push(v && v.id); return put.apply(this, arguments); };'
     + ' DB.all = function (s) { if (s === "hazri") c.reads++; return all.apply(this, arguments); }; return true; })()');
-  await t.eval('NextHazri.writeLeave(App.context(false), "c-hz-free", ' + json(night) + ', ' + json(until) + ').then(function () { return true; })');
+  if (BREAK === 'split') {
+    await t.eval('(function(){ var many = DB.putMany; DB.putMany = function (list) { if (list.length < 2) return many.apply(DB, arguments);'
+      + ' var h = Math.ceil(list.length / 2); return many.call(DB, list.slice(0, h)).then(function () { return many.call(DB, list.slice(h)); }); }; return true; })()');
+  }
+  await t.eval('Promise.all([NextHazri.writeLeave(App.context(false), "c-hz-free", ' + json(night) + ', ' + json(until) + '), Cache.prune()]).then(function () { return true; })');
   await sleep(3000);
   const c = await t.eval('window.__hzc');
   const ids = await t.eval('S.cache.hazri.filter(function (r) { return r.crewId === "c-hz-free" && r.mark === "leave" && r.until === ' + json(until) + '; })'
     + '.map(function (r) { return r.id; })');
   assert(ids.length === 31, 'the nights of the Leave on the device: ' + ids.length);
-  assert(c.tx === 1, 'readwrite transactions over hazri for the Leave: ' + c.tx);
+  const carried = c.txs.filter((put) => put.some((id) => ids.indexOf(id) >= 0));
+  assert(carried.length === 1, 'readwrite transactions over hazri that carry the Leave: ' + carried.length + ' (its nights in each: '
+    + json(carried.map((put) => put.filter((id) => ids.indexOf(id) >= 0).length)) + ')');
+  assert(ids.every((id) => carried[0].indexOf(id) >= 0), 'nights of the Leave not in its transaction: ' + ids.filter((id) => carried[0].indexOf(id) < 0).length);
+  assert(c.txs.length >= 2, 'the prune opened no readwrite transaction over hazri beside the Leave: ' + c.txs.length + ' in all');
   assert(c.reads <= 2, 'whole reads of the hazri store after it: ' + c.reads);
   const listed = await t.eval('Sync.pendingIds("hazri")');
   assert(ids.every((id) => listed.indexOf(id) >= 0), 'not all 31 are listed to send: ' + ids.filter((id) => listed.indexOf(id) < 0).length + ' missing');
