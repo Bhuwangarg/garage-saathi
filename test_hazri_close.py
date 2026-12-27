@@ -256,5 +256,24 @@ src.first = R.add_nights(D, -3)
 eq("6. the first night moved three earlier: three behind, and not ok", C.health(src, END + 24 * HOUR),
    {"first": R.add_nights(D, -3), "last": R.add_nights(D, 1), "due": R.add_nights(D, 1), "behind": 3, "ok": False})
 
+# ---- 7. what the contract and the UX say of this file ----
+# They said a check's night was always the server's and its startedAt never read, and that the first call read one row
+# under _base_rev, for two rounds after the code had changed. The numbers in the words are this file's.
+PLAN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "v2", "plan")
+contract = open(os.path.join(PLAN, "crew-hazri-contract.md"), encoding="utf-8").read()
+ux = open(os.path.join(PLAN, "crew-hazri-ux.md"), encoding="utf-8").read()
+s8 = contract.split("\n## 8. ")[1].split("\n## 9. ")[0]
+s9 = contract.split("\n## 9. ")[1].split("\n## 10. ")[0]
+row = next((ln for ln in contract.split("\n## 15. ")[1].splitlines() if "15 minutes fast" in ln), "")
+two = ux.split("**Two people at once.**")[1].split("\n\n")[0]
+check("7. the numbers the words give are this file's", R.TRUST_MS == 10 * 60000 and C._HELD_CHECK_MS == 20 * 3600000)
+check("7. contract 8: the night of a check that sat on the phone, its ten minutes and twenty hours",
+      "night_at_receipt" in s8 and "10 minutes" in s8 and "20 hours" in s8)
+check("7. contract 15: stamp_gate is not said never to read startedAt", "never `startedAt`" not in row and "sat on the phone" in row, row)
+check("7. UX 6: a check's night is not said always to be the server's clock",
+      "ten minutes" in two and "twenty hours" in two and "always the server's clock: a phone" not in two, two)
+check("7. contract 9: the lock before what to store is read, the range count, and behind from the first night",
+      "src.lock()" in s9 and "range" in s9 and "one primary-key row" not in s9 and "wherever" in s9)
+
 print("%d failed" % len(fails) if fails else "all passed")
 sys.exit(1 if fails else 0)

@@ -270,7 +270,7 @@ push response's `refused` list, as `{store: "hazri", id, reason}`, with `reason`
 | 13 | **The month is closed** (`hm-` exists), and the writer is not the owner: `madeAt < closedAt` stamps `afterClose` and is accepted (inert, §7); otherwise refused | `this month is closed; only the owner can change it` |
 | 14 | **A change**: `reason` non-empty. `mark` must be one of the four (#11). With `duty`, `busId` must be in the stored night's `list`, or a bus with a released or approved check in its `buses` | `that bus was not on the night's list or let go at its gate` |
 | | Accepted as a change. | — |
-| 15 | **An answer**: `item` set, no reason. It must fit an item of the night as `settle` gives it (§7), open or settled: the item exists, `answer` indexes one of its answers, and the entry is either one of that answer's effects (same `crewId`, `mark`, `busId`, `seat`), or `mark: null` with `crewId` null or the item's person. For `choose: "bus"`: `mark: "duty"`, `busId` the item's bus, `seat` in `d1 d2 con`, and the person on the roster. For `choose: "buses"`: `mark: null` with `buses`, or `mark: "off"` with a person on the roster | (if it does not fit, go to #16) |
+| 15 | **An answer**: `item` set, no reason. It must fit an item of the night as `settle` gives it (§7), open or settled: the item exists, `answer` indexes one of its answers, and the entry is either one of that answer's effects (same `crewId`, `mark`, `busId`, `seat`), or `mark: null` with `crewId` null or the item's person. For `choose: "bus"`: `mark: "duty"`, `busId` the item's bus, `seat` in `d1 d2 con`, and the person on the roster. For `choose: "buses"`: `mark: null` with `buses`, or `mark: "off"` for a man on the roster who, in the night as `settle` gives it, is on duty on a bus the item asked about (`ref.buses`) that the latest "which ran" answer left unticked. The latest is the item's `mark: null` answer-1 entry with `buses` that is neither deleted nor `afterClose`, by `receivedAt` and then id; with none, no Off fits. That Off is exactly what `setRan` writes (`next/sheets/hazri.js`), and any other is a change that needs a reason (#17) | (if it does not fit, go to #16) |
 | | Accepted as an answer. | — |
 | 16 | **A late arrival**: no reason, and `madeAt` (as corrected) before the night's end. Stamped `late: true` and accepted. It changes nothing by itself. If it differs, it becomes a `late:` item (§7) | — |
 | 17 | Anything else after the night ends | `a change to a night that has ended needs a reason` |
@@ -283,7 +283,11 @@ push response's `refused` list, as `{store: "hazri", id, reason}`, with `reason`
 - **The change log.** `hazri` joins `CHANGELOG_NO_ADD`: a mark is a log already. An entry accepted at #14 writes one
   line itself, action `"change"`, store `hazri`, in the push's own transaction. Its about is
   `{"crewId": <crewId>, "date": <night>}`, and `_CL_ABOUT["hazri"] = ("crewId", "date")` says so. Its fields are
-  `{"mark": [<the effective mark before>, <the new mark>], "reason": [null, <reason>]}`. Only the owner reads the log
+  `{"mark": [<the effective mark before>, <the new mark>], "reason": [null, <reason>]}`. An entry that takes a `late:` item
+  (§7: no reason, `mark` set, its answer 1) writes a line too, for of all the answers it alone can set any mark on any
+  bus: the same action and about, fields `{"mark": [<before>, <new>]}` and no reason. Its answer 0 says what already
+  stood, and writes none; so does a taken late mark whose mark and bus are what stood. In either line, when both marks
+  are `duty` the fields add `"busId": [<the bus before>, <the new bus>]`. Only the owner reads the log
   (unchanged). The owner's log sheet needs a word for the store: `CL.THINGS.hazri` in `next/sheets/changelog.js`, in
   English and Hindi (§13). `test_next_changelog.js` stays red until it is there.
 
@@ -435,7 +439,7 @@ On every write to `gatechecks` that the gate guard accepts:
 
 | Field | Set | Then |
 |---|---|---|
-| `night` | at first receipt: `night_of(server now)` | kept from the stored check, whatever a phone sends |
+| `night` | at first receipt: `night_of(server now)`, but for a check that sat on the phone: when its `startedAt` is more than 10 minutes (`TRUST_MS`) and less than 20 hours before that first receipt, and falls in a night that has ended, it keeps `night_of(startedAt)` (`hazri_close.night_at_receipt`) | kept from the stored check, whatever a phone sends |
 | `receivedAt` | at first receipt: server now | kept |
 | `board`, `boardAt` | at first receipt, and on every accepted write whose `status` differs from the stored one: `seats_of(crew the server holds)` for this bus, and server now | kept when the status does not change |
 
@@ -446,6 +450,12 @@ On every write to `gatechecks` that the gate guard accepts:
 - `date` (the phone's calendar day) is unchanged. Readers of the night use `night`. For a check from before this build,
   with no `night`, the close uses `night_of(startedAt)`.
 - The existing refusal of a `startedAt` more than 5 minutes ahead is unchanged (§0 point 12).
+- **A check that sat on the phone** (passed at 21:00 with no signal, first received at 07:00) keeps the night it was
+  started in. Stamped with the server's night it would be the next night's gate reading of that bus, its board read at
+  07:00, and Tonight would take it as that night's check. The night it keeps was stored before the push applied the
+  check (§9: the close runs first), so it changes no stored night. The phone's clock can only move a check back, and
+  by less than a day: a start 20 hours or more before receipt, a phone a whole day behind, or one in the running night
+  takes the server's night. A resend the next evening cannot be told from a phone a day behind.
 - Next's Tonight takes a check as tonight's when its `night` equals the running night. That replaces the 20-hour
   window (UX §10). This is the frontend's change, and this field is what makes it possible.
 
@@ -454,7 +464,8 @@ On every write to `gatechecks` that the gate guard accepts:
 ## 9. The night is stored
 
 `hazri_close.close_due(src, now)` stores every night from the first night up to `night_of(now) - 1` that has no `hn-`,
-oldest first, at most 7 per call.
+oldest first, at most 7 per call, wherever the gap is: when the owner moves the first night earlier, the nights before
+the stored ones are due too.
 
 - **Who calls it.**
   - `push()`, inside its transaction, right after `_base_rev`, before any record is applied.
@@ -462,11 +473,17 @@ oldest first, at most 7 per call.
     own work.
   - Any other server route that writes `drivers`, `nightlist` or `gatechecks`, inside its transaction before it writes.
 - **Cheap when done.** Each container remembers the last night it knows is stored, and calls after that return at once.
-  The first call in a container reads one primary-key row (`hn-<due night>`).
+  The first call in a container after 06:00 reads one count: the stored nights from the first night to the one due, by
+  the primary key's range (`hn-<first>` to `hn-<due>`). Measured in `4cb2ea7`, median of 200 with three years of nights
+  and 80,700 other rows: 0.034 ms on SQLite and 0.401 ms on Postgres 16, against 0.004 and 0.098 for the one row.
 - **Never costs a request.** It runs behind a savepoint (SQLite and Postgres). An exception rolls back to the savepoint,
   is logged by its type only, and leaves the request to go on. The container then waits 60 seconds before trying again.
-- **Under the write lock.** It takes `_base_rev` (the advisory lock on Postgres), checks that `hn-<night>` is absent,
-  and writes with `_upsert_record`. Two containers cannot both store a night: the second finds the first's record.
+- **Under the write lock.** It takes the writers' lock, `src.lock()` (`_base_rev`: the advisory lock on Postgres, held
+  to the end of the transaction), before it reads which nights to store, so that read includes whatever another
+  container has just stored and every night it writes takes its rev under the lock. It then checks that `hn-<night>` is
+  absent and writes with `_upsert_record`. `_HazriSrc.write` refuses a night written without the lock. Two containers
+  cannot both store a night (the second finds the first's record), and no stored night takes a rev below one a phone
+  has already read past.
 - **What it reads, for night N**:
   - every crew record;
   - the logins from the `users` table (id and role);
@@ -480,7 +497,7 @@ oldest first, at most 7 per call.
 - **The board is read as the server holds it when the night is stored.** With the cron and the close-before-write in
   `push()`, that is the board at 06:00. When a night is stored late (the server was down), `storedLate` says so.
 - **`/health`** gains `"hazri": {"first", "last", "due", "behind", "ok"}`. `behind` is the number of ended nights since
-  the first night that have no `hn-`. `ok` is false when `behind > 0` and it is more than 15 minutes past 06:00 IST. The
+  the first night that have no `hn-`, counted from the first night wherever they fall, not from the last stored one. `ok` is false when `behind > 0` and it is more than 15 minutes past 06:00 IST. The
   body's other fields are unchanged, and `permsOk` includes `assert_hazri_roles`. A green `ok` is read from the stored
   records, never from "the call returned".
 
@@ -639,7 +656,7 @@ Each is written before the code it covers and fails until then. "Where" names th
 | A man whose seat was given to another is not On duty unless a "Why?" said so | H1 | The board has B on d1 and A unseated: A Off (`rests: "none"`), B On duty |
 | A man in the overflow is an item | H1 | Third driver: `over:<id>`, Off proposed |
 | A man moved from a held bus to a released one is On duty once, on the released one | H1; H5 | Held bus X (end reading without him), released bus Y (gate reading with him): duty on Y, no `two`, and `held:X` without him |
-| A gate check from a phone set 15 minutes fast reads the board at the server's time | H3 `test_hazri_close.py`; H5 | `stamp_gate` uses its `now` and never `startedAt`. Through `push`: 4 minutes fast and 15 minutes slow give `boardAt` equal to server now. 15 minutes fast is refused by the existing rule, with nothing stored (§0 point 12) |
+| A gate check from a phone set 15 minutes fast reads the board at the server's time | H3 `test_hazri_close.py`; H5 | `stamp_gate` takes the board, `boardAt` and `receivedAt` from its `now`, and reads `startedAt` only for the night of a check that sat on the phone (§8). Through `push`: 4 minutes fast and 15 minutes slow give `boardAt` equal to server now. 15 minutes fast is refused by the existing rule, with nothing stored (§0 point 12). Started 21:00 and first received 07:00: the night it was started in, and the next night's stored record does not count it; 4 minutes slow at 06:02, a day behind, or received 21 hours after its start: the server's night |
 | A gate check started at 01:00 does not show as tonight's the next evening | H3; H5 | Server now = 27 Dec 01:00 IST gives `night: "2026-12-26"`; a phone set to yesterday gives the same |
 | A bus ticked at 00:30 lands on the evening's list | client test (frontend); H5 server half | A tick with server `at` = 27 Dec 00:30 into `nl-2026-12-26` counts in that night's stored list |
 | Call and Send are not offered for a number on two crew records | client only | — |
@@ -674,3 +691,8 @@ Beside these, each slice has its own red-by check (`crew-hazri-backend-slices.md
 |---|---|---|---|
 | 2026-12-26 | **Added §10.0**: `Sync.hazriClose(ym)` and `Sync.hazriMonth(ym)` in `v2/sync.js` (slice H2), and the note that `test_v2_own_answers.js` ties H2 to H5. In §13, a pointer to them and where the logins come from. Nothing published before was changed | The frontend lead's cut (`crew-hazri-frontend-slices.md` §5 S15) is written against these two calls. Next cannot reach the token itself | The frontend lead, through this table and the same message that hands over the cut |
 | 2026-12-27 | **§6 rule 4 and §6.2**: an ended night with an unset list raises `unset` only when the proposed list has a bus. Both sides (`hazri_rules.py`, `next/sheets/hazri.js`) and two vectors | Review the-flow-5: a garage with buses and no crew on them was asked "Yes, all 0 ran" for every ended night, and its month could not close until each was tapped. No answer to such an item could change a mark | The frontend lead, through this table: the mirror changed in the same commit |
+| 2026-12-27 | **§5 #15**: Off through a `choose: "buses"` answer fits only a man on duty on a bus the item asked about that the latest "which ran" answer left unticked (`hazri_rules._left_unticked`, in `07d7d85`). The text said any man on the roster | Review authorization-1: with the old fit, anybody in the three hazri roles could move a stored night's mark to Off with no reason and no line in the log | The frontend lead, through this table: `setRan` already writes exactly this, nothing on the phone changes |
+| 2026-12-27 | **§5, the change log**: taking a `late:` item (answer 1) writes a `change` line with the mark before and after, and none when it says what stood; a line between two `duty` marks adds `busId` before and after (`sync_server._hazri_change_line`, in `07d7d85`). The text named #14's line only | Review authorization-1: a taken late mark asks no reason and can set any mark on any bus, so a made-up `madeAt` could move a stored mark with nothing in the owner's log | The owner's log sheet reads the fields it is given; nothing to change there |
+| 2026-12-27 | **§8 and the §15 row on a phone 15 minutes fast**: a gate check that sat on the phone (its start more than 10 minutes and less than 20 hours before its first receipt, in a night that has ended) keeps the night it was started in (`hazri_close.night_at_receipt`, in `d7576d5`). The text said the night was always the server's and `startedAt` never read | Review the-data-1: a check passed at 21:00 and first received at 07:00 was the next night's gate reading of that bus, read at 07:00, and Tonight took it as that night's check | The frontend lead, through this table: Tonight reads `night` as before |
+| 2026-12-27 | **§9**: the first call after 06:00 reads a count of the stored nights by the primary key's range, not one row (`4cb2ea7`); `close_due` takes `src.lock()` before it reads what to store, and a night written without it is refused (`0421510`); due nights and `behind` count from the first night wherever the gap is (`4cb2ea7`) | Reviews the-data-2 and the-data-3: a first night moved earlier left its nights unstored with `/health` ok and Close refused for good; and nothing went red when a stored night took its rev outside the lock | Nobody outside the server: no shape changed |
+| 2026-12-27 | **UX §6, "Two people at once"**: a gate check's night is the server's clock but for a check that sat on the phone, as §8 above (`d7576d5`). The UX said always the server's clock | The same change as §8; the UX is where the owner reads it | The owner, through the UX |

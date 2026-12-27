@@ -342,8 +342,12 @@ becomes an item on that night. Nothing is lost, and nothing quietly replaces a s
 first, by the time it was made. A time ahead of the server's is replaced by the server's. A time more than ten
 minutes before the server received it is shown as such. Both are what a check-in gets today
 (`sync_server.py:2831-2840`). The person is an item with
-both names and both times. Which night a gate check belongs to, and when a bus's crew were read off the board, are
-always the server's clock: a phone set fast or set to yesterday cannot move a man to another bus or another night.
+both names and both times. When a bus's crew were read off the board is always the server's clock, and so is which
+night a gate check belongs to, but for one case: a phone set fast or set to yesterday cannot move a man to another bus
+or another night. The one case is a check that sat on the phone, made with no signal at the gate and first reaching
+the server after its night has ended: when it was started more than ten minutes and less than twenty hours before it
+arrived, it keeps the night it was started in. That night was stored before the check arrived, so it changes nothing
+stored, and it is not taken as the next night's check.
 
 **A closed month and a late arrival.** A mark that arrives after the close does not change the month. It is shown to
 the owner on that month as arrived after closing, to take or leave.

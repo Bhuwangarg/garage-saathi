@@ -359,6 +359,12 @@ db.execute("CREATE TABLE records(store TEXT, id TEXT)")
 db.executemany("INSERT INTO records VALUES('hazri',?)", [(i,) for i in ids])
 db.execute("INSERT INTO records VALUES('fuel','old')")
 check("the sweep is at least 500 ids", len(ids) >= 500, len(ids))
+
+# What contract 5 #15 says of Off through "which ran": for a round after _left_unticked it still said anybody on the roster.
+with open(os.path.join(HERE, "docs", "v2", "plan", "crew-hazri-contract.md"), encoding="utf-8") as f:
+    row15 = next((ln for ln in f.read().split("\n## 5. ")[1].split("\n## 6. ")[0].splitlines() if ln.startswith("| 15 |")), "")
+check("contract 5 #15: Off through choose buses fits only a bus the latest answer left unticked",
+      "left unticked" in row15 and "`mark: \"off\"` with a person on the roster" not in row15, row15)
 for now in (R.night_start("2026-03-01") - 1, R.night_start("2026-03-01"), EVE, R.night_end("2026-12-31") + 5):
     for days in (62, 70, 200):
         frag, params = R.kept_sql(now, days)

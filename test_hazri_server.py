@@ -507,6 +507,12 @@ def log():
     got = [json.loads(fields) for s, i, a_, about, fields in lines() if i == took["id"]]
     check("12d one that moves him from bus to bus names the buses",
           not r["refused"] and got == [{"mark": ["duty", "duty"], "busId": ["b2", "b1"]}], (r, got))
+    # what the contract says of these lines: it named #14's alone for a round after 12c and 12d were the server's
+    contract = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "v2", "plan",
+                                 "crew-hazri-contract.md"), encoding="utf-8").read()
+    para = next((p for p in contract.split("\n## 5. ")[1].split("\n## 6. ")[0].split("\n- ") if "**The change log.**" in p), "")
+    check("12e contract 5's change log says a taken late: mark writes a line, and duty to duty names the buses",
+          "`late:`" in para and "`\"busId\": [" in para, para)
 
 
 def late_tick():
