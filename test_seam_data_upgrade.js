@@ -143,7 +143,7 @@ const EDITS = [
   { name: 'a fill\'s litres put right', by: 'supervisor', seed: (w) => [{ store: 'fuel', id: 'f-old-' + w, at: T + HOUR, data: { busId: 'b-su-1', at: T + HOUR, loggedAt: T + HOUR, by: 'u-sup', litres: 120, cost: 11040, odometer: 118100, full: true, pump: 'Test Pump' } }],
     make: async (d, w) => d.ctx().write('fuel', Object.assign(await d.DB.get('fuel', 'f-old-' + w), { litres: 130 })),
     look: (w) => server('fuel', 'f-old-' + w), is: (f) => f.litres === 130 && f.cost === 11040 },
-  { name: 'a gate check begun', by: 'supervisor', seed: (w) => [bus('b-gc-' + w, 20 + nth(w)), driver('c-gc-' + w, 20 + nth(w), { busId: 'b-gc-' + w, driverSlot: 'driver1' })],
+  { name: 'a gate check begun', by: 'supervisor', gate: true, seed: (w) => [bus('b-gc-' + w, 20 + nth(w)), driver('c-gc-' + w, 20 + nth(w), { busId: 'b-gc-' + w, driverSlot: 'driver1' })],
     make: async (d, w) => {
       const g = d.NextTonight.payload(await d.DB.get('buses', 'b-gc-' + w), await d.DB.get('drivers', 'c-gc-' + w), PH(8), { at: Date.now(), id: 'gc-su-' + w, onDutyBoard: true });
       await d.ctx().write('gatechecks', g);
@@ -257,11 +257,21 @@ const isRec = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const fields = (k, a, b) => (isRec(a) && isRec(b) ? [].concat(...[...new Set(Object.keys(a).concat(Object.keys(b)))].filter((x) => !same(a[x], b[x])).map((x) => fields(k + '.' + x, a[x], b[x]))) : [[k, a, b]]);
 /* Everything of one way, against what the same change came to on the build before: what the server holds, and what each
  * person is told of it. `but`: the changes that end otherwise, looked at by themselves; `more`: what is told of them. */
+/* This build's server stamps a gate check with the night it belongs to and the board it read then (crew-hazri-contract.md
+ * §8). The build before's server stamps none of the four, so against its record they are set aside, and only they: the rest
+ * of the check is compared as before. Against a control that has them, they are compared like any other field. */
+const GATE_STAMPS = ['night', 'receivedAt', 'board', 'boardAt'];
+const unstamped = (now, was) => {
+  if (!isRec(now) || !isRec(was) || GATE_STAMPS.some((k) => k in was)) return now;
+  const out = Object.assign({}, now);
+  GATE_STAMPS.forEach((k) => { delete out[k]; });
+  return out;
+};
 async function compare(s, w, but, more) {
   const off = [], told = [];
   for (const e of EDITS) {
     if (but.indexOf(e.name) >= 0) continue;
-    const now = plain(w, await e.look(w)), was = control[e.name];
+    const was = control[e.name], now = e.gate ? unstamped(plain(w, await e.look(w)), was) : plain(w, await e.look(w));
     const f = [...new Set(Object.keys(now).concat(Object.keys(was)))].filter((k) => !same(now[k], was[k]));
     if (f.length) off.push(e.name + ' [field, on the build before, here]: ' + JSON.stringify([].concat(...f.map((k) => fields(k, was[k], now[k])))).slice(0, 700));
   }
