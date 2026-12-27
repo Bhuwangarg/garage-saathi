@@ -38,6 +38,7 @@ var NextHazriUi = (function (root) {
     hzNoNumber: { en: 'No number in the crew bank.', hi: 'क्रू बैंक में नंबर नहीं है।' },
     hzCounted: { en: 'Counted for now: {0}', hi: 'अभी गिना जा रहा है: {0}' },
     hzCountedNotRun: { en: 'Counted for now: did not run', hi: 'अभी गिना जा रहा है: नहीं चली' },
+    hzCountedWillNot: { en: 'Counted for now: will not run', hi: 'अभी गिना जा रहा है: नहीं चलेगी' },
     hzCountedRan: { en: 'Counted for now: ran', hi: 'अभी गिना जा रहा है: चली' },
     hzWSeated: { en: 'Marked {0} by {1} at {2}. On the board at {3}: {4}, {5}.', hi: '{1} ने {2} बजे {0} लगाई। {3} बजे बोर्ड पर: {4}, {5}।' },
     hzAtGate: { en: '{0}, gate check', hi: '{0}, गेट चेक' },
@@ -48,6 +49,7 @@ var NextHazriUi = (function (root) {
     hzExtraDriver: { en: 'Extra driver', hi: 'अतिरिक्त ड्राइवर' },
     hzExtraConductor: { en: 'Extra conductor', hi: 'अतिरिक्त कंडक्टर' },
     hzWEmpty: { en: 'On the night\'s list. Nobody was on its seats at {t}, and it had no gate check.', hi: 'रात की सूची में थी। सुबह {t} बजे इसकी सीटों पर कोई नहीं था, और गेट चेक नहीं हुआ।' },
+    hzWEmptyNow: { en: 'On the night\'s list. Nobody is on its seats now, and it has had no gate check.', hi: 'रात की सूची में है। अभी इसकी सीटों पर कोई नहीं है, और गेट चेक नहीं हुआ।' },
     hzWHeld: { en: 'Held at the gate check at {0}. Nobody let it go.', hi: '{0} बजे गेट चेक पर रोकी गई। किसी ने जाने नहीं दिया।' },
     hzWOffList: { en: 'Let go at the gate at {0}. It is not on the night\'s list.', hi: '{0} बजे गेट से जाने दी गई। यह रात की सूची में नहीं है।' },
     hzWTwoMarks: { en: 'Two different marks for this night.', hi: 'इस रात के लिए दो अलग हाज़िरी लगी हैं।' },
@@ -56,6 +58,7 @@ var NextHazriUi = (function (root) {
     hzAOnBus: { en: 'On duty on {0}', hi: '{0} पर ड्यूटी पर' },
     hzAGateAt: { en: '{0} · gate check {1}', hi: '{0} · गेट चेक {1}' },
     hzADidNotRun: { en: 'It did not run', hi: 'नहीं चली' },
+    hzAWillNotRun: { en: 'It will not run', hi: 'नहीं चलेगी' },
     hzAChooseWho: { en: 'Choose who was on it', hi: 'चुनें कौन था' },
     hzAWentLater: { en: 'It went later', hi: 'बाद में गई' },
     hzADidNotGo: { en: 'It did not go', hi: 'नहीं गई' },
@@ -181,14 +184,15 @@ var NextHazriUi = (function (root) {
 
   function seatWord(seat) { return SEAT_WORD[seat] ? tt(SEAT_WORD[seat]) : ''; }
 
-  function why(item) {
+  /* `running`: the night has not ended, so nothing is said of its end */
+  function why(item, running) {
     var f = item.facts || {};
     switch (item.kind) {
       case 'unset': return tt('hzWUnset', [f.n]);
       case 'seated': return tt('hzWSeated', [markWord(f.mark), f.byName, clock(f.madeAt), f.gate ? tt('hzAtGate', [clock(f.readAt)]) : clock(f.readAt), f.reg, seatWord(f.seat)]);
       case 'twoGates': return tt('hzWTwo', [f.a.reg, clock(f.a.gateAt), f.b.reg, clock(f.b.gateAt)]);
       case 'overflow': return tt('hzWOver', [tt(f.role === 'conductor' ? 'hzConductorLc' : 'hzDriverLc'), f.reg]);
-      case 'empty': return tt('hzWEmpty', { t: endsAt() });
+      case 'empty': return running ? tt('hzWEmptyNow') : tt('hzWEmpty', { t: endsAt() });
       case 'held': return tt('hzWHeld', [clock(f.gateAt)]);
       case 'offList': return tt('hzWOffList', [clock(f.gateAt)]);
       case 'twoMarks': return tt('hzWTwoMarks');
@@ -198,14 +202,14 @@ var NextHazriUi = (function (root) {
   }
 
   /* an answer as [its words, the line under them or ''] */
-  function answerWords(item, a) {
+  function answerWords(item, a, running) {
     var f = item.facts || {}, kind = item.kind;
     if (a.opens) return [tt(a.opens === 'hazriBus' ? 'hzAChooseWho' : 'hzAChooseRan'), ''];
     if (kind === 'unset') return [tt('hzAAllRan', [f.n]), ''];
     if (BUS_KIND[kind]) {
       if (kind === 'held') return [tt(a.ran ? 'hzAWentLater' : 'hzADidNotGo'), a.names && a.names.length ? tt(a.ran ? 'hzAThey' : 'hzATheyOff', [names(a.names)]) : ''];
       if (a.ran) return [tt('hzARan'), a.names && a.names.length ? tt('hzAThey', [names(a.names)]) : ''];
-      return [tt('hzADidNotRun'), ''];
+      return [tt(running && kind === 'empty' ? 'hzAWillNotRun' : 'hzADidNotRun'), ''];
     }
     if (kind === 'twoMarks') return [markWord(a.mark), madeSub(a)];
     if (kind === 'late') return [markWord(a.mark), a.stored ? tt('hzAStored', { t: endsAt() }) : madeSub(a)];
@@ -216,10 +220,10 @@ var NextHazriUi = (function (root) {
   }
 
   /* what the proposal counts while nobody has answered */
-  function counted(first) {
+  function counted(first, running) {
     if (first.mark) return tt('hzCounted', [markWord(first.mark)]);
     if (first.ran === true) return tt('hzCountedRan');
-    if (first.ran === false) return tt('hzCountedNotRun');
+    if (first.ran === false) return tt(running ? 'hzCountedWillNot' : 'hzCountedNotRun');
     return '';
   }
 
@@ -236,13 +240,14 @@ var NextHazriUi = (function (root) {
     var title = item.kind === 'unset' ? tt('hzRanTitle') : item.title;
     var lead = bus ? '<span class="k-tile-ic k-t-grey">' + ic('bus', 17) + '</span>' : K().avatar({ id: item.crewId, name: title, size: 34 });
     var held = o.closed ? tt('hzClosedOther', [closedMonth(item, o.closed)]) : o.wait ? tt('hzWaitArrive') : '';
-    var now = counted(item.answers[0]);
+    var running = !!o.running && item.kind === 'empty';
+    var now = counted(item.answers[0], running);
     return '<article class="hz-item" data-item="' + esc(item.id) + '">' +
       '<div class="hz-item-h">' + lead + '<h4 class="hz-item-t">' + esc(title) + '</h4></div>' +
-      '<p class="hz-item-w">' + esc(why(item)) + '</p>' +
+      '<p class="hz-item-w">' + esc(why(item, running)) + '</p>' +
       (now ? '<p class="hz-item-now">' + esc(now) + '</p>' : '') +
       '<div class="hz-ans">' + item.answers.map(function (a, i) {
-        var w = answerWords(item, a);
+        var w = answerWords(item, a, running);
         return '<button type="button" class="hz-a" data-act="hzAns" data-args="' + esc(item.id + ':' + i) + '"' +
           (held ? ' aria-disabled="true" data-why="' + esc(held) + '"' : '') + '>' + esc(w[0]) + (w[1] ? '<small>' + esc(w[1]) + '</small>' : '') + '</button>';
       }).join('') + '</div></article>';

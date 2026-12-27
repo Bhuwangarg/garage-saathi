@@ -223,7 +223,7 @@ var NextHazriNight = (function (root) {
     function cardList(n) {
       var wait = !!(n.wait || (ctx.arriving && ctx.arriving(again)));
       var closed = n.closed && !ctx.can('hazriClose') ? H().monthOf(n.date) : null;
-      return n.items.map(function (it) { return { id: it.id, html: U().itemCard(it, { wait: wait, closed: closed }) }; });
+      return n.items.map(function (it) { return { id: it.id, html: U().itemCard(it, { wait: wait, closed: closed, running: !n.ended }) }; });
     }
     function settleHead(count) { return '<div class="k-section"><h2 class="k-section-t">' + esc(tt('hzToSettleN', [count])) + '</h2></div>'; }
 
@@ -366,18 +366,18 @@ var NextHazriNight = (function (root) {
       }, GONE_MS);
     }
 
-    function saidOf(item, a) {
+    function saidOf(item, a, running) {
       var w;
       if (item.kind === 'unset') w = tt('hzAAllRan', [item.facts.n]);
       else if (a.mark) w = U().markWord(a.mark);
       else if (item.kind === 'held') w = tt(a.ran ? 'hzAWentLater' : 'hzADidNotGo');
-      else w = tt(a.ran ? 'hzARan' : 'hzADidNotRun');
+      else w = tt(a.ran ? 'hzARan' : running && item.kind === 'empty' ? 'hzAWillNotRun' : 'hzADidNotRun');
       return tt('hzSettled', [item.kind === 'unset' ? tt('hzRanTitle') : item.title, w]);
     }
 
     function answer(b) {
       var key = String(b.args), cut = key.lastIndexOf(':'), id = key.slice(0, cut), i = Number(key.slice(cut + 1));
-      var item = model().items.filter(function (x) { return x.id === id; })[0];
+      var night = model(), item = night.items.filter(function (x) { return x.id === id; })[0];
       if (!item || !item.answers[i]) return;
       var a = item.answers[i];
       if (a.opens) {
@@ -388,7 +388,7 @@ var NextHazriNight = (function (root) {
       }
       var card = b.closest('.hz-item');
       st.pending[id] = true;
-      U().answerItem(ctx, card, function () { return H().answer(ctx, item, i); }, saidOf(item, a)).then(function (ok) {
+      U().answerItem(ctx, card, function () { return H().answer(ctx, item, i); }, saidOf(item, a, !night.ended)).then(function (ok) {
         delete st.pending[id];
         if (ok) leave(card); else paint();
       });

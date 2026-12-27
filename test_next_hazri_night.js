@@ -170,6 +170,19 @@ test('tonight with no list set: the row that opens it, only for who may set it',
   assert(!/hzList/.test(sheet('hazriNight', { date: D }, no).body));
 });
 
+/* a night that has not ended has no 06:00 to speak of: its card says what is so now, and asks what will happen */
+test('a bus with nobody on it: a running night says "now" and "will not run", an ended one "at 06:00" and "did not run"', () => {
+  const crewless = () => fleet({ nightlist: [list(D, ['b1', 'b2', 'b3'])], hazri: [storedNight('2026-12-25')] });
+  const card = (now) => text(sheet('hazriNight', { date: D }, ctxOf('crewmanager', now, crewless())).body.split('data-item="empty:b3"')[1].split('</article>')[0]);
+  const running = card(EVENING);
+  assert(running.indexOf("On the night's list. Nobody is on its seats now, and it has had no gate check.") >= 0, running);
+  assert(running.indexOf('|Counted for now: will not run|') >= 0 && running.indexOf('|It will not run|') >= 0, running);
+  assert(!/06:00|did not|was on its/.test(running), running);
+  const ended = card(at('2026-12-27', 9));
+  assert(ended.indexOf("On the night's list. Nobody was on its seats at 06:00, and it had no gate check.") >= 0, ended);
+  assert(ended.indexOf('|Counted for now: did not run|') >= 0 && ended.indexOf('|It did not run|') >= 0, ended);
+});
+
 /* ================================================================= C3: the words */
 
 test('C3: the ids of these sheets, each with English and Hindi, no emoji or symbol and no exclamation mark', () => {

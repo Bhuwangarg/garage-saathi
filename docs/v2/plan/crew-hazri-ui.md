@@ -340,6 +340,7 @@ act.
 | On two buses that both went through the gate | person | "On two buses that went through the gate: RJ14 PA 1023 at 21:05, and RJ14 PB 1037 at 22:40." (`hzWTwo`) | "On duty on RJ14 PB 1037" `<small>` "Driver 2 · gate check 22:40" (`hzAGateAt`) · "On duty on RJ14 PA 1023" `<small>` "Driver 1 · gate check 21:05" |
 | In a bus's overflow | person | "Extra driver on RJ14 PA 1023. A bus has seats for 2 drivers and 1 conductor." (`hzWOver`) | "Off" · "On duty on RJ14 PA 1023" `<small>` "Extra driver" (`hzExtraDriver` / `hzExtraConductor`) |
 | On the list, nobody seated at the night's end, no gate check | bus | "On the night's list. Nobody was on its seats at 06:00, and it had no gate check." (`hzWEmpty`) | "It did not run" (`hzADidNotRun`) · "Choose who was on it" (`hzAChooseWho`): opens `hazriBus` |
+| The same, on a night that has not ended | bus | "On the night's list. Nobody is on its seats now, and it has had no gate check." (`hzWEmptyNow`) | "It will not run" (`hzAWillNotRun`) · "Choose who was on it"; counted line `hzCountedWillNot` |
 | Held at the gate, nothing let it go | bus | "Held at the gate check at 21:05. Nobody let it go." (`hzWHeld`) | "It went later" (`hzAWentLater`) `<small>` "Ramesh Kumar, Ajay Saini: On duty" (`hzAThey`) · "It did not go" (`hzADidNotGo`) `<small>` "Ramesh Kumar, Ajay Saini: Off" (`hzATheyOff`) |
 | Let go at the gate, not on the list | bus | "Let go at the gate at 22:10. It is not on the night's list." (`hzWOffList`) | "It ran" (`hzARan`) `<small>` "Sunil Meena, Om Prakash Jat: On duty" · "It did not run" (`hzADidNotRun`) |
 | Two people marked him differently | person | "Two different marks for this night." (`hzWTwoMarks`) | "Leave" `<small>` "Mohan · made 20:12 · reached 20:14" (`hzMadeReached`) · "Absent" `<small>` "Bhuwan · made 19:40 · reached 21:30" |
@@ -1140,6 +1141,7 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzNothing | Nothing to settle | तय करने को कुछ नहीं |
 | hzCounted | Counted for now: {0} | अभी गिना जा रहा है: {0} |
 | hzCountedNotRun | Counted for now: did not run | अभी गिना जा रहा है: नहीं चली |
+| hzCountedWillNot | Counted for now: will not run | अभी गिना जा रहा है: नहीं चलेगी |
 | hzCountedRan | Counted for now: ran | अभी गिना जा रहा है: चली |
 | hzWSeated | Marked {0} by {1} at {2}. On the board at {3}: {4}, {5}. | {1} ने {2} बजे {0} लगाई। {3} बजे बोर्ड पर: {4}, {5}। |
 | hzAtGate | {0}, gate check | {0}, गेट चेक |
@@ -1150,6 +1152,7 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzExtraDriver | Extra driver | अतिरिक्त ड्राइवर |
 | hzExtraConductor | Extra conductor | अतिरिक्त कंडक्टर |
 | hzWEmpty | On the night's list. Nobody was on its seats at {t}, and it had no gate check. | रात की सूची में थी। सुबह {t} बजे इसकी सीटों पर कोई नहीं था, और गेट चेक नहीं हुआ। |
+| hzWEmptyNow | On the night's list. Nobody is on its seats now, and it has had no gate check. | रात की सूची में है। अभी इसकी सीटों पर कोई नहीं है, और गेट चेक नहीं हुआ। |
 | hzWHeld | Held at the gate check at {0}. Nobody let it go. | {0} बजे गेट चेक पर रोकी गई। किसी ने जाने नहीं दिया। |
 | hzWOffList | Let go at the gate at {0}. It is not on the night's list. | {0} बजे गेट से जाने दी गई। यह रात की सूची में नहीं है। |
 | hzWTwoMarks | Two different marks for this night. | इस रात के लिए दो अलग हाज़िरी लगी हैं। |
@@ -1158,6 +1161,7 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzAOnBus | On duty on {0} | {0} पर ड्यूटी पर |
 | hzAGateAt | {0} · gate check {1} | {0} · गेट चेक {1} |
 | hzADidNotRun | It did not run | नहीं चली |
+| hzAWillNotRun | It will not run | नहीं चलेगी |
 | hzAChooseWho | Choose who was on it | चुनें कौन था |
 | hzAWentLater | It went later | बाद में गई |
 | hzADidNotGo | It did not go | नहीं गई |
