@@ -22,7 +22,7 @@ const FIXTURE = `
 rec("meta", "garage", {"key": "garage", "name": "Test Garage"})
 rec("buses", "b-hz-1", {"regNo": "XX00 HZ 0001", "model": "Test Coach", "status": "active", "odometer": 100, "company": "Test Company"})
 for i in range(1, 101):
-    rec("drivers", "d-hz-%03d" % i, {"name": "Test Driver %03d" % i, "crewRole": "driver" if i <= 70 else "conductor", "status": "active"})
+    rec("drivers", "d-hz-%03d" % i, {"name": "Test Driver %03d" % i, "crewRole": "driver" if i <= 70 else "conductor", "status": "active", "busId": "b-hz-1"})
 make_user("cm", "Test Crew Manager", "crewmanager")
 `;
 const AFTER = `
@@ -135,6 +135,32 @@ check('C5: nothing cut off, English and Hindi, at the phone, the 600px sheet and
       }
       must(!x.errors.length, 'page errors: ' + x.errors.join(' | '));
     } finally { if (x !== t) await x.ctx.close(); }
+  }
+});
+
+/* the-flow-7: a registration wider than the fixture's (152px of 162 for "Conductor · XX00 HZ 0001") is what tells one
+ * conductor's bus from another's, so it is the role word that gives way, never the registration. */
+check('C5: a wide registration stays whole on a phone, in English and Hindi; the role gives way', 'u-owner', PHONE, async (t) => {
+  await t.p.evaluate(() => { S.cache.buses = S.cache.buses.map((b) => b.id === 'b-hz-1' ? Object.assign({}, b, { regNo: 'WW00 MW 0000' }) : b); return true; });
+  for (const lang of ['en', 'hi']) {
+    await t.p.evaluate((l) => { W.setLang(l); Session.redraw(); return true; }, lang);
+    await openMonth(t.p, YM);
+    const rows = await t.p.evaluate((sel) => Array.from(document.querySelectorAll(sel + ' .hz-mrow')).map((r) => {
+      const sub = r.querySelector('.hz-mname > span'), box = sub.getBoundingClientRect(), range = document.createRange();
+      const text = sub.textContent, at = text.indexOf('WW00 MW 0000');
+      let node = null, off = at;
+      const walk = document.createTreeWalker(sub, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) { const n = walk.currentNode; if (off < n.textContent.length) { node = n; break; } off -= n.textContent.length; }
+      if (!node || off + 12 > node.textContent.length) return { text, whole: false };
+      range.setStart(node, off); range.setEnd(node, off + 12);
+      const reg = range.getBoundingClientRect();
+      return { text, whole: reg.left >= box.left - 0.5 && reg.right <= box.right + 0.5 && reg.width > 40 };
+    }), SHEETSEL);
+    must(rows.length >= 30, lang + ': ' + rows.length + ' rows');
+    const cut = rows.filter((r) => !r.whole), after = rows.filter((r) => !/^WW00 MW 0000 · /.test(r.text));
+    must(!cut.length, lang + ': the registration is cut in ' + cut.length + ' rows, e.g. "' + (cut[0] || {}).text + '"');
+    must(!after.length, lang + ': the role comes first, so the ellipsis would take the registration, in ' + after.length + ' rows, e.g. "' + (after[0] || {}).text + '"');
+    await closeAll(t.p);
   }
 });
 

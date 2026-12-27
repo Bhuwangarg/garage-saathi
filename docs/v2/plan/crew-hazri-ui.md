@@ -610,7 +610,8 @@ night count, 28 to 31). Top to bottom:
 9. `Kit.search` with id `hz-mq` (`hzSearch`). Then `Kit.chips` with id `hzWho`: All 164 · Drivers 107 ·
    Conductors 57 (`hzAll`, `hzDrivers`, `hzConductors`).
 10. **The head** (`div.hz-head`, `aria-hidden="true"`), sticky at the top of the body while the rows scroll under it:
-    - `div.hz-head-r`: "Name" (`hzName`) and four 32px columns with the letters;
+    - `div.hz-head-r`: "Name" (`hzName`) and four columns with the letters, 28px each below 600px and 32px from it
+      (at 360px, "XX00 HZ 0001 · Conductor" needs 152px, and 32px columns left the name 146: the-flow-7);
     - `div.hz-scale`: one `span` per night, 1 to 31. It is `display: none` below 600px, because there the numbers
       fell under the letter columns and read as part of them (§15.3).
 11. **Rows**, in `div.k-group.hz-mlist`, by name:
@@ -618,13 +619,16 @@ night count, 28 to 31). Top to bottom:
     <button type="button" class="hz-mrow" data-act="hzPm" data-args="{crewId}"
             aria-label="Ramesh Kumar, Driver: 20 on duty, 5 off, 3 leave, 0 absent">
       <span class="hz-mtop">
-        <span class="hz-mname"><b>Ramesh Kumar</b><span>Driver · RJ14 PA 1000</span></span>
+        <span class="hz-mname"><b>Ramesh Kumar</b><span>RJ14 PA 1000 · Driver</span></span>
         <span class="hz-tot"><b>20</b><b>5</b><b>3</b><b class="hz-z">0</b></span>
       </span>
       <span class="hz-strip" aria-hidden="true" style="{stripStyle(marks)}"></span>
     </button>
     ```
-    - **The name sub line** is the role, and his bus now when he holds a seat, else the role alone.
+    - **The name sub line** is his bus now when he holds a seat, then the role, as a night's rows put them; else the
+      role alone. Where the two do not fit (a wide registration on a phone), the ellipsis takes the role and the
+      registration stays whole, for it is what tells one conductor's bus from another's. It stays one text: the role
+      and the bus in two spans of a flex line took B1 from 121.6 to 155.5 ms on the phone (one run each, 27 Dec).
     - **Totals.** A zero is `b.hz-z` (`--text-4`, weight 400). Absent above 0 is `b.hz-ab` (`--red`). The aria-label is
       `hzRowAria`.
     - **The strip** is one element per row, painted by two gradient layers (§8.2). Its height is 10px on a phone and
@@ -949,7 +953,7 @@ Anything it may change is listed in §17.
 .hz-head-r { display: flex; align-items: flex-end; gap: 12px; padding: 0 15px 4px; }
 .hz-head-n { flex: 1; min-width: 0; font-size: var(--fs-11); line-height: 14px; font-weight: 600; color: var(--text-3); }
 .hz-tot { display: flex; flex-shrink: 0; }
-.hz-tot b, .hz-tot span { width: 32px; text-align: center; font-variant-numeric: tabular-nums; }
+.hz-tot b, .hz-tot span { width: 28px; text-align: center; font-variant-numeric: tabular-nums; }
 .hz-tot span { font-size: var(--fs-11); line-height: 14px; font-weight: 600; color: var(--text-3); }
 .hz-tot b { font-size: var(--fs-13); line-height: 17px; font-weight: 600; color: var(--ink); }
 .hz-tot .hz-z { font-weight: 400; color: var(--text-4); }
@@ -986,6 +990,7 @@ Anything it may change is listed in §17.
 @media (min-width: 600px) {
   .hz-ans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hz-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .hz-tot b, .hz-tot span { width: 32px; }
   .hz-strip { height: 16px; }
   .hz-mrow { contain-intrinsic-size: auto 80px; }
   .hz-scale { display: grid; }

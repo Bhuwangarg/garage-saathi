@@ -211,12 +211,20 @@ var NextHazriMonth = (function (root) {
       '</span></div><div class="hz-scale" style="--n:' + n + '">' + nums + '</div></div>';
   }
 
+  /* The sub line: his bus, then the role, as a night's rows put them. Where the two do not fit (a wide registration on a
+     phone) the ellipsis takes the role and the registration stays whole: it is what tells one conductor's bus from
+     another's (review the-flow-7). One text, no element more a row: the two in spans of a flex line took B1 from 121.6
+     to 155.5 ms on the phone (one run each way). */
+  function subHtml(role, reg) {
+    return '<span>' + esc(reg ? reg + ' · ' + role : role) + '</span>';
+  }
+
   function personRow(p, roles) {
     var t = p.totals, role = roles[p.role === 'conductor' ? 1 : 0];
     var marks = p.nights.map(function (x) { return x.open ? 'settle' : x.s; });
     return '<button type="button" class="hz-mrow" data-act="hzPm" data-args="' + esc(p.crewId) + '" aria-label="' +
       esc(tt('hzRowAria', [p.name, role, t.duty, t.off, t.leave, t.absent])) + '">' +
-      '<span class="hz-mtop"><span class="hz-mname"><b>' + esc(p.name) + '</b><span>' + esc(role + (p.reg ? ' · ' + p.reg : '')) + '</span></span><span class="hz-tot">' +
+      '<span class="hz-mtop"><span class="hz-mname"><b>' + esc(p.name) + '</b>' + subHtml(role, p.reg) + '</span><span class="hz-tot">' +
       MARKS.map(function (m) {
         var cls = !t[m] ? ' class="hz-z"' : m === 'absent' ? ' class="hz-ab"' : '';
         return '<b' + cls + '>' + t[m] + '</b>';

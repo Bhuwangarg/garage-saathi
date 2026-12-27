@@ -68,7 +68,9 @@
 .hz-head-r { display: flex; align-items: flex-end; gap: 12px; padding: 0 15px 4px; }
 .hz-head-n { flex: 1; min-width: 0; font-size: var(--fs-11); line-height: 14px; font-weight: 600; color: var(--text-3); }
 .hz-tot { display: flex; flex-shrink: 0; }
-.hz-tot b, .hz-tot span { width: 32px; text-align: center; font-variant-numeric: tabular-nums; }
+/* 28px a column below 600px, 32px from it: at 360px a conductor's "XX00 HZ 0001 · Conductor" needs 152px, and 32px
+   columns left the name 146 (the-flow-7); 28 leave it 162. Two digits at 13px take 15px. */
+.hz-tot b, .hz-tot span { width: 28px; text-align: center; font-variant-numeric: tabular-nums; }
 .hz-tot span { font-size: var(--fs-11); line-height: 14px; font-weight: 600; color: var(--text-3); }
 .hz-tot b { font-size: var(--fs-13); line-height: 17px; font-weight: 600; color: var(--ink); }
 .hz-tot .hz-z { font-weight: 400; color: var(--text-4); }
@@ -107,6 +109,7 @@
 @media (min-width: 600px) {
   .hz-ans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hz-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .hz-tot b, .hz-tot span { width: 32px; }
   .hz-strip { height: 16px; }
   .hz-mrow { contain-intrinsic-size: auto 57px; }
   .hz-scale { display: grid; }
