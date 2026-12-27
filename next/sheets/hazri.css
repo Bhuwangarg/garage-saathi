@@ -115,6 +115,11 @@
 }
 .dk .hz-head { top: -18px; margin: 0 -34px; padding: 18px 34px 0; background-color: var(--surface); }
 .dk .hz-item { background-color: var(--bg); }
+/* The desk is a grid whose row is sized by its content, so every layout inside the month's pane (rows scrolled into
+   view are laid out for the first time) went up to the grid and measured the whole month again: 55-80 ms a scroll step
+   at 6x, measured. The pane is flex: 1 in a column of fixed height, so its size never came from what is in it; saying
+   so keeps the layout inside it. */
+.dk-d[data-sheet="hazriMonth"] > .dk-d-body { contain: size layout; }
 
 /* ---------------------------------------------------------------- Hindi: taller lines, no tracking */
 :lang(hi) .hz-state, :lang(hi) .hz-item-now, :lang(hi) .hz-counts, :lang(hi) .hz-legend, :lang(hi) .hz-now-r, :lang(hi) .hz-pic figcaption, :lang(hi) .hz-pic-none { line-height: 20px; }

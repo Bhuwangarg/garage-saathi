@@ -1,7 +1,8 @@
 /* Saathi Next -- "Hazri for the month": how many nights each person did, the file for salary, the owner's Close, and the
  * row on People. Plain script, ES5; global NextHazriMonth. Words: prefix hz. Styles: hazri.css. Spec:
  * docs/v2/plan/crew-hazri-ui.md sections 4.3 and 8. Tests: test_next_hazri_month.js (node),
- * test_next_hazri_month_browser.js (Chrome).
+ * test_next_hazri_month_browser.js, test_next_hazri_month_strips_browser.js and test_next_hazri_month_inplace_browser.js
+ * (Chrome).
  *
  * It decides no mark and reads no record: NextHazri.month (hazri.js) hands it the month already worked out, and Close and
  * older months go to the server through NextHazri too. */
@@ -84,6 +85,41 @@ var NextHazriMonth = (function (root) {
     return 'background-image:linear-gradient(to right,' + dash.join(',') + '),linear-gradient(to right,' + fill.join(',') + ')';
   }
 
+  /* The strips are given their gradient when they are first laid out, not in the HTML: 164 rows of 124 stops are 800 KB of
+     markup that the browser reads, holds and lets go of at every draw, and content-visibility skips all but a screenful.
+     A ResizeObserver is told of a strip in the same frame that lays it out, before that frame is painted, so no row is
+     ever painted without its strip (Chrome runs the observers between layout and paint and lays out again after). */
+  var CODE = { duty: 'D', off: 'O', leave: 'L', absent: 'A', settle: 'S', nr: 'N' };
+  var MARK = { D: 'duty', O: 'off', L: 'leave', A: 'absent', S: 'settle', N: 'nr' };
+  function stripCode(marks) {
+    var s = '';
+    for (var i = 0; i < marks.length; i++) s += CODE.hasOwnProperty(marks[i]) ? CODE[marks[i]] : 'F';
+    return s;
+  }
+  function fillStrip(el) {
+    var code = el.getAttribute('data-m');
+    if (code === null) return;
+    var marks = [];
+    for (var i = 0; i < code.length; i++) marks.push(MARK.hasOwnProperty(code.charAt(i)) ? MARK[code.charAt(i)] : 'future');
+    el.setAttribute('style', stripStyle(marks));
+    el.removeAttribute('data-m');
+  }
+  function fillStrips(el) { Array.prototype.forEach.call(el.querySelectorAll('.hz-strip[data-m]'), fillStrip); }
+  function watchStrips(v, el) {
+    if (v.ro) v.ro.disconnect();
+    v.ro = null;
+    if (!el || typeof el.querySelectorAll !== 'function') return;
+    if (typeof root.ResizeObserver !== 'function') { fillStrips(el); return; }
+    var ro = v.ro = new root.ResizeObserver(function (list) {
+      list.forEach(function (e) {
+        if (!(e.contentRect.width > 0)) return;
+        fillStrip(e.target);
+        ro.unobserve(e.target);
+      });
+    });
+    Array.prototype.forEach.call(el.querySelectorAll('.hz-strip[data-m]'), function (s) { ro.observe(s); });
+  }
+
   /* ===== the file =========================================================================================== */
 
   function quoted(x) { return '"' + String(x === null || x === undefined ? '' : x).replace(/"/g, '""') + '"'; }
@@ -122,14 +158,14 @@ var NextHazriMonth = (function (root) {
   function openCount(month) { return month.open.reduce(function (n, x) { return n + x.n; }, 0); }
   function disabledAs(html, why) { return html.replace('<button type="button"', '<button type="button" aria-disabled="true" data-why="' + esc(why) + '"'); }
 
-  function barHtml(ctx, v, m) {
+  function barHtml(ctx, v, m, name) {
     var beforeWhy = null;
     /* At the hazri's first month the month before says 'before'; where the phone only holds less than there is, it says
        'notHere', and the arrow stays, so that it can be asked for. */
     if (m.state !== 'loading' && v.ym <= m.first && H().month(cacheOf(ctx), monthStep(v.ym, -1), ctx.now()).state === 'before') {
       beforeWhy = tt('hzFirstNight', [U().monthName(m.first)]);
     }
-    return U().bar({ title: U().monthName(v.ym),
+    return U().bar({ title: name,
       before: { act: 'hzPrev', label: tt('hzMonthBefore'), why: beforeWhy },
       after: { act: 'hzNext', label: tt('hzMonthAfter'), why: v.ym >= currentMonth(ctx) ? tt('hzThisMonth') : null } });
   }
@@ -156,16 +192,21 @@ var NextHazriMonth = (function (root) {
     return '<div class="hz-legend">' + spans.join('') + '</div>';
   }
 
+  /* The month's night count, --n, is put on the scale that reads it. On the wrapper of the whole month (UI 8.1), a month
+     of 31 nights drawn over one of 30 (inPlace, below) restyled every element of the month, for a custom property is
+     inherited by all of them: 502 elements against 233, traced at a step on the desk, and a step at 6x 141 to 158 ms
+     against 102 to 116 on the desk, 123 to 128 against 101 to 116 on the phone (the fastest of five, three rounds each
+     way in turn). It paints the same. */
   function headHtml(n) {
     var nums = '', i;
     for (i = 1; i <= n; i++) nums += '<span>' + i + '</span>';
     return '<div class="hz-head" aria-hidden="true"><div class="hz-head-r"><span class="hz-head-n">' + esc(tt('hzName')) + '</span><span class="hz-tot">' +
       MARKS.map(function (m) { return '<span>' + esc(tt(LETTER_WORD[m])) + '</span>'; }).join('') +
-      '</span></div><div class="hz-scale">' + nums + '</div></div>';
+      '</span></div><div class="hz-scale" style="--n:' + n + '">' + nums + '</div></div>';
   }
 
-  function personRow(p) {
-    var t = p.totals, role = roleWord(p.role);
+  function personRow(p, roles) {
+    var t = p.totals, role = roles[p.role === 'conductor' ? 1 : 0];
     var marks = p.nights.map(function (x) { return x.open ? 'settle' : x.s; });
     return '<button type="button" class="hz-mrow" data-act="hzPm" data-args="' + esc(p.crewId) + '" aria-label="' +
       esc(tt('hzRowAria', [p.name, role, t.duty, t.off, t.leave, t.absent])) + '">' +
@@ -174,7 +215,7 @@ var NextHazriMonth = (function (root) {
         var cls = !t[m] ? ' class="hz-z"' : m === 'absent' ? ' class="hz-ab"' : '';
         return '<b' + cls + '>' + t[m] + '</b>';
       }).join('') + '</span></span>' +
-      '<span class="hz-strip" aria-hidden="true" style="' + stripStyle(marks) + '"></span></button>';
+      '<span class="hz-strip" aria-hidden="true" data-m="' + stripCode(marks) + '"></span></button>';
   }
 
   function rowsHtml(v, month) {
@@ -185,7 +226,8 @@ var NextHazriMonth = (function (root) {
     if (!list.length) return '<div class="k-group hz-mlist">' + K().row({ title: tt('shNothing', [v.q.trim()]) }) + '</div>';
     var shown = list.slice(0, v.limit);
     var more = list.length - shown.length;
-    return '<div class="k-group hz-mlist">' + shown.map(personRow).join('') + '</div>' +
+    var roles = [roleWord('driver'), roleWord('conductor')];
+    return '<div class="k-group hz-mlist">' + shown.map(function (p) { return personRow(p, roles); }).join('') + '</div>' +
       (more > 0 ? K().button({ label: tt('shMore', [more]), kind: 'plain', act: 'hzMore' }) : '');
   }
 
@@ -195,10 +237,10 @@ var NextHazriMonth = (function (root) {
     return ctx.arriving(v.again) ? tt('hzWaitArrive') : '';
   }
 
-  function monthHtml(ctx, v, m) {
+  function monthHtml(ctx, v, m, name) {
     var drivers = m.people.filter(function (p) { return p.role === 'driver'; }).length;
     var why = held(ctx, v);
-    var dl = K().row({ act: 'hzDl', icon: { name: 'doc', tone: 'grey' }, title: tt('hzDownload'), sub: tt('hzDownloadSub', [U().monthName(m.ym), m.people.length]) });
+    var dl = K().row({ act: 'hzDl', icon: { name: 'doc', tone: 'grey' }, title: tt('hzDownload'), sub: tt('hzDownloadSub', [name, m.people.length]) });
     var out = '';
     if (ctx.can('hazriClose') && m.closed && m.late.length) out += lateHtml(m);
     if (m.open.length) out += toSettleHtml(m);
@@ -210,13 +252,13 @@ var NextHazriMonth = (function (root) {
         { id: 'all', label: tt('hzAll'), count: m.people.length },
         { id: 'driver', label: tt('hzDrivers'), count: drivers },
         { id: 'conductor', label: tt('hzConductors'), count: m.people.length - drivers }] }) +
-      headHtml(m.n) + '<div id="hz-rows">' + rowsHtml(v, m) + '</div>';
+      headHtml(m.n);
   }
 
   /* The footer is the owner's, and says what stands between him and Close (UI §8.1's table). */
-  function footHtml(ctx, v, m) {
+  function footHtml(ctx, v, m, name) {
     if (!ctx.can('hazriClose') || m.closed || (m.state !== 'ok' && m.state !== 'loading')) return '';
-    var label = tt('hzClose', [U().monthName(m.ym)]);
+    var label = tt('hzClose', [name]);
     function close(why, words) {
       var html = K().button({ label: words || label, act: 'hzClose', control: 'hazri-close', disabled: !!(why || words) });
       return why ? html.replace('<button type="button"', '<button type="button" data-why="' + esc(why) + '"') : html;
@@ -234,8 +276,8 @@ var NextHazriMonth = (function (root) {
 
   /* The body and the footer as they are now. A month this phone does not hold is asked for once, with a signal. */
   function view(ctx, v, h) {
-    var m = H().month(cacheOf(ctx), v.ym, ctx.now());
-    var top = barHtml(ctx, v, m), note = U().note(ctx, v.again), mid;
+    var m = H().month(cacheOf(ctx), v.ym, ctx.now()), name = U().monthName(v.ym);
+    var top = barHtml(ctx, v, m, name), note = U().note(ctx, v.again), mid, rows = null;
     if (m.state === 'ok' || m.state === 'loading') {
       top += U().stateLine(m.closed
         ? { icon: 'check', ok: true, text: tt('hzClosedBy', [dayLong(m.closed.at), m.closed.byName]) }
@@ -247,9 +289,65 @@ var NextHazriMonth = (function (root) {
       if (!offline() && !v.failed[v.ym]) {
         ask(ctx, v, h, v.ym);
         mid = K().skeleton(6);
-      } else mid = U().state('notHere', { what: U().monthName(v.ym) });
-    } else mid = monthHtml(ctx, v, m);
-    return { body: '<div style="--n:' + m.n + '" data-control="hazri-month">' + top + note + mid + '</div>', foot: footHtml(ctx, v, m), month: m };
+      } else mid = U().state('notHere', { what: name });
+    } else { mid = monthHtml(ctx, v, m, name); rows = rowsHtml(v, m); }
+    return { top: top + note + mid, rows: rows, n: m.n, foot: footHtml(ctx, v, m, name), month: m };
+  }
+  function bodyHtml(out) {
+    return '<div data-control="hazri-month">' + out.top + (out.rows === null ? '' : '<div id="hz-rows">' + out.rows + '</div>') + '</div>';
+  }
+
+  /* ===== a month drawn over the one before =================================================================== */
+
+  /* The month's top (the bar, the lines, To settle, the legend, the counts, Download, the search and the chips) is much
+     the same from one month to the next, and drawn anew it was read, styled and laid out whole at every step, every chip
+     and every sync: about 300 elements, To settle most of them. It is brought to what the new month draws, element by
+     element, and only what differs is written; the list is drawn anew, as before. The speed suite's B1 (6x, the
+     fastest of five), each way in turn: 123 and 114 ms on the desk against 132 and 148 drawn whole, 121 and 107 on the
+     phone against 143 and 132. test_next_hazri_month_inplace_browser.js holds a month drawn this way to the same month
+     drawn afresh. */
+  function patch(x, y) {
+    if (x.nodeType !== 1) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; return; }
+    var names = y.getAttributeNames(), i, a;
+    for (i = 0; i < names.length; i++) { a = y.getAttribute(names[i]); if (x.getAttribute(names[i]) !== a) x.setAttribute(names[i], a); }
+    if (x.attributes.length !== names.length) {
+      names = x.getAttributeNames();
+      for (i = 0; i < names.length; i++) if (!y.hasAttribute(names[i])) x.removeAttribute(names[i]);
+    }
+    match(x, x.firstChild, null, y);
+  }
+  function nameOf(x) { return [x.getAttribute('data-act'), x.getAttribute('data-args'), x.id, x.getAttribute('href')].join('|'); }
+  /* x's children from `c` up to `stop` become y's: one alike is brought to its twin, one that is not is put in */
+  function match(x, c, stop, y) {
+    var d = y.firstChild, next;
+    while (d) {
+      next = d.nextSibling;
+      if (c && c !== stop && c.nodeType === d.nodeType && c.nodeName === d.nodeName) { patch(c, d); c = c.nextSibling; } else x.insertBefore(d, c);
+      d = next;
+    }
+    while (c && c !== stop) { next = c.nextSibling; x.removeChild(c); c = next; }
+  }
+  /* false where there is no month with a list drawn to bring over (the first drawing, a skeleton, a state): the sheet is
+     then drawn whole. As the handle's own drawing (kit.js handleOf), the place in the list and the keyboard's are kept. */
+  function inPlace(h, out, html) {
+    var month = out.rows !== null && h.el && typeof h.el.querySelector === 'function' ? h.el.querySelector('[data-control="hazri-month"]') : null;
+    var list = month && month.lastChild;
+    if (!list || list.id !== 'hz-rows') return false;
+    var b = month.parentNode;
+    if (b.__said === html) return true;
+    var s = b.scrollTop, made = root.document.createElement('div'), at = root.document.activeElement;
+    var was = at && at !== month && month.contains(at) ? nameOf(at) : null;
+    made.innerHTML = out.top;
+    K().keepPlace(month, function () {
+      match(month, month.firstChild, list, made);
+      list.innerHTML = out.rows;
+      /* a control kept that is now another one (the night below moved up To settle) lets the focus go, as one drawn anew
+         would have, and keepPlace gives it to the control of the old name, if the keyboard had reached it */
+      if (was !== null && at.isConnected && nameOf(at) !== was) at.blur();
+    });
+    K().said(b, html);
+    b.scrollTop = s;
+    return true;
   }
 
   function ask(ctx, v, h, ym) {
@@ -267,7 +365,9 @@ var NextHazriMonth = (function (root) {
     if (v.gone) return;
     var out = view(ctx, v, h);
     v.month = out.month;
-    h.renew(out.body);
+    var html = bodyHtml(out);
+    if (!inPlace(h, out, html)) h.renew(html);
+    watchStrips(v, h.el);
     var box = h.el.querySelector('#hz-mq');
     if (box && box.value !== v.q) box.value = v.q;
     var act = h.el.querySelector('.k-sheet-act');
@@ -349,7 +449,7 @@ var NextHazriMonth = (function (root) {
       v.limit = PAGE_ROWS;
       /* the list alone: the box that is typed in, and the sticky head over the list, stay as they are */
       var rows = el.querySelector('#hz-rows');
-      if (rows) rows.innerHTML = rowsHtml(v, v.month);
+      if (rows) { rows.innerHTML = rowsHtml(v, v.month); watchStrips(v, el); }
     };
     /* one listener for an element however often the desk opens the sheet on it */
     if (!el.__hzInput) el.addEventListener('input', function (e) { el.__hzInput(e); });
@@ -379,7 +479,7 @@ var NextHazriMonth = (function (root) {
         }
       },
       fresh: function () { if (h0) paint(ctx, v, h0); },
-      onClose: function () { v.gone = true; }
+      onClose: function () { v.gone = true; if (v.ro) v.ro.disconnect(); v.ro = null; }
     };
   }
 
@@ -402,7 +502,7 @@ var NextHazriMonth = (function (root) {
     });
   }
 
-  var api = { stripStyle: stripStyle, csv: csv };
+  var api = { stripStyle: stripStyle, csv: csv, fillStrips: fillStrips };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
 }(typeof window !== 'undefined' ? window : globalThis));
