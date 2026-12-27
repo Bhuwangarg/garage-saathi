@@ -1030,9 +1030,12 @@ var NextTonight = (function (root) {
         });
         K1.on(h.el, 'gDecide', function (b) {
           st.decide = String(b.args); st.reasonErr = false; paint();
-          /* A reason typed for the sending before is in the box, and the box is under the ten items: seen before it is saved. */
+          /* A reason typed for the sending before is in the box, and the box is under the ten items: seen before it is saved.
+             Its card is what is brought into view, not the box: on Chrome 109 the textarea (a scroller itself) came to
+             rest a pixel short, its bottom under the sheet's edge (test_next_gate.js G3, red there every time). */
           var box = st.reason ? h.el.querySelector('#fl-g-reason') : null;
-          if (box) box.scrollIntoView({ block: 'nearest' });
+          var card = box && typeof box.closest === 'function' ? box.closest('.fl-block') : null;
+          if (box) (card || box).scrollIntoView({ block: 'nearest' });
         });
         K1.on(h.el, 'gDecideSave', function () {
           if (st.busy) return;                                 // the second tap of a double tap
