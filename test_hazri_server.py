@@ -283,6 +283,10 @@ def stamps():
     check("5c another manager's go, without the stamps, is accepted and the board read again",
           not r["refused"] and got["status"] == "approved" and got["boardAt"] == NOW[0] and got["board"]["d2"] is None
           and got["night"] == NIGHT and got["receivedAt"] == ONE_AM and sent["board"]["d2"] == "d-bala", (r, got))
+    logged = [json.loads(f) for f, in sql("SELECT fields FROM changelog WHERE store='gatechecks' AND recid='g1'")]
+    check("5d the owner's line for that go names what he did, and none of the server's stamps",
+          len(logged) == 1 and "status" in logged[0]
+          and not set(logged[0]) & set(hazri_close.GATE_STAMPS), logged)
 
     # Passed at 21:00, the phone went dark, and its first push lands at 07:00 the next morning.
     nxt = R.add_nights(NIGHT, 1)
@@ -293,7 +297,7 @@ def stamps():
     NOW[0] = R.night_end(nxt) + MIN
     pull(OWNER)
     bus = ((stored("hazri", "hn-" + nxt) or {}).get("buses") or {}).get("b1") or {}
-    check("5d a check that first lands after 06:00 keeps the night it was started in, and is not the next night's",
+    check("5e a check that first lands after 06:00 keeps the night it was started in, and is not the next night's",
           not r["refused"] and got.get("night") == NIGHT and got.get("receivedAt") == END + HOUR
           and bus.get("counted") == "end" and bus.get("checks") == [], (r, got, bus))
 

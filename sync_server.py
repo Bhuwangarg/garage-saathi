@@ -7394,6 +7394,8 @@ def _cl_away(d):
 
 # The stores whose records the log reads in a shorter form.
 _CL_READ = {"jobcards": _cl_reworks, "meta": _cl_away}
+# A store's own server stamps: a go or a hold reads the board again (crew-hazri-contract.md §8), and nobody made that.
+_CL_SKIP_STORE = {"gatechecks": frozenset(hazri_close.GATE_STAMPS)}
 
 
 def changelog_entry(existing, data, store=None):
@@ -7409,7 +7411,8 @@ def changelog_entry(existing, data, store=None):
         old, data = old and _CL_READ[store](old), _CL_READ[store](data)
     if data.get("_deleted") and (old is None or old.get("_deleted")):
         return None                     # gone before anybody else saw it, or gone already
-    named = lambda d: set(k for k in d if k not in _CL_SKIP_KEYS and not str(k).startswith("_"))
+    skip = _CL_SKIP_KEYS | _CL_SKIP_STORE.get(store, frozenset())
+    named = lambda d: set(k for k in d if k not in skip and not str(k).startswith("_"))
     if old is None:
         return ("add", {k: _cl_pair(None, data[k]) for k in
                         [k for k in sorted(named(data)) if data[k] not in (None, "", [], {})][:30]})
