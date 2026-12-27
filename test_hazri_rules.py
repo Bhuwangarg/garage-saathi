@@ -175,6 +175,8 @@ def entry(made, **kw):
 
 
 def guard(data, actor=SUP, now=EVE, old=None, rid=None, **kw):
+    # the night is stored once it has ended, and not before, unless a case says otherwise
+    kw.setdefault("night", STORED if now >= END else None)
     return R.guard_entry(rid or data.get("id"), data, actor, old or {}, reader(**kw), now)
 
 
@@ -324,6 +326,15 @@ for name, kw in (
     eq("it is stored late: " + name, slow.get("late"), True)
 eq("a slow mark made in time is late",
    taken("slow", entry(EVE, mark="absent"), **LATE).get("late"), True)
+# Another container, its clock a moment ahead, has stored the night already: by this one's clock it is 05:59:59.999.
+# The stored night does not have the mark, so it is late, not lost (review the-data-4).
+eq("a mark that lands after the night was stored, a millisecond before the end here, is late",
+   taken("after another container stored it", entry(END - 1, mark="absent"), now=END - 1, night=STORED).get("late"),
+   True)
+refused("clear, then, as after the end", "a night that has ended takes one of the four marks",
+        entry(END - 1, mark="clear"), now=END - 1, night=STORED)
+eq("before the night is stored, the same mark is an ordinary one",
+   taken("not yet stored", entry(END - 1, mark="absent"), now=END - 1, night=None).get("late"), None)
 # settled items still take the same answer: two phones may answer one item
 first = taken("the first phone", entry(NEXT, id="hz-%s-one1" % N, item="over:c-arun", answer=0), **LATE)
 taken("the second phone, the item already settled", entry(NEXT, item="over:c-arun", answer=0), entries=[first], **LATE)

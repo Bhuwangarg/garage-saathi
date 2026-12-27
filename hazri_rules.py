@@ -568,13 +568,15 @@ def guard_entry(rid, data, actor, old, read, now):
 
     mark, crew_id, item = data.get("mark"), data.get("crewId"), data.get("item")
     end = night_end(night)
-    if now < end:
+    # A night that is stored has ended, whatever this container's clock says: another's a moment ahead may have stored
+    # it, and a mark taken as the running night's after that is in no stored night and never read.
+    stored = read("night", night)
+    if now < end and not stored:
         if crew_id is not None and not _live(read("crew", crew_id)):
             return REFUSALS["person"]
         return None
     if mark == "clear":
         return REFUSALS["ended_clear"]
-    stored = read("night", night)
     if crew_id is not None and stored and crew_id not in (stored.get("people") or {}):
         return REFUSALS["not_on"]
     closed = read("month", month_of(night))
