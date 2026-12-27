@@ -42,6 +42,11 @@ REVIEWERS = frozenset({"owner", "supervisor", "crewmanager", "office"})
 # everybody outside it; assert_insurance_roles holds the server's write set to it or
 # refuses to start.
 INSURANCE_ROLES = MANAGERS | {"office"}
+# Who reads, marks and answers the crew hazri, and who closes its month
+# (docs/v2/plan/crew-hazri-contract.md §1). The same three names as PII today and
+# deliberately not the same object: either may move without the other following.
+HAZRI_ROLES = frozenset({"owner", "supervisor", "crewmanager"})
+HAZRI_CLOSERS = frozenset({"owner"})
 
 
 # What the v2 screens entitle a role to, derived from `v2-ux.md` §4.1/§4.2 and
@@ -96,6 +101,9 @@ STORE_READ_ROLES = {
     # login, a driver's phone included, without its photo below INSURANCE_ROLES
     # (without_policy_photo). assert_insurance_roles holds this row.
     "policies":      INSURANCE_ROLES,
+    # Who was on duty which night, what salary is counted from (crew-hazri-
+    # contract.md §1). assert_hazri_roles holds this row.
+    "hazri":         HAZRI_ROLES,
     # "gatepasses" is assigned from "components" below the table (PAPER_FOLLOWS_UNIT).
     "gatechecks":    frozenset({"owner", "supervisor", "crewmanager"}),
     "dutylog":       frozenset({"owner", "supervisor", "crewmanager"}),
@@ -263,6 +271,45 @@ def assert_insurance_roles(write_roles):
         if set(INSURANCE_PART_WRITERS) != want:
             raise RuntimeError("INSURANCE_PART_WRITERS is %s, but those who keep policies and may not write %s are %s"
                                % (sorted(INSURANCE_PART_WRITERS), store, sorted(want)))
+
+
+def may_hazri(role):
+    """THE single place that decides who reads, marks and answers the hazri."""
+    return role in HAZRI_ROLES
+
+
+def may_close_hazri(role):
+    """THE single place that decides who may close a hazri month."""
+    return role in HAZRI_CLOSERS
+
+
+def assert_hazri_roles(write_roles):
+    """Raise unless the hazri's readers, as the table says and as read_roles
+    answers, its writers and HAZRI_ROLES are one set, everyone who may close a
+    month is one of them, and no other table grants, narrows or trims `hazri`
+    (crew-hazri-contract.md §1).
+
+    A month is counted from every night of every person on it, so a reader given
+    only some rows or some fields would be shown a wrong count that looks whole."""
+    sets = {
+        "STORE_READ_ROLES[hazri]": set(STORE_READ_ROLES.get("hazri", ())),
+        "read_roles(hazri)": set(read_roles("hazri")),
+        "WRITE_ROLES[hazri]": set(write_roles.get("hazri", ())),
+        "HAZRI_ROLES": set(HAZRI_ROLES),
+    }
+    first = sets["HAZRI_ROLES"]
+    odd = {k: sorted(v) for k, v in sets.items() if v != first}
+    if odd:
+        raise RuntimeError("hazri roles have drifted from HAZRI_ROLES=%s: %s" % (sorted(first), odd))
+    if not set(HAZRI_CLOSERS) <= first:
+        raise RuntimeError("HAZRI_CLOSERS names roles that are not in HAZRI_ROLES: %s"
+                           % sorted(set(HAZRI_CLOSERS) - first))
+    named = [name for name, table in (("V1_COMPAT_READ", V1_COMPAT_READ), ("OWN_ROWS_ONLY", OWN_ROWS_ONLY),
+                                      ("OWN_ROWS_MEMBER", OWN_ROWS_MEMBER), ("FIELD_REDACT", FIELD_REDACT))
+             if "hazri" in table]
+    if named:
+        raise RuntimeError("hazri is read by HAZRI_ROLES whole and nothing else, but is named in %s"
+                           % ", ".join(named))
 
 
 def is_insurance_paper(doc):
