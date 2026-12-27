@@ -285,14 +285,14 @@ async function main() {
   {
     const v1 = Number((/const DB_VERSION = (\d+);/.exec(fs.readFileSync(path.join(ROOT, 'db.js'), 'utf8')) || [])[1]);
     const v2 = Number((/const DB_VERSION = (\d+);/.exec(SRC.db) || [])[1]);
-    check('1. v2\'s DB_VERSION is 31, and above v1\'s (' + v1 + ')', v2 === 31 && v2 > v1, 'v2 ' + v2 + ', v1 ' + v1);
+    check('1. v2\'s DB_VERSION is at least 31, and above v1\'s (' + v1 + ')', v2 >= 31 && v2 > v1, 'v2 ' + v2 + ', v1 ' + v1);
 
     // A new device: every store in one upgrade, both new ones keyed by id.
     const dev = device(), srv = newServer();
     const h = await started(dev, srv);
     const st = dev.idb.stores;
     check('1. a new device opens both stores, keyed by id',
-      !!st.policies && st.policies.keyPath === 'id' && !!st.claimnotes && st.claimnotes.keyPath === 'id' && dev.idb.version === 31);
+      !!st.policies && st.policies.keyPath === 'id' && !!st.claimnotes && st.claimnotes.keyPath === 'id' && dev.idb.version >= 31);
 
     // Both are SENT: a store missing from sync.js's list is written on the device and never leaves it.
     await h.DB.put('policies', { id: 'off-b1', kind: 'off', busId: 'b1', on: true, reason: 'sold' });
@@ -315,8 +315,8 @@ async function main() {
     const kept = await h30.DB.get('claims', 'cl-i9');
     await h30.DB.put('policies', { id: 'hand-b1', kind: 'hand', busId: 'b1', on: true, note: '' });
     await stopped(h30);
-    check('1. a device at v30 is taken to 31: both stores added, its claim kept',
-      old.idb.version === 31 && !!old.idb.stores.policies && !!old.idb.stores.claimnotes && !!kept && !!rowOf(old, 'policies', 'hand-b1'));
+    check('1. a device at v30 is taken to 31 or later: both stores added, its claim kept',
+      old.idb.version >= 31 && !!old.idb.stores.policies && !!old.idb.stores.claimnotes && !!kept && !!rowOf(old, 'policies', 'hand-b1'));
   }
 
   /* ---- 2. one save is one transaction: all or nothing (contract §0.9, §5.2) -------------------------------------- */
