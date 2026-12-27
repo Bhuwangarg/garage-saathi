@@ -255,11 +255,15 @@
     pcToldNeedHow: { en: 'Choose how you told them.', hi: 'चुनिए कि कैसे बताया।' },  // NEW (draft)
     pcStateTold: { en: 'Told another way', hi: 'दूसरे तरीके से बताया' },  // NEW (draft)
     pcToldBy: { en: 'Told by {name}, {date} {time}, by {how}.', hi: '{name} ने बताया, {date} {time}, {how} से।' },  // NEW (draft)
+    ocToldBefore: { en: 'Told the insurer before Saathi, on {date}.', hi: 'सारथी से पहले बीमा कंपनी को बताया, {date} को।' },  // NEW (draft)
+    ocNoteFrom: { en: 'From the old tracker, brought in {date}', hi: 'पुराने ट्रैकर से, {date} को लाया' },  // NEW (draft)
+    ocToldBeforeNoDay: { en: 'Told the insurer before Saathi.', hi: 'सारथी से पहले बीमा कंपनी को बताया।' },  // NEW (draft)
     pcToldRefIs: { en: 'Reference: {ref}', hi: 'रेफ़रेंस: {ref}' },  // NEW (draft)
     pcToldSaved: { en: 'Recorded: insurer told', hi: 'दर्ज हुआ: बीमा कंपनी को बताया' },  // NEW (draft)
     pcClaimNo: { en: "Insurer's claim number", hi: 'बीमा कंपनी का क्लेम नंबर' },  // NEW (draft)
     pcClaimNoPh: { en: 'As the insurer gave it, by mail or phone', hi: 'जैसा बीमा कंपनी ने मेल या फ़ोन पर दिया' },  // NEW (draft)
     pcClaimNoSave: { en: 'Save the claim number', hi: 'क्लेम नंबर सेव करें' },  // NEW (draft)
+    ocClaimNoFrom: { en: 'From the old tracker, brought in {date}', hi: 'पुराने ट्रैकर से, {date} को लाया' },  // NEW (draft)
     pcClaimNoBy: { en: 'Written by {name}, {date}', hi: '{name} ने लिखा, {date}' },  // NEW (draft)
     pcClaimNoSaved: { en: 'Claim number saved', hi: 'क्लेम नंबर सेव हुआ' },  // NEW (draft)
     pcSaving: { en: 'Saving', hi: 'सेव हो रहा है' },  // NEW (draft): People's peSaving, its own id here
@@ -469,7 +473,7 @@
   function quietItems(read, now) {
     return Rules.quietItems(read, now).map(function (q) {
       return { incidentId: q.incidentId, claimNo: q.claimNo, reg: q.reg, driver: q.driver, stageText: stageText(q.stage), lastAt: q.lastAt,
-               lastBy: q.lastBy, days: q.days, look: q.look, note: q.note };
+               lastBy: q.lastBy, byImport: q.byImport, days: q.days, look: q.look, note: q.note };
     });
   }
 
@@ -848,12 +852,15 @@
       + '<div class="pe-claim-send" data-pc-region="send">' + sendHtml(ctx) + '</div>';
   }
 
+  // The claim number an old claim came in with was written by nobody: the owner pressed an import. A later one is somebody's.
+  function claimNoFromImport(c) { return Rules.isOld(c) && !!c.before && typeof c.before.at === 'number' && typeof c.claimNoAt === 'number' && c.claimNoAt <= c.before.at; }
   function claimNoHtml(ctx) {
     var c = ctx.claim || {}, out = '';
     if (c.claimNo && !ctx.claimNoEdit) {
       out += '<div><p class="pe-claim-src">' + esc(say('pcClaimNo')) + '</p><div class="pe-docnum"><p class="pe-claim-fact">' + esc(c.claimNo) + '</p>'
         + pcBtn('pcClaimNoChange', say('pcChange'), 'btn-quiet') + '</div>'
-        + (c.claimNoBy || c.claimNoAt ? '<p class="pe-claim-src">' + esc(say('pcClaimNoBy', { name: userName(c.claimNoBy, ctx.users), date: dateWords(c.claimNoAt) })) + '</p>' : '')
+        + (c.claimNoBy || c.claimNoAt ? '<p class="pe-claim-src">' + esc(claimNoFromImport(c) ? say('ocClaimNoFrom', { date: dateWords(c.claimNoAt) })
+          : say('pcClaimNoBy', { name: userName(c.claimNoBy, ctx.users), date: dateWords(c.claimNoAt) })) + '</p>' : '')
         + '</div>';
       return out;
     }
@@ -888,10 +895,12 @@
   function toldHtml(ctx) {
     var c = ctx.claim || {};
     var how = HOW_WORD[c.toldHow] ? say(HOW_WORD[c.toldHow]) : '';
+    // A claim brought in from before Saathi was told by nobody we know of, on a day only: no name, no time, no way.
+    var line = Rules.isOld(c) ? (Rules.oldToldKnown(c) ? say('ocToldBefore', { date: dateWords(c.toldOtherWayAt) }) : say('ocToldBeforeNoDay'))
+      : say('pcToldBy', { name: userName(c.toldOtherWayBy, ctx.users), date: dateWords(c.toldOtherWayAt), time: hhmm(c.toldOtherWayAt), how: how });
     return '<div class="v2form" data-sheet="claim" data-incident="' + esc((ctx.inc && ctx.inc.id) || c.incidentId || '') + '">'
       + '<div data-pc-region="state">' + stateHtml(ctx) + '</div>'
-      + '<p class="pe-claim-fact">' + esc(say('pcToldBy', { name: userName(c.toldOtherWayBy, ctx.users), date: dateWords(c.toldOtherWayAt),
-                                                            time: hhmm(c.toldOtherWayAt), how: how })) + '</p>'
+      + '<p class="pe-claim-fact">' + esc(line) + '</p>'
       + (text(c.toldRef) ? '<p class="pe-claim-fact">' + esc(say('pcToldRefIs', { ref: text(c.toldRef) })) + '</p>' : '')
       + '<div class="v2form" data-pc-region="claimno">' + claimNoHtml(ctx) + '</div>'
       + '<div class="v2form" data-pc-region="since">' + sinceHtml(ctx) + '</div></div>';
@@ -1057,6 +1066,8 @@
       var n = list[i], at = noteAt(n);
       var who = n.by ? userName(n.by, ctx.users) : text((me() || {}).name);
       var sub = tidy(who + ', ' + dateWords(at) + ' ' + (at ? hhmm(at) : '')) + (dayStr(n.lookAgain) ? say('pcLookOn', { date: dayWords(n.lookAgain) }) : '');
+      // The tracker's own note: the import wrote it, and the owner who pressed it is not its writer.
+      if (n.from === 'before' && Rules.isOld(ctx.claim)) sub = say('ocNoteFrom', { date: dateWords(at) }) + (dayStr(n.lookAgain) ? say('pcLookOn', { date: dayWords(n.lookAgain) }) : '');
       // .pc-note-t on a span inside .t: `.v2row .t` holds its text to one line and outranks `.pc-note-t`, so on the
       // .t itself a note would lose its line breaks and be cut; on the span the note's own rule wins.
       rows += '<div class="v2row" data-pc-note-row="' + i + '" tabindex="-1"><div class="txt"><div class="t"><span class="pc-note-t">' + esc(text(n.text))
@@ -1271,12 +1282,15 @@
     wire(dlg);
     return load(incId).then(function (o) {
       if (cur !== c) return c;
+      // A told old claim has no incident and never had one: it is drawn from the claim alone, not as gone.
+      var oldTold = !o.inc && Rules.isOld(o.claim) && stateOf(o.claim) === 'told';
+      if (oldTold) o.inc = { id: incId, busId: o.claim.busId };
       if (!o.inc) { c.gone = true; c.inc = { id: incId }; drawAll(); return c; }
       c.inc = o.inc; c.claim = o.claim; c.garage = o.garage; c.buses = o.buses; c.users = o.users; c.policies = o.policies;
       var rs = results[incId];
       if (rs && rs.kind === 'sent' && !(c.claim && c.claim.sentAt)) c.sentClaim = rs.claim;
       c.bus = busOf(c);
-      return Promise.all([get('drivers', c.inc.driverId), sinceRows(c)]).then(function (r) {
+      return Promise.all([oldTold ? null : get('drivers', c.inc.driverId), sinceRows(c)]).then(function (r) {
         if (cur !== c) return c;
         var d = r[0];
         c.driver = d && !d._deleted ? d : null;

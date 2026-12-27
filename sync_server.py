@@ -49,6 +49,7 @@ import bustime_store   # bus timing: docs/superpowers/specs/2026-12-21-bus-timin
 import bustime_jobs
 import insurance_jobs
 import insurance_rules
+import old_claims   # old-claims-in-app-contract.md: the old tracker's claims, brought in by the owner
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, urlencode
@@ -3017,6 +3018,11 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
             return why
 
     if store == "incidents":
+        # `old-` is the id an imported old claim carries as its incident (contract 4.1).
+        # No incident exists behind one, so /claim/preview answers 404 for it; a device
+        # that makes one would join the claim to a made-up accident against a driver.
+        if not old and isinstance(rid, str) and rid.startswith("old-"):
+            return "an incident id starting old- is kept for the old claims' import"
         # v2 adds damage photos and writes the bus (contract §6.3). Only what v2
         # adds is judged, and `busId` only when it changes, so a v1 save of an old
         # record is never refused for a shape it was already stored with.
@@ -3372,6 +3378,10 @@ def _guard_claim(rid, data, actor, old):
         return "a claim must name its incident, as cl-<incident id>"
     sent, told = bool(old.get("sentAt")), bool(old.get("toldOtherWayAt"))
     if data.get("_deleted"):
+        # Old-claims contract 6.1 rule 3: a tombstone of an old claim that was never brought in would make the
+        # import answer `already` for it for ever. A stored old claim is refused below, as any told claim.
+        if inc.startswith("old-") and not old:
+            return insurance_rules.OLD_CLAIM_IMPORT_ONLY
         if (sent or told) and not old.get("_deleted"):
             return "a sent or told claim is never deleted"
         # A delete takes the mark off as a reopen does, so it is the owner's too.
@@ -3598,6 +3608,77 @@ def _claim_incident_refusal(inp):
     if str(inp["incident"].get("type") or "").lower() != "accident":
         return _claim_refusal("not_an_accident", 409, "Only an accident has an insurance claim.")
     return None
+
+
+def claim_import_old(me, body):
+    """POST /claim/import-old -> (status, body): the owner brings a batch of the old tracker's claims in
+    (old-claims-in-app-contract.md 2.1, 2.2, 5). One transaction for the whole batch: all of it or none of it, so a
+    claim never lands without its note and a dropped connection leaves nothing to clean up."""
+    if not me:
+        return _claim_refusal("unauthorized", 401, "unauthorized")
+    if not v2_perms.may_import_old_claims(me.get("role")):
+        return _claim_refusal("no_permission", 403, "This login may not bring in old claims.")
+    items = body.get("claims") if isinstance(body, dict) else None
+    if not isinstance(items, list) or not 1 <= len(items) <= old_claims.BATCH_MAX:
+        return _claim_refusal("bad_request", 400, "send claims: a list of 1 to %d old claims" % old_claims.BATCH_MAX)
+    at = now_ms()
+    today = claim_mail.iso_day(at)
+    results, added = [], 0
+    with _lock:
+        c = db()
+        try:
+            # First: on Postgres this takes the rev lock, and the existence read below must come after it, so a
+            # second batch at the same moment reads what the first one committed (contract 5).
+            rev = _base_rev(c)
+            ids = sorted({old_claims.old_claim_id(i.get("trackerId")) for i in items
+                          if isinstance(i, dict) and old_claims.tracker_id_ok(i.get("trackerId"))})
+            exists = set()
+            if ids:   # any state: a tombstone is a row, and a row means `already`
+                exists = {r[0] for r in c.execute("SELECT id FROM records WHERE store='claims' AND id IN (%s)"
+                                                  % ",".join("?" * len(ids)), ids).fetchall()}
+            claims = [d for d in _live_store(c, "claims") if not old_claims.is_old_claim_id(d.get("id"))]
+            buses = _live_store(c, "buses")
+            ctx = {"exists": exists, "seen": set(), "claims": claims, "buses": buses, "today": today}
+            for item in items:
+                j = old_claims.judge(item, ctx)
+                tid = item["trackerId"].strip() if isinstance(item, dict) and isinstance(item.get("trackerId"), str) else ""
+                row = {"trackerId": tid, "claimId": old_claims.old_claim_id(tid), "outcome": j["outcome"]}
+                if j["outcome"] == "added":
+                    claim, note, off = old_claims.build(item, me, at, buses)
+                    rev = _upsert_record(c, "claims", claim["id"], claim, at, rev)
+                    if note:
+                        rev = _upsert_record(c, "claimnotes", note["id"], note, at, rev)
+                    if off:
+                        row["linksOff"] = off
+                    added += 1
+                elif j["outcome"] == "refused":
+                    row.update(code=j["code"], reason=j["reason"], field=j["field"], match=j["match"])
+                results.append(row)
+            c.commit()
+        except Exception:
+            try:
+                c.rollback()
+            except Exception:
+                pass
+            return _claim_refusal("unavailable", 503, "Nothing was brought in. Try again.")
+        finally:
+            c.close()
+    already = sum(1 for r in results if r["outcome"] == "already")
+    return 200, {"ok": True, "at": at, "added": added, "already": already,
+                 "refused": len(results) - added - already, "results": results}
+
+
+def _live_store(c, store):
+    """The live records of one store, read by store alone (the (store, rev) index), as dicts."""
+    out = []
+    for raw, in c.execute("SELECT data FROM records WHERE store=?", (store,)).fetchall():
+        try:
+            d = json.loads(raw)
+        except Exception:
+            continue
+        if isinstance(d, dict) and not d.get("_deleted"):
+            out.append(d)
+    return out
 
 
 def claim_preview(me, body):
@@ -11866,13 +11947,14 @@ class Handler(BaseHTTPRequestHandler):
             code, res = its_lookup_batch(_asked(b, "pnrs", list), me)
             return self._send(code, res)
 
-        if u.path in ("/claim/preview", "/claim/send"):   # insurance-claim-mail-contract.md §2
+        if u.path in ("/claim/preview", "/claim/send", "/claim/import-old"):   # insurance-claim-mail-contract.md §2
             me = self._auth_user()
             if not me:
                 return self._send(401, {"ok": False, "code": "unauthorized", "error": "unauthorized"})
             if self._rate_limited(me, "sync"):
                 return None
-            fn = claim_preview if u.path == "/claim/preview" else claim_send
+            fn = {"/claim/preview": claim_preview, "/claim/send": claim_send,
+                  "/claim/import-old": claim_import_old}[u.path]
             return self._send(*fn(me, self._body()))
 
         if u.path == "/ai/bill":                     # read a supplier bill photo (store/owner/supervisor)

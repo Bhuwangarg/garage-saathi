@@ -146,6 +146,10 @@ STORE_READ_ROLES[PAPER_FOLLOWS_UNIT[0]] = STORE_READ_ROLES[PAPER_FOLLOWS_UNIT[1]
 # drafter, because Send sits on the claim sheet.
 CLAIM_DRAFTERS = MANAGERS
 CLAIM_SENDERS = frozenset({"owner", "supervisor"})
+# Who may bring a year's old claims in (old-claims-in-app-contract.md §1). The import is a production write of
+# many claims at once, so it is the owner's alone; widening it is the owner's call (UX §4), made here and nowhere
+# else. An importer must be a drafter, because the import sits on the claims screen.
+OLD_CLAIM_IMPORTERS = frozenset({"owner"})
 
 
 def may_draft_claim(role):
@@ -156,6 +160,11 @@ def may_draft_claim(role):
 def may_send_claim(role):
     """THE single place that decides who may send a claim to an insurer."""
     return role in CLAIM_SENDERS
+
+
+def may_import_old_claims(role):
+    """THE single place that decides who may bring old claims in from the tracker."""
+    return role in OLD_CLAIM_IMPORTERS
 
 
 # Not claiming (the owner's answer 7, insurance-tracker-owner-answers.md §6): only
@@ -193,7 +202,8 @@ def assert_claim_roles(write_roles):
     odd = {k: sorted(v) for k, v in sets.items() if v != first}
     if odd:
         raise RuntimeError("claim roles have drifted from CLAIM_DRAFTERS=%s: %s" % (sorted(first), odd))
-    for what, roles in (("sender", CLAIM_SENDERS), ("not-claimed marker", NOT_CLAIM_MARKERS),
+    for what, roles in (("sender", CLAIM_SENDERS), ("old-claim importer", OLD_CLAIM_IMPORTERS),
+                        ("not-claimed marker", NOT_CLAIM_MARKERS),
                         ("not-claiming suggester", NOT_CLAIM_SUGGESTERS)):
         if not set(roles) <= first:
             raise RuntimeError("a claim %s must be a drafter: %s" % (what, sorted(set(roles) - first)))

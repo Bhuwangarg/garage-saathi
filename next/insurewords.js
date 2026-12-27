@@ -98,6 +98,21 @@ var InsureWords = (function (root) {
     inRefInsRow: { en: 'An insurer choice', hi: 'बीमा कंपनी का चुनाव' },
     /* not in the spec's 8.1 table: the controller's ruling for a refused insurer choice that is not a stale one (Hindi is a draft) */
     inRefGarage: { en: 'Not saved: the server did not take this change to the insurers.', hi: 'सेव नहीं हुआ: सर्वर ने बीमा कंपनियों का यह बदलाव नहीं लिया।' },
+    /* the old tracker's stage and cover codes, as the import sheet and the claim sheet word them (old-claims-in-app-ui.md 2.4.3, 5.2);
+       settled, closed and rejected are lower case on purpose, they sit mid-sentence in the left-out list */
+    ocStIntimated: { en: 'Insurer told', hi: 'बीमा कंपनी को बताया' },
+    ocStRegistered: { en: 'Claim registered', hi: 'क्लेम दर्ज' },
+    ocStSurvey: { en: 'Survey', hi: 'सर्वे' },
+    ocStDocs: { en: 'Documents asked for', hi: 'कागज़ माँगे गए' },
+    ocStApproved: { en: 'Approved', hi: 'मंज़ूर' },
+    ocStPayment: { en: 'Waiting for payment', hi: 'भुगतान का इंतज़ार' },
+    ocStGrievance: { en: 'Complaint filed', hi: 'शिकायत दर्ज' },
+    ocStSettled: { en: 'settled', hi: 'सेटल' },
+    ocStClosed: { en: 'closed', hi: 'बंद' },
+    ocStRepudiated: { en: 'rejected by the insurer', hi: 'बीमा कंपनी ने खारिज किया' },
+    ocModeOD: { en: 'Own damage', hi: 'अपना नुकसान' },
+    ocModeTP: { en: 'Third party', hi: 'थर्ड पार्टी' },
+    ocModeCashless: { en: 'Cashless', hi: 'कैशलेस' },
   };
   W.register(WORDS);
 
@@ -294,10 +309,38 @@ var InsureWords = (function (root) {
     return rows;
   }
 
+  var TRACKER_STAGE = {
+    intimated: 'ocStIntimated', registered: 'ocStRegistered', survey: 'ocStSurvey', surveyed: 'ocStSurvey', docs: 'ocStDocs',
+    approved: 'ocStApproved', payment: 'ocStPayment', grievance: 'ocStGrievance',
+    settled: 'ocStSettled', closed: 'ocStClosed', repudiated: 'ocStRepudiated'
+  };
+  var TRACKER_COVER = { od: 'ocModeOD', tp: 'ocModeTP', cashless: 'ocModeCashless' };
+
+  /* The old tracker's stage code in words. A code not in the table is shown as the tracker wrote it, never hidden. */
+  function trackerStage(code) {
+    var c = code == null ? '' : String(code).trim();
+    if (!c) return '';
+    var id = TRACKER_STAGE[c.toLowerCase()];
+    return id ? W.t(id) : c.charAt(0).toUpperCase() + c.slice(1);
+  }
+
+  /* The cover codes in words, joined ', '. One string is split on commas; an unknown code stays as written. */
+  function cover(codes) {
+    var list = codes == null ? [] : (Array.isArray(codes) ? codes : String(codes).split(','));
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i] == null ? '' : String(list[i]).trim();
+      if (!c) continue;
+      var id = TRACKER_COVER[c.toLowerCase()];
+      out.push(id ? W.t(id) : c);
+    }
+    return out.join(', ');
+  }
+
   var api = {
     say: say, date: date, day: day, time: time, period: period, state: state, missing: missing, offReason: offReason,
     formWhy: formWhy, formWarning: formWarning, offWhy: offWhy, insurerWhy: insurerWhy, stepWhy: stepWhy, stage: stage, hours: hours,
-    refusals: refusals
+    refusals: refusals, trackerStage: trackerStage, cover: cover
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;

@@ -365,7 +365,7 @@ test('Kit.field: the gaps options (placeholder, maxlength, list, autocap, unit, 
 });
 
 test('the five gaps icons exist, and --fs-44 is in tokens.css', () => {
-  ['key', 'print', 'tyre', 'shield', 'pin'].forEach((n) => assert.ok(Icon.names().indexOf(n) >= 0, 'icon ' + n));
+  ['key', 'print', 'tyre', 'shield', 'pin', 'folder'].forEach((n) => assert.ok(Icon.names().indexOf(n) >= 0, 'icon ' + n));
   const tokens = fs.readFileSync(path.join(__dirname, 'next', 'tokens.css'), 'utf8');
   assert.ok(/--fs-44:\s*44px;/.test(tokens));
 });

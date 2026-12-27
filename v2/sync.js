@@ -1762,6 +1762,12 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
   const claimPreview = (incidentId, draft) => claimCall('/claim/preview', { incidentId, draft: draft || {} }, 20000);
   const claimSend = (incidentId, draft, digest) => claimCall('/claim/send', { incidentId, draft: draft || {}, digest: digest || '' }, 60000);
+  /* Old claims (contract 7.1): the owner (importOldClaims; the server's OLD_CLAIM_IMPORTERS) sends one batch of the
+   * old tracker's open claims, and the server answers for the whole batch at once. Never queued, never retried and
+   * nothing of it written to IndexedDB, for the reason claimSend is not: an import the owner did not see go through
+   * is one he cannot tell from one that did not. A `no_answer` batch may have landed; "Run it again" answers
+   * `already` for those. */
+  const importOldClaims = (items) => claimCall('/claim/import-old', { claims: Array.isArray(items) ? items : [] }, 60000);
 
   /* Bus timing (docs/v2/plan/bus-timing-ui.md 0.3): one answer that tells apart answered ({ ok: true, body }),
    * offline (no request made, or the network failed: kind 'offline'), refused (401/403: kind 'refused') and a server
@@ -3886,7 +3892,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     quarantine = {}; saveQuarantine(); saveOutbox(); kick();
   }
 
-  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, changePin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, insuranceActive, changelog, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, claimPreview, claimSend, busRead, busSave, fleet, latest, uploadPhoto,
+  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, changePin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, insuranceActive, changelog, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, claimPreview, claimSend, importOldClaims, busRead, busSave, fleet, latest, uploadPhoto,
            queuePhoto, uploadError, photoRefused, remove, clearQuarantine, settleOwn,
            // Each person's own copy (audit A3, round 2): the switch, the move from one shared copy, the cap, the
            // sign-out clean-up, and the refused records one by one.

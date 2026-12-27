@@ -1194,6 +1194,19 @@ shownRed('every row of the four kinds says its whole title, reason and figure (s
   'the suggestion without its reason': [["why: it.why }), act: actHours(hours)", "why: '' }), act: actHours(hours)"]]
 });
 
+shownRed('an old claim untouched since the import says it was brought in, and names nobody (flow review, finding 3)', (mod) => {
+  const at = NOW - 3 * DAY, f = fixture();
+  const old = { id: 'cl-old-x1', incidentId: 'old-x1', toldHow: 'before', toldOtherWayAt: at, toldOtherWayBy: null, claimNo: 'TST-77', claimNoBy: 'u-m1', claimNoAt: at,
+                before: { trackerId: 'x1', vehicle: 'Test van', at: at, by: 'u-m1' }, updatedAt: at };
+  const note = { id: 'cn-old-x1', claimId: old.id, incidentId: 'old-x1', text: 'Chase the surveyor', lookAgain: '2026-12-07', from: 'before', by: 'u-m1', at: at };
+  const cache = Object.assign(f, { claims: f.claims.concat([old]), claimnotes: f.claimnotes.concat([note]) });
+  const why = textsOf(mod, cache)['quietClaim:old-x1'][1];
+  assert.ok(!/ by |Vajid|Suresh/.test(why), 'neither the importer nor the reader is the writer: ' + why);
+  assert.ok(/Brought in from the old tracker 4 December\. Note: Chase the surveyor$/.test(why), why);
+}, {
+  'the import named as the writer': [["var sub = it.byImport ?", "var sub = false ?"]]
+});
+
 /* --- the words of 8.6, each whole, en and hi ------------------------------------------------------------------------- */
 
 function specRows(section) {

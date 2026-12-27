@@ -125,7 +125,9 @@ var NextSetup = (function (root) {
     return root.Kit.row({ icon: { name: 'pin', tone: 'grey' }, title: W.t('gsLocRow'), right: { text: set ? W.t('gsSet') : W.t('gsNotSet'), tone: set ? 'green' : 'amber' }, control: 'setup-loc' });
   }
 
-  function formBody(g) {
+  /* ctx and oldN (how many old claims are on this device) are the sheet's own, for the old-claims row; a caller with neither draws no
+     such row, which is what the tests of the form alone get */
+  function formBody(g, ctx, oldN) {
     var K = root.Kit;
     var set = locIsSet(g);
     return K.group({ rows: [
@@ -150,6 +152,7 @@ var NextSetup = (function (root) {
       K.field({ id: 'gs-cap', label: W.t('gsCap'), inputmode: 'numeric', unit: '₹', value: g.latePenaltyCap || 0 })
     ] }) +
     insurersRow(g) +
+    oldClaimsRow(ctx, oldN) +
     '<p class="sh-err" id="gs-saveerr" role="alert" hidden></p>';
   }
 
@@ -162,6 +165,17 @@ var NextSetup = (function (root) {
     var o = { act: 'gsInsurers', title: W.t('meIns'), chevron: true };
     if (C && typeof C.insurersOf === 'function') o.sub = String(C.insurersOf(g).length);
     return K.group({ rows: [K.row(o)] });
+  }
+
+  /* old-claims-in-app-ui.md 2.2: one row under Insurers, the owner's alone, the door to the sheet that brings the old tracker's claims in.
+     The sub says what the device holds: before any old claim is here, what the sheet is for; after, how many came in. The words are
+     oldclaims.js's (this file registers none), so a page without that file draws no row. */
+  function oldClaimsRow(ctx, oldN) {
+    var K = root.Kit, I = root.InsureWords;
+    if (!ctx || !W.all().ocRow || !ctx.can('importOldClaims')) return '';
+    var n = Number(oldN) > 0 ? Number(oldN) : 0;
+    var sub = n > 0 ? (I && I.say ? I.say('ocRowSubDone', { n: n }, n) : W.t('ocRowSubDone', { n: n })) : W.t('ocRowSub');
+    return K.group({ rows: [K.row({ act: 'gsOldClaims', control: 'setup-old-claims', icon: { name: 'doc', tone: 'grey' }, title: W.t('ocRow'), sub: sub, chevron: true })] });
   }
 
   /* the copy the server sent without its money fields: information rows only */
@@ -208,7 +222,7 @@ var NextSetup = (function (root) {
 
   function wire(h, ctx) {
     var K = root.Kit, el = h.el, D = root.DB;
-    var g = null, at = null, busy = false, mode = 'load', closed = false, finding = false;
+    var g = null, at = null, busy = false, mode = 'load', closed = false, finding = false, oldN = 0;
 
     function q(sel) { return el.querySelector(sel); }
     function val(id) { var i = q('#' + id); return i ? i.value : ''; }
@@ -240,7 +254,7 @@ var NextSetup = (function (root) {
       if (g === false) { mode = 'fail'; h.update(K.group({ rows: [K.row({ icon: { name: 'warning', tone: 'red' }, title: W.t('shCouldNot', [W.t('gsTitle')]) })] })); setFooter(h, ''); return; }
       if (g._redacted) { mode = 'redacted'; h.update(redactedBody(g)); setFooter(h, ''); return; }
       mode = 'form';
-      h.update(formBody(g));
+      h.update(formBody(g, ctx, oldN));
       setFooter(h, footerHtml());
       paint();
     }
@@ -253,8 +267,20 @@ var NextSetup = (function (root) {
       Promise.resolve(D.get('meta', 'garage')).then(function (row) {
         if (!row && ctx.arriving && ctx.arriving(read)) return;
         g = row || { key: 'garage' };
-        draw();
+        return oldClaimsHere().then(function (n) { oldN = n; draw(); });
       }, function () { g = false; draw(); });
+    }
+
+    /* how many old claims (ids cl-old-) this device holds, for the old-claims row's sub. Not drawn for a login that may not bring them in,
+       and a store that cannot be read is no count, never a failed setup. */
+    function oldClaimsHere() {
+      var C = root.ClaimRules;
+      if (!ctx.can('importOldClaims') || !C || !C.OLD_PREFIX) return Promise.resolve(0);
+      return Promise.resolve(typeof D._rawAll === 'function' ? D._rawAll('claims') : ctx.rows('claims')).then(function (rows) {
+        var n = 0, i;
+        for (i = 0; i < (rows || []).length; i++) if (rows[i] && !rows[i]._deleted && C.isOld(rows[i])) n++;
+        return n;
+      }, function () { return 0; });
     }
 
     /* The form stands as it is when the signal goes and when it comes back: nothing in it depends on it, and drawing it
@@ -276,6 +302,7 @@ var NextSetup = (function (root) {
     });
 
     K.on(el, 'gsInsurers', function (b) { App.swap(h, 'insurers', {}, { el: b }); });
+    K.on(el, 'gsOldClaims', function (b) { App.swap(h, 'oldClaims', {}, { el: b }); });
 
     K.on(el, 'gsHere', function (b) {
       if (finding) return;

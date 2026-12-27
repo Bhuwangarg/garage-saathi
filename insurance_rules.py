@@ -445,6 +445,8 @@ def guard_claimnote(rid, data, actor, old, read, now_ms):
     if (not isinstance(rid, str) or not _NOTE_ID.fullmatch(rid) or not isinstance(inc, str) or not inc.strip()
             or data.get("claimId") != "cl-" + inc):
         return "a follow-up must be cn-<id> on a claim"
+    if rid.startswith("cn-old-"):
+        return "that follow-up id is kept for the import"
     claim = _live(read("claims", data["claimId"]))
     if claim is None or not (claim.get("sentAt") or claim.get("toldOtherWayAt")):
         return "a follow-up goes on a claim the insurer has been told about"
@@ -453,6 +455,9 @@ def guard_claimnote(rid, data, actor, old, read, now_ms):
     look = data.get("lookAgain")
     if look is not None and not is_day(look):
         return "look again on must be a date, as YYYY-MM-DD"
+    # Where a note came from and what it complains of are the import's to write, never a device's.
+    data.pop("from", None)
+    data.pop("grievance", None)
     _stamp(data, ("by", "at"), actor, now_ms)
     return None
 
@@ -571,6 +576,13 @@ def _close_problem(new, data, old, told):
     return None
 
 
+# `old_claims.py` judges the import's steps with the same rule a push gets, so the two cannot drift.
+step_problem = _step_problem
+
+# An old claim (incidentId old-...) has parts only the import writes (old-claims-in-app-contract.md §6.1).
+OLD_CLAIM_IMPORT_ONLY = "an old claim is brought in by the owner's import, not written on a device"
+
+
 def guard_claim_tracking(data, actor, old, told, now_ms):
     """A claim's tracking: its steps, its close and closeLog (contract §6.3), and the suggestion not to claim
     (insurance-tracker-owner-answers.md §6) with its suggestLog.
@@ -581,6 +593,15 @@ def guard_claim_tracking(data, actor, old, told, now_ms):
 
     Steps on a closed claim are not frozen: a step typed offline before the close arrived lands rather than being
     quarantined, and a closed claim's facts can only grow."""
+    # First, so no path below skips it. A device cannot make an old claim, and cannot write or remove its `before`
+    # block: the stored one is put back (corrected, never refused, as every server-only field is), and an ordinary
+    # claim has none.
+    if str(data.get("incidentId") or "").startswith("old-") and (not old or old.get("_deleted")):
+        return OLD_CLAIM_IMPORT_ONLY
+    if old and not old.get("_deleted") and "before" in old:
+        data["before"] = old["before"]
+    else:
+        data.pop("before", None)
     changed = []
     for step in STEPS:
         if step not in data:
