@@ -124,6 +124,27 @@ test('C1: every selector of UI section 11 is in the file', () => {
   assert.deepStrictEqual(want.filter((s) => !have.has(s)), []);
 });
 
+/* The repo is public: a number shown as an example (the desk's hzNumber row, the crew form's placeholder) is an
+ * invented one, 90000 00001 and the like, never a well-formed mobile that may be somebody's (authorization-2). */
+test('the hazri docs and sheets, and the crew form, show no phone number but an invented one', () => {
+  const mobile = /(?:\+91[ -]?)?(?<![\d-])[6-9]\d{4}[ -]?\d{5}(?![\d-])/g;
+  const invented = (m) => /^9000000\d{3}$/.test(m.replace(/^\+91/, '').replace(/\D/g, ''));
+  const plan = path.join(__dirname, 'docs', 'v2', 'plan'), reviews = path.join(__dirname, 'docs', 'v2', 'reviews');
+  const files = fs.readdirSync(plan).filter((f) => /^crew-hazri-.*\.md$/.test(f)).map((f) => path.join(plan, f))
+    .concat(fs.readdirSync(reviews).filter((f) => /^crew-hazri-.*\.md$/.test(f)).map((f) => path.join(reviews, f)))
+    .concat(fs.readdirSync(path.join(NEXT, 'sheets')).filter((f) => /^(hazri\w*|crew)\.js$/.test(f)).map((f) => path.join(NEXT, 'sheets', f)))
+    .concat([path.join(plan, 'saathi-next-gaps-ui.md')]);
+  assert(files.length >= 16, String(files.length));
+  const found = [];
+  files.forEach((f) => (fs.readFileSync(f, 'utf8').match(mobile) || []).forEach((m) => { if (!invented(m)) found.push(path.basename(f) + ': ' + m); }));
+  assert.deepStrictEqual(found, []);
+  /* and the check sees one (made here by changing a digit of the invented number, so this file holds none), but lets
+   * the invented ones and longer digit runs by */
+  const one = '90000 00001'.replace('0', '8'), two = '+91 ' + one.replace(' ', '');
+  assert.deepStrictEqual(('call ' + one + ', ' + two + ' or 90000 00001; id 2026-12-27-' + one.replace(' ', '') + '6').match(mobile)
+    .filter((m) => !invented(m)), [one, two]);
+});
+
 /* ================================================================= C3 and W1: the words */
 
 test('C3: the 75 ids, each with English and Hindi, no emoji or symbol and no exclamation mark', () => {

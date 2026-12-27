@@ -491,7 +491,7 @@ Title: his name. Sub: "Night of Friday, 26 December" (`hzNightOf`). Large detent
    - When his number's last ten digits are on his record alone:
      - on a phone, a row with icon `phone` and "Call Ramesh Kumar" (`hzCall`), which sets
        `root.location.href = 'tel:+91' + last10`, as `suppliers.js` dials;
-     - on the desk (`dials(ctx)` false), an information row "Ramesh Kumar's number: 98290 12345" (`hzNumber`).
+     - on the desk (`dials(ctx)` false), an information row "Ramesh Kumar's number: 90000 00001" (`hzNumber`).
    - When another active record has the same ten digits, a muted row: "This number is also on Suresh Yadav's record.
      Fix it in the crew bank." (`hzShared`).
    - With no number, a muted row: "No number in the crew bank." (`hzNoNumber`).
