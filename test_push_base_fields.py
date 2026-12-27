@@ -339,7 +339,9 @@ SCENES = [(card, "open", (OWNER, SUP, STORE, MECH)), (card, "outside", (OWNER, S
 # crew is worked out from the crew, and changes only when the crew does.
 # A policy and a mark say who changed them and when, and a policy how its number reads without spaces; a claim, who gave
 # its number and when, and what it was closed and reopened as.
-SERVER_WORKS_OUT = {"components": ("refurbCount",), "gatechecks": ("failedBefore",),
+# A gate check's board, and when it was read, are read again by the server whenever the check's status changes
+# (crew-hazri-contract.md §8): who sat on the bus when it was let go, whatever the body held.
+SERVER_WORKS_OUT = {"components": ("refurbCount",), "gatechecks": ("failedBefore", "board", "boardAt"),
                     "policies": ("changedBy", "changedAt", "numberKey", "by", "at"),
                     "claims": ("claimNoBy", "claimNoAt", "toldOtherWayBy", "closeLog", "suggestLog")}
 FROM_THE_CREW = ("assignees", "assignedTo")
@@ -353,7 +355,7 @@ def kept(store, field, actor, stored, old):
     guard that keeps it whatever the body says (who closed a card, and when, for as long as it is closed; a signed-off
     card's sign-off; and a card's crew against a mechanic, who does not set it), because it is the record's own key,
     which push() takes from the envelope, because it is the server's own mark on a gate check, which the one who ran it cannot take off (when it
-    was sent or released, the decisions before the last), because nobody takes off who logged a fill and when, or because a departure stands against an old copy, its
+    was sent or released, the decisions before the last, its night and first receipt), because nobody takes off who logged a fill and when, or because a departure stands against an old copy, its
     status named or not (review of 18 Dec, R2-1)."""
     if field == KEY.get(store, "id") or (store == "drivers" and old and field == "status"
                                          and stored.get("status") in ("left", "archived")):
@@ -365,6 +367,8 @@ def kept(store, field, actor, stored, old):
             or field in S._MERGE_NONNULL_MAX.get(store, ()) or field in S._MERGE_BY_KEY.get(store, ())
             or (store, field) in (("jobcards", "partsUsed"), ("components", "history"))
             or store == "gatechecks" and field in ("sentAt", "releasedAt", "pastDecisions")
+            # the night it belongs to and when it first reached the server (crew-hazri-contract.md §8)
+            or store == "gatechecks" and field in ("night", "receivedAt")
             or store in ("fuel", "def") and field in ("by", "loggedAt")
             # who entered a policy, and its document, which stays until another is there
             or store == "policies" and field in ("enteredBy", "enteredAt", "pdf")
