@@ -331,7 +331,10 @@ The function filters for itself, so both sides filter alike. When `ended`, it re
      board at the end.
 4. **The list.** `listSet` is true when the `nl-` record exists. The list is then its buses with `running: true`
    (and, when ended, a stamp before the input's `at`). When the list is unset, the proposed list is every bus with anybody in d1, d2 or con at the
-   end, plus every bus with a gate reading. An ended night with an unset list raises the `unset` item.
+   end, plus every bus with a gate reading. An ended night with an unset list raises the `unset` item when that
+   proposed list has a bus. An empty one asks nothing: neither answer could move anybody, since "which ran" writes Off
+   only for a man on a bus the item asked about (§5 #15), and a garage with no crew on a bus would be asked every
+   morning and could not close its month.
 5. **Bus items** (a set list only):
    - **`offlist:<busId>`**: a bus with a gate reading that is not on the list.
    - **`held:<busId>`**: a held bus on the list.
@@ -377,7 +380,7 @@ writes (§4).
 
 | Kind, id | Raised when | `ref` | Answer 0 (proposed, and what is stored) | Answer 1 |
 |---|---|---|---|---|
-| `unset` | ended night, list never set | `{buses: [proposed list]}` | `{effects: []}`: all those buses ran | `{choose: "buses"}` |
+| `unset` | ended night, list never set, and the proposed list has a bus | `{buses: [proposed list]}` | `{effects: []}`: all those buses ran | `{choose: "buses"}` |
 | `empty:<busId>` | §6 rule 5 | `{}` | `{effects: []}`: it did not run | `{choose: "bus"}` |
 | `held:<busId>` | §6 rule 5 | `{checkId}` (the latest held or awaiting) | It went later: d1, d2, con at the end, each `duty` on this bus and their seat | It did not go: the same people, each `off` |
 | `offlist:<busId>` | §6 rule 5 | `{checkId}` | It ran: d1, d2, con of the counted gate reading, each `duty` | It did not run: the same people, `off` |
@@ -670,3 +673,4 @@ Beside these, each slice has its own red-by check (`crew-hazri-backend-slices.md
 | Date | Change | Why | Who was told |
 |---|---|---|---|
 | 2026-12-26 | **Added §10.0**: `Sync.hazriClose(ym)` and `Sync.hazriMonth(ym)` in `v2/sync.js` (slice H2), and the note that `test_v2_own_answers.js` ties H2 to H5. In §13, a pointer to them and where the logins come from. Nothing published before was changed | The frontend lead's cut (`crew-hazri-frontend-slices.md` §5 S15) is written against these two calls. Next cannot reach the token itself | The frontend lead, through this table and the same message that hands over the cut |
+| 2026-12-27 | **§6 rule 4 and §6.2**: an ended night with an unset list raises `unset` only when the proposed list has a bus. Both sides (`hazri_rules.py`, `next/sheets/hazri.js`) and two vectors | Review the-flow-5: a garage with buses and no crew on them was asked "Yes, all 0 ran" for every ended night, and its month could not close until each was tapped. No answer to such an item could change a mark | The frontend lead, through this table: the mirror changed in the same commit |

@@ -205,7 +205,8 @@ var NextHazri = (function (root) {
     function off(same) { return { effects: same.map(function (p) { return effect(p[1], 'off'); }) }; }
 
     var unset = [], busItems = [], covered = Object.create(null);
-    if (!listSet && ended) {
+    // an empty proposed list asks nothing: no answer could move anybody (contract §6.2, review the-flow-5)
+    if (!listSet && ended && keys(listed).length) {
       unset.push({ id: 'unset', kind: 'unset', ref: { buses: keys(listed) }, answers: [{ effects: [] }, { choose: 'buses' }] });
     }
     if (listSet) {

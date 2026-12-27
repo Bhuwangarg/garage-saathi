@@ -335,7 +335,7 @@ act.
 
 | Item | Head | Why (`.hz-item-w`) | Answers, proposed first |
 |---|---|---|---|
-| The list was never set (ended night) | bus icon, "Which buses ran?" (`hzRanTitle`) | "Nobody set the list for this night. 38 buses had crew on the board." (`hzWUnset`) | "Yes, all 38 ran" (`hzAAllRan`) · "Choose which ran" (`hzAChooseRan`): opens `hazriRan` |
+| The list was never set (ended night; only when a bus had crew on the board or was let go at the gate) | bus icon, "Which buses ran?" (`hzRanTitle`) | "Nobody set the list for this night. 38 buses had crew on the board." (`hzWUnset`) | "Yes, all 38 ran" (`hzAAllRan`) · "Choose which ran" (`hzAChooseRan`): opens `hazriRan` |
 | Marked Absent or Leave, but seated on a bus on the list | person | "Marked Absent by Mohan at 20:12. On the board at 21:05, gate check: RJ14 PA 1023, Driver 1." (`hzWSeated`, `hzAtGate`) | "Absent" · "On duty on RJ14 PA 1023" `<small>` "Driver 1" (`hzAOnBus`) |
 | On two buses that both went through the gate | person | "On two buses that went through the gate: RJ14 PA 1023 at 21:05, and RJ14 PB 1037 at 22:40." (`hzWTwo`) | "On duty on RJ14 PB 1037" `<small>` "Driver 2 · gate check 22:40" (`hzAGateAt`) · "On duty on RJ14 PA 1023" `<small>` "Driver 1 · gate check 21:05" |
 | In a bus's overflow | person | "Extra driver on RJ14 PA 1023. A bus has seats for 2 drivers and 1 conductor." (`hzWOver`) | "Off" · "On duty on RJ14 PA 1023" `<small>` "Extra driver" (`hzExtraDriver` / `hzExtraConductor`) |

@@ -560,8 +560,21 @@ def revs():
           sorted(r["id"] for r in since["records"]))
 
 
+def nobody_on_a_bus():
+    print("\n16. a garage with buses, its crew on none of them, and no list set")
+    reset(lists=())
+    for rid, name in (("d-arun", "Test Arun"), ("d-bala", "Test Bala"), ("d-chand", "Test Chand"), ("d-deep", "Test Deep")):
+        server_write("drivers", crew(rid, name, None))
+    NOW[0] = R.night_end("2026-12-31") + MIN
+    code, out = quietly(ask, "POST", "/hazri/close", OWNER, {"month": "2026-12"})
+    nights = [stored("hazri", "hn-" + R.add_nights(NIGHT, n)) or {} for n in range(6)]
+    check("16a its six ended nights ask nothing, and the owner closes the month at once (review the-flow-5)",
+          [n.get("items") for n in nights] == [[]] * 6 and code == 200 and out.get("already") is False
+          and stored("hazri", "hm-2026-12") is not None, (code, out, [n.get("items") for n in nights]))
+
+
 SCENES = {1: roles, 2: refusals, 3: replay, 4: scope, 5: stamps, 6: before_write, 7: lazy, 8: ended, 9: two_marks,
-          10: close, 11: month, 12: log, 13: late_tick, 14: held_to_released, 15: revs}
+          10: close, 11: month, 12: log, 13: late_tick, 14: held_to_released, 15: revs, 16: nobody_on_a_bus}
 
 
 def run(numbers):

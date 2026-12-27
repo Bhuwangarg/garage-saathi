@@ -159,7 +159,7 @@ A man in a bus's overflow (a third driver, a second conductor) is not seated by 
 
 A night whose list was never set ("nobody has decided", which `v2/night.js` keeps apart from "no buses run") cannot
 use rule 2. It asks one thing first: which of the buses that had crew on the board ran. Every such bus is ticked to
-begin with, as the night list is.
+begin with, as the night list is. When no bus had crew on the board, there is nothing to ask, and it asks nothing.
 
 **What is put in front of them to settle.** Each item has its answers, the proposed one first, and is settled with
 one tap. An item still open when the night ends keeps its proposed answer for now. It stays on Tonight and in the

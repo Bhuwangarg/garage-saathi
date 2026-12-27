@@ -283,7 +283,9 @@ def propose_night(inp):
 
     roster_set = set(on_roster)
     unset, bus_items = [], []
-    if not list_set and ended:
+    # An empty proposed list asks nothing: no answer could move anybody (§6.2), and a garage with no crew on a bus
+    # would otherwise be asked every morning (review the-flow-5)
+    if not list_set and ended and listed:
         unset.append({"id": "unset", "kind": "unset", "ref": {"buses": sorted(listed)},
                       "answers": [{"effects": []}, {"choose": "buses"}]})
     if list_set:
