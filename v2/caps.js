@@ -225,6 +225,10 @@
     // Everybody else can only raise it. The server's ODOMETER_ROLES is the
     // boundary.
     correctOdometer: ['owner'],
+    // Bringing the old insurance tracker's open claims in (docs/v2/plan/old-claims-in-app-ui.md 2.1 and 7): the owner's alone, a bulk
+    // write that reaches every supervisor's phone. The server's OLD_CLAIM_IMPORTERS (v2_perms.py) is the boundary; this gates the Garage
+    // setup row and the oldClaims sheet's Bring in control. NEW.
+    importOldClaims: ['owner'],
     /* 'mechanic' belongs in all three, and its absence made that login useless:
      * their nav carried a Store tab, their home screen listed their jobs and
      * their score — and every one of those taps bounced them back to the same
@@ -544,6 +548,10 @@
     // The sheet that puts an odometer right is in Saathi Next only
     // (docs/v2/plan/saathi-next-small-rules-ui.md, R4).
     correctOdometer: ['owner'],
+    // v2-ux.md §5.2 (v2's screens are the retired set's replacement, and none of them imports): the sheet that brings the old
+    // tracker's claims in is drawn in Saathi Next only (docs/v2/plan/old-claims-in-app-ui.md 2.1: Garage setup, "Bring in old
+    // claims"), so no v2 screen uses the capability.
+    importOldClaims: ['owner'],
   };
 
   /* ---------------------------------------------------------------------- *

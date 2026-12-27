@@ -538,12 +538,15 @@ function main() {
    * 53 until the follow-up added `checkChallans`, the owner's alone (saathi-next-follow-up-ui.md, F4): the paid lookup
    * of one bus's challans. Its role list is held in test_next_caps.js.
    *
-   * 54 until the crew hazri added two (crew-hazri-contract.md §1): `hazri`, to read, mark and answer, and
-   * `hazriClose`, to close a month. Both are checked below against v2_perms.py. */
-  check('56 capabilities: v1\'s 37, four v2 names, the four minted from the '
+   * 54 until old-claims-in-app (slice OC4, docs/v2/plan/old-claims-in-app-frontend-slices.md 0.1.2, S7) added the 55th, `importOldClaims`,
+   * the owner's alone: bringing the old insurance tracker's open claims in. It is drawn in Saathi Next only, so it is in Caps.RETIRED
+   * like busTiming and correctOdometer; its role list is held in test_next_oldclaims.js. The crew hazri added two more
+   * (crew-hazri-contract.md §1): `hazri`, to read, mark and answer, and `hazriClose`, to close a month. Both are checked below
+   * against v2_perms.py. */
+  check('57 capabilities: v1\'s 37, four v2 names, the four minted from the '
         + 'server\'s own rules -- closeJob, moveJobBus, editFuelFill, '
         + 'writeBusOdometer -- gatePass, sendClaim, busTiming, markPaid, correctOdometer, insurance, notClaim, '
-        + 'suggestNotClaim, checkChallans, hazri and hazriClose (got ' + caps.length + ')', caps.length === 56);
+        + 'suggestNotClaim, checkChallans, importOldClaims, hazri and hazriClose (got ' + caps.length + ')', caps.length === 57);
   {
     const srv = require('fs').readFileSync(require('path').join(__dirname, 'sync_server.py'), 'utf8');
     [['markPaid', 'MARK_PAID_ROLES'], ['correctOdometer', 'ODOMETER_ROLES']].forEach(function (pair) {
@@ -576,14 +579,24 @@ function main() {
           && Caps.PERMS.sendClaim.slice().sort().join(',') === server);
   }
   {
+    /* old-claims-in-app assembly, seam S4 of the frontend cut and contract 11: the client's importOldClaims gates the Garage
+     * setup row and the Bring in press; the server's OLD_CLAIM_IMPORTERS gates POST /claim/import-old. Neither slice held the
+     * two equal (each named the other), so a widening made on one side only would show a supervisor a press the server
+     * refuses, or hide one it would take. The crew hazri's two are held to the server's the same way. */
     const perms = require('fs').readFileSync(require('path').join(__dirname, 'v2_perms.py'), 'utf8');
+    const m = /^OLD_CLAIM_IMPORTERS = frozenset\(\{([^}]*)\}\)/m.exec(perms);
+    const server = m ? m[1].split(',').map(function (x) { return x.trim().replace(/"/g, ''); })
+      .filter(Boolean).sort().join(',') : '';
+    check('importOldClaims has the roles of the server\'s OLD_CLAIM_IMPORTERS (' + server + ')',
+          Array.isArray(Caps.PERMS.importOldClaims) && server !== ''
+          && Caps.PERMS.importOldClaims.slice().sort().join(',') === server);
     [['hazri', 'HAZRI_ROLES'], ['hazriClose', 'HAZRI_CLOSERS']].forEach(function (pair) {
-      const m = new RegExp('^' + pair[1] + ' = frozenset\\(\\{([^}]*)\\}\\)', 'm').exec(perms);
-      const server = m ? m[1].split(',').map(function (x) { return x.trim().replace(/"/g, ''); })
+      const hm = new RegExp('^' + pair[1] + ' = frozenset\\(\\{([^}]*)\\}\\)', 'm').exec(perms);
+      const hs = hm ? hm[1].split(',').map(function (x) { return x.trim().replace(/"/g, ''); })
         .filter(Boolean).sort().join(',') : '';
-      check(pair[0] + ' has the roles of the server\'s ' + pair[1] + ' (' + server + ')',
-            Array.isArray(Caps.PERMS[pair[0]]) && server !== ''
-            && Caps.PERMS[pair[0]].slice().sort().join(',') === server);
+      check(pair[0] + ' has the roles of the server\'s ' + pair[1] + ' (' + hs + ')',
+            Array.isArray(Caps.PERMS[pair[0]]) && hs !== ''
+            && Caps.PERMS[pair[0]].slice().sort().join(',') === hs);
     });
   }
   /* Each minted one is checked against the server line it came from, not just

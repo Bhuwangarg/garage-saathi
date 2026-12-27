@@ -148,6 +148,7 @@ const SHELL = [
   'sheets/company.js',
   'sheets/setup.js',
   'sheets/importxl.js',
+  'sheets/oldclaims.js',
   'sheets/adoption.js',
   'sheets/step.js',
   'sheets/billread.js',

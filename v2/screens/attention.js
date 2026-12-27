@@ -285,6 +285,7 @@
     attClaimQuietNoNo: { en: 'Claim on {reg}: nothing for {n} days', hi: '{reg} का क्लेम: {n} दिन से कुछ नहीं' },  // NEW (draft)
     attClaimLook: { en: 'Claim {claimNo}, {reg}: look again today', hi: 'क्लेम {claimNo}, {reg}: आज फिर देखिए' },  // NEW (draft)
     attClaimLookNoNo: { en: 'Claim on {reg}: look again today', hi: '{reg} का क्लेम: आज फिर देखिए' },  // NEW (draft)
+    attClaimQuietWhyImport: { en: '{stage}. Brought in from the old tracker {date}.', hi: '{stage}। पुराने ट्रैकर से {date} को लाया गया।' },  // NEW (draft)
     attClaimQuietWhy: { en: '{stage}. Last written {date} by {name}.', hi: '{stage}। आख़िरी बार {date} को {name} ने लिखा।' },  // NEW (draft)
     attClaimLookNote: { en: 'Note: {text}', hi: 'नोट: {text}' },  // NEW (draft)
     /* insurance-tracker-owner-answers.md section 6: a supervisor suggests not claiming, and the owner decides. With no
@@ -1139,7 +1140,9 @@
       /* A write the server has not stamped yet has no `by` (Claim.lastWritten): it was made on this device, so the
        * name is the reader's own rather than a sentence that ends "by ." */
       const by = it.lastBy || (me ? personName(users, me.id) : '');
-      let sub = put(say('attClaimQuietWhy'), { stage: it.stageText || '', date: dateName(num(it.lastAt)), name: by });
+      // An old claim untouched since the import was written by nobody: no "by", and not the reader's name in its place.
+      let sub = it.byImport ? put(say('attClaimQuietWhyImport'), { stage: it.stageText || '', date: dateName(num(it.lastAt)) })
+        : put(say('attClaimQuietWhy'), { stage: it.stageText || '', date: dateName(num(it.lastAt)), name: by });
       if (it.look && it.note) sub += ' ' + put(say('attClaimLookNote'), { text: cut(it.note, NOTE_CUT) });
       const at = num(it.lastAt);
       const made = row(KINDS[14], {

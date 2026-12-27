@@ -126,6 +126,7 @@ var NextInbox = (function (root) {
     attClaimQuietNoNo: { en: 'Claim on {reg}: nothing for {n} days', hi: '{reg} का क्लेम: {n} दिन से कुछ नहीं' },
     attClaimLook: { en: 'Claim {claimNo}, {reg}: look again today', hi: 'क्लेम {claimNo}, {reg}: आज फिर देखिए' },
     attClaimLookNoNo: { en: 'Claim on {reg}: look again today', hi: '{reg} का क्लेम: आज फिर देखिए' },
+    attClaimQuietWhyImport: { en: '{stage}. Brought in from the old tracker {date}.', hi: '{stage}। पुराने ट्रैकर से {date} को लाया गया।' },
     attClaimQuietWhy: { en: '{stage}. Last written {date} by {name}.', hi: '{stage}। आख़िरी बार {date} को {name} ने लिखा।' },
     attClaimLookNote: { en: 'Note: {text}', hi: 'नोट: {text}' },
     attClaimSuggest: { en: 'Claim on {reg}: {name} suggests not claiming', hi: '{reg} का क्लेम: {name} का सुझाव, क्लेम न करें' },
@@ -681,7 +682,9 @@ var NextInbox = (function (root) {
       var word = it.look ? (it.claimNo ? 'attClaimLook' : 'attClaimLookNoNo') : (it.claimNo ? 'attClaimQuiet' : 'attClaimQuietNoNo');
       /* a write the server has not stamped has no `by`: it was made on this device, so the name is the reader's own, not "by ." */
       var by = it.lastBy || (me ? personName(users, me.id) : '');
-      var sub = W.t('attClaimQuietWhy', { stage: IW().stage(it.stage).text, date: dateName(num(it.lastAt)), name: by });
+      /* an old claim nobody has touched since it came in: the import was the last write, and the owner who pressed it is not its writer */
+      var sub = it.byImport ? W.t('attClaimQuietWhyImport', { stage: IW().stage(it.stage).text, date: dateName(num(it.lastAt)) })
+        : W.t('attClaimQuietWhy', { stage: IW().stage(it.stage).text, date: dateName(num(it.lastAt)), name: by });
       if (it.look && it.note) sub += ' ' + W.t('attClaimLookNote', { text: cut(it.note, NOTE_CUT) });
       var at = num(it.lastAt);
       var made = row(KINDS[14], {

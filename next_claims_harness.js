@@ -131,11 +131,39 @@ const PAGE = function () {
       meta: [garage]
     };
   }
+  /* An old claim as the server's import writes it (old-claims-in-app-contract.md 2.1), every value made up. `o` overrides: busId, vehicle,
+     claimNo, insurer, office, policyNo, driver, mode, workshop, stage, docs, lastMailOn, fileId, folderId, claimed, look (the note's look-again
+     day), grievance, text, noBefore (a damaged record). Returns { claim, note }; H.addOld puts both into a fixture. Every stamp is the import's
+     one time, so the claim reads as not picked up. */
+  function oldClaim(tid, o) {
+    o = o || {};
+    function pick(k, d) { return Object.prototype.hasOwnProperty.call(o, k) ? o[k] : d; }
+    var at = NOW - 6 * HOUR, told = NOW - 400 * DAY;
+    var claim = { id: 'cl-old-' + tid, incidentId: 'old-' + tid, toldOtherWayAt: told, toldHow: 'before', toldOtherWayBy: null, updatedAt: at,
+                  accidentAt: pick('accidentAt', NOW - 420 * DAY), before: {
+                    trackerId: tid, vehicle: pick('vehicle', 'ZZ99 OLD 000' + tid.length), insurer: pick('insurer', 'Test Insurer Old'), office: pick('office', 'Test Office Town'),
+                    policyNo: pick('policyNo', 'OLDPOL-' + tid), driver: pick('driver', 'Test Old Driver'), mode: pick('mode', ['od']), workshop: pick('workshop', 'Test Workshop'),
+                    stage: pick('stage', 'survey'), docsPending: pick('docs', ['Test document one', 'Test document two']), lastMailOn: pick('lastMailOn', dayStr(-30)),
+                    fileId: pick('fileId', 'TestFileId_' + tid + '_abcdef'), folderId: pick('folderId', 'TestFolderId_' + tid + '_abcdef'), by: 'u-imp', at: at } };
+    if (o.busId) claim.busId = o.busId;
+    if (o.claimNo) { claim.claimNo = o.claimNo; claim.claimNoBy = 'u-imp'; claim.claimNoAt = at; }
+    if (o.claimed !== undefined) claim.estimate = { amount: o.claimed, date: dayStr(-400), by: 'u-imp', at: at };
+    if (o.noBefore) delete claim.before;
+    var note = { id: 'cn-old-' + tid, claimId: claim.id, incidentId: claim.incidentId, text: pick('text', 'Test next action ' + tid), lookAgain: pick('look', null), from: 'before', by: 'u-imp', at: at };
+    if (o.grievance) note.grievance = o.grievance;
+    return { claim: claim, note: note };
+  }
+  function addOld(f, tid, o) {
+    var r = oldClaim(tid, o);
+    f.claims.push(r.claim); if (!(o && o.noNote)) f.claimnotes.push(r.note);
+    if (!f.users.some(function (u) { return u.id === 'u-imp'; })) f.users.push({ id: 'u-imp', name: 'Test Importer', role: 'owner' });
+    return r;
+  }
   var USERS = { office: { id: 'u-off', name: 'Test Office', role: 'office' }, owner: { id: 'u-own', name: 'Test Owner', role: 'owner' },
                 supervisor: { id: 'u-sup', name: 'Test Supervisor', role: 'supervisor' }, driver: { id: 'u-drv', name: 'Test Drv', role: 'driver' } };
 
   var H = window.H = {
-    NOW: NOW, DAY: DAY, dayStr: dayStr, fixture: fixture, USERS: USERS, find: find,
+    NOW: NOW, DAY: DAY, dayStr: dayStr, fixture: fixture, oldClaim: oldClaim, addOld: addOld, USERS: USERS, find: find,
     sleep: function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); },
     reset: function (role, mutate) {
       while (Kit.sheet.top()) { Kit.sheet.close(); }
