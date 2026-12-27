@@ -52,13 +52,47 @@ var NextOldClaims = (function (root) {
     ocNoVehicle: { en: 'Vehicle not stated', hi: 'गाड़ी नहीं लिखी' },
     ocRowTNoDate: { en: '{reg} · accident day not known', hi: '{reg} · दुर्घटना की तारीख़ पता नहीं' },
     ocWhyNotOpen: { en: 'Not open: {stage}.', hi: 'खुला नहीं: {stage}।' },
-    ocWhyNoTold: { en: 'No date for when the insurer was told.', hi: 'बीमा कंपनी को कब बताया, इसकी तारीख़ नहीं।' },
     ocWhySameNo: { en: 'Claim number {no} is already on the claim for {reg}, accident {date}.', hi: 'क्लेम नंबर {no} पहले से {reg} के क्लेम पर है, दुर्घटना {date}।' },
     ocWhyNotRecord: { en: 'Not a claim record.', hi: 'यह क्लेम का रिकॉर्ड नहीं है।' },
+    /* a real record with one field the server would refuse is named by that field (flow review, finding 2), not "not a claim record" */
+    ocBadDate: { en: '{what} is not a date.', hi: '{what} तारीख़ नहीं है।' },
+    ocBadNumber: { en: '{what} is not a number.', hi: '{what} संख्या नहीं है।' },
+    ocBadText: { en: '{what} is not text, or is too long.', hi: '{what} लिखा हुआ पाठ नहीं है, या बहुत लंबा है।' },
+    ocBadList: { en: '{what} is not a list, or is too long.', hi: '{what} सूची नहीं है, या बहुत लंबी है।' },
+    ocBadOther: { en: '{what} cannot be read.', hi: '{what} पढ़ा नहीं जा सका।' },
+    ocFldstage: { en: 'Stage', hi: 'स्टेज' },
+    ocFldtoldOn: { en: 'Date the insurer was told', hi: 'बीमा कंपनी को बताने की तारीख़' },
+    ocFldregisteredOn: { en: 'Registered date', hi: 'रजिस्टर की तारीख़' },
+    ocFldaccidentDay: { en: 'Accident date', hi: 'दुर्घटना की तारीख़' },
+    ocFldlastMailOn: { en: 'Last mail date', hi: 'आख़िरी मेल की तारीख़' },
+    ocFldvehicle: { en: 'Vehicle', hi: 'गाड़ी' },
+    ocFldplace: { en: 'Place', hi: 'जगह' },
+    ocFldclaimNo: { en: 'Claim number', hi: 'क्लेम नंबर' },
+    ocFldinsurer: { en: 'Insurer', hi: 'बीमा कंपनी' },
+    ocFldoffice: { en: 'Insurer office', hi: 'बीमा कंपनी का दफ़्तर' },
+    ocFldworkshop: { en: 'Workshop', hi: 'वर्कशॉप' },
+    ocFldpolicyNo: { en: 'Policy number', hi: 'पॉलिसी नंबर' },
+    ocFlddriver: { en: 'Driver', hi: 'ड्राइवर' },
+    ocFldmode: { en: 'Mode', hi: 'तरीका' },
+    ocFlddocsPending: { en: 'Documents pending', hi: 'बाकी काग़ज़' },
+    ocFldamountClaimed: { en: 'Amount claimed', hi: 'क्लेम की रकम' },
+    ocFldsurveyor: { en: 'Surveyor', hi: 'सर्वेयर' },
+    ocFldnextAction: { en: 'Next action', hi: 'अगला काम' },
+    ocWhyToldLater: { en: 'The day the insurer was told is after today.', hi: 'बीमा कंपनी को बताने का दिन आज के बाद का है।' },
+    ocWhyAccLater: { en: 'The accident day is after today.', hi: 'दुर्घटना का दिन आज के बाद का है।' },
     ocWhyNotRecordT: { en: 'Record {n} in the file', hi: 'फ़ाइल का रिकॉर्ड {n}' },
     ocLinkFileOff: { en: 'The claim file link is not a Google Drive link. The claim comes in without it.', hi: 'क्लेम फ़ाइल का लिंक Google Drive का नहीं है। क्लेम उसके बिना आएगा।' },
     ocLinkFolderOff: { en: 'The claim folder link is not a Google Drive link. The claim comes in without it.', hi: 'क्लेम फ़ोल्डर का लिंक Google Drive का नहीं है। क्लेम उसके बिना आएगा।' },
     ocLinkBothOff: { en: 'Neither link is a Google Drive link. The claim comes in without them.', hi: 'कोई भी लिंक Google Drive का नहीं है। क्लेम उनके बिना आएगा।' },
+    /* the fields the preview checks for (flow review, finding 1): a name the reader knows that no record in the file has */
+    ocAbsent: { en: 'No record in this file has {what} ({field}). Check the file before bringing it in.', hi: 'इस फ़ाइल के किसी भी रिकॉर्ड में {what} ({field}) नहीं है। लाने से पहले फ़ाइल जाँच लीजिए।' },
+    ocAbsentfile: { en: 'a Drive file link', hi: 'Drive फ़ाइल लिंक' },
+    ocAbsentfolder: { en: 'a Drive folder link', hi: 'Drive फ़ोल्डर लिंक' },
+    ocAbsentaccident: { en: 'an accident date', hi: 'दुर्घटना की तारीख़' },
+    ocAbsenttold: { en: 'a date the insurer was told', hi: 'बीमा कंपनी को बताने की तारीख़' },
+    ocAbsentclaimNo: { en: 'a claim number', hi: 'क्लेम नंबर' },
+    ocAbsentinsurer: { en: 'an insurer', hi: 'बीमा कंपनी' },
+    ocAbsentdue: { en: 'a next-action due date', hi: 'अगले काम की तारीख़' },
     ocCut: { en: '{n} more not shown.', hi: '{n} और नहीं दिखाए।' },
     ocNotSynced: { en: 'This device has not finished loading the claims, so "Already in Saathi" may be too low. The server checks every claim again when you press Bring in.', hi: 'इस डिवाइस पर क्लेम पूरे नहीं आए, इसलिए "सारथी में पहले से" कम हो सकता है। "लाइए" दबाने पर सर्वर हर क्लेम फिर जाँचेगा।' },
     ocAnother: { en: 'Choose another file', hi: 'दूसरी फ़ाइल चुनिए' },
@@ -126,6 +160,12 @@ var NextOldClaims = (function (root) {
     return out;
   }
 
+  /* the field oldJudge named for a record it would refuse (OLD_KEYS), and the kind of thing it should have been */
+  var BAD_KIND = { toldOn: 'ocBadDate', registeredOn: 'ocBadDate', accidentDay: 'ocBadDate', lastMailOn: 'ocBadDate', amountClaimed: 'ocBadNumber',
+    stage: 'ocBadText', vehicle: 'ocBadText', place: 'ocBadText', claimNo: 'ocBadText', insurer: 'ocBadText', office: 'ocBadText',
+    workshop: 'ocBadText', policyNo: 'ocBadText', driver: 'ocBadText', mode: 'ocBadList', docsPending: 'ocBadList',
+    surveyor: 'ocBadOther', nextAction: 'ocBadOther' };
+
   var WHY_LINK = { file: 'ocLinkFileOff', folder: 'ocLinkFolderOff', both: 'ocLinkBothOff' };
 
   /* One line of ClaimRules.oldPlan as an item this sheet draws. `why` is the id of the reason's word and `whyVals` its values. */
@@ -134,11 +174,16 @@ var NextOldClaims = (function (root) {
       accidentDay: v.accidentDay, claimNo: v.claimNo, insurer: v.insurer, why: '', whyVals: {}, code: e.code, item: e.item, left: group === 'leftOut' };
     if (group === 'leftOut') {
       if (e.code === 'not_open') { it.why = 'ocWhyNotOpen'; it.whyVals = { stage: stageText(e.stage) }; }
-      else if (e.code === 'no_told_date') it.why = 'ocWhyNoTold';
       else if (e.code === 'same_claim_no') {
         var m = e.match || {};
         it.why = 'ocWhySameNo';
         it.whyVals = { no: v.claimNo, reg: m.reg || W.t('ocNoVehicle'), date: m.accidentDay ? dayText(m.accidentDay) : '' };
+      } else if (e.code === 'told_later') {
+        it.why = 'ocWhyToldLater';
+      } else if (e.code === 'accident_later') {
+        it.why = 'ocWhyAccLater';
+      } else if (e.code === 'bad_record' && BAD_KIND[e.field]) {
+        it.why = BAD_KIND[e.field]; it.whyVals = { what: W.t('ocFld' + e.field) };
       } else it.why = 'ocWhyNotRecord';        // not a record, and the refusals the spec has no sentence for (see the report)
     } else if (group === 'linksOff') {
       it.why = WHY_LINK[e.which] || 'ocLinkBothOff'; it.which = e.which;
@@ -149,10 +194,11 @@ var NextOldClaims = (function (root) {
   /* records (the file's), claims (every claims row on this device, deleted included), buses -> the preview's four groups. Nothing is
      written. */
   function count(records, claims, buses) {
-    var C = root.ClaimRules, out = { inFile: 0, toBring: [], already: [], leftOut: [], linksOff: [] };
+    var C = root.ClaimRules, out = { inFile: 0, toBring: [], already: [], leftOut: [], linksOff: [], absent: [] };
     if (!C || typeof C.oldPlan !== 'function') return out;
     var p = C.oldPlan(records, { claims: claims || [], buses: buses || [], now: Date.now() });
     out.inFile = p.inFile.length;
+    out.absent = (p.absent || []).map(function (x) { return { key: x.key, field: x.field }; });
     ['toBring', 'already', 'leftOut', 'linksOff'].forEach(function (g) {
       out[g] = p[g].map(function (e) { return itemOf(e, records, g); });
     });
@@ -288,6 +334,10 @@ var NextOldClaims = (function (root) {
     out += '<section class="k-groupw"><div class="k-group oc-counts">' +
       countHtml('toBring', W.t('ocToBring'), p.toBring.length, 'green') + countHtml('already', W.t('ocAlready'), p.already.length) +
       countHtml('leftOut', W.t('ocLeftOut'), p.leftOut.length) + countHtml('linksOff', W.t('ocLinksOff'), p.linksOff.length) + '</div></section>';
+    /* not a block: the press stays as it was. It is the owner's one look before a press that cannot be undone. */
+    p.absent.forEach(function (x) {
+      out += '<p class="oc-absent" data-oc-absent="' + esc(x.key) + '">' + esc(W.t('ocAbsent', { what: W.t('ocAbsent' + x.key), field: x.field })) + '</p>';
+    });
     if (!synced()) out += '<p class="sh-fact">' + esc(W.t('ocNotSynced')) + '</p>';
     out += K.group({ rows: [K.row({ act: 'ocAgain', title: { html: '<span class="k-link">' + esc(W.t('ocAnother')) + '</span>' } })] });
     return out + '<p class="sh-err" id="oc-err" role="alert" hidden></p>';
@@ -452,7 +502,11 @@ var NextOldClaims = (function (root) {
     function giveLabelBack() {
       setTimeout(function () {
         var b = bringBtn(), s = b && b.querySelector('span');
-        if (s && bringLabel !== null && (state === 'found' || state === 'done')) s.textContent = bringLabel;
+        /* Put the label back only where the press started nothing: the button is still the one pressed (state found or done) and still
+           says "Bringing in". A press that began the work has redrawn the footer, so at Done after a fast failure the button says "Run
+           it again" and is left alone: the saved "Bring in {n} claims" is not its label. A press dragged off (pointercancel, no click)
+           leaves "Bringing in" on the button at Found or at Done, and this is what takes it off. */
+        if (s && bringLabel !== null && (state === 'found' || state === 'done') && s.textContent === W.t('ocBringing')) s.textContent = bringLabel;
         bringLabel = null;
       }, 500);
     }

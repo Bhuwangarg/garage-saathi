@@ -359,3 +359,48 @@ supervisor on the old app sees if this ships as it is. Item 4 is a promise of th
   (only ours, b). Worth knowing before the press: a claim brought in cannot be removed, only closed (contract 9c).
 - Item 3: whether the old app (`/v2/`) should hide the importer's name on old claims, or whether supervisors move to
   Saathi Next for claims.
+
+## 8. Fixes after review
+
+Stage-5 reviews (the flow, the floor, authorization) and a run of the reader over the real tracker file. Each fix has a
+check that goes red when the fix is broken (the mutant is named in the test file). Figures below are measured unless said.
+
+1. **An absent field is now a line on Found.** `ClaimRules.oldPlan` returns `absent`: a field the reader knows (Drive file
+   and folder link, accident date, told day, claim number, insurer, next-action day) that no record in the file names. Found
+   draws "No record in this file has a Drive file link (fileLink). Check the file before bringing it in." and does not block
+   the press. The server has no plan function, so there is no second half.
+2. **A malformed field names itself.** A record `oldJudge` would refuse is left out as "Amount claimed is not a number." or
+   "Accident date is not a date.", from the field code it returns, not "Not a claim record."
+3. **The import is not a writer.** `quietItems` gives a blank `lastBy` and `byImport: true` for an old claim whose latest
+   write is the import's stamp. Inbox and `/v2/` Attention say "Brought in from the old tracker {date}." (no "by", and no
+   fall back to the reader's own name). `/v2/`'s claim sheet shows the imported claim number and the tracker's note as "From the
+   old tracker, brought in {date}".
+4. **"Run it again" keeps its label** after a fast failure: the saved "Bring in N claims" is put back only at Found.
+5. **One row height.** Old-claim rows hold the title to one line (`.oc-row`), and `test_next_oldclaims_browser.js` now
+   asserts all five rows, the badge row included, are one height. Broken (the CSS line removed) it went red: 108 px against 86.
+6. **Fewer old rows drawn first.** `OLD_FIRST = 40`; the rest wait behind "Show N more". `scripts/measure-oldclaims.js` gained
+   `MEASURE_OLDCLAIMS_THROTTLE` (CDP CPU slowdown), `_VIEWS` and `_OLD_FIRST`. Chromium 109.0.5414.119, desk 1280 x 800,
+   **CPU throttled 4x**, rows drawn to laid out: before (200 rows) 307.5, 266.8, 291.1 ms; after (120 rows) 209.8, 174.3,
+   188.8 ms and 212.1, 185.5, 190.9 ms in a second session. Not measured: the phone at 4x, any unthrottled figure after the
+   change, and any Core 2 Duo.
+7. **`old-` incident ids are reserved on the server.** A device write that makes an incident with an `old-` id is refused, so
+   `/claim/preview` has no incident to find and answers the contract's 404.
+8. **The real timeline is `{ d, t }`.** `toldDay` reads `d` as well as `date`.
+9. **A claim with no told day comes in.** `no_told_date` is gone from the server and the reader (contract 2.1, 2.2 row 5; UI
+   2.1 and 5.1). `toldOn` is null, `before.toldOn` is null, and `toldOtherWayAt` is the import's own time, so every "is it
+   told" rule still holds. Screens say "Told the insurer before Saathi." with no day (`ClaimRules.oldToldKnown`). The estimate
+   step's date, which must be a real day, falls back to the accident day, then the import day.
+
+### 8.1 Fixes after the second review
+
+- **A.** A told value that is there and unreadable ('01/03/2025', '1 Mar 2025', a timeline `d` of '2025-3-1') is kept as written, so
+  the claim is left out as "Date the insurer was told is not a date." `toldOn` is null only when every told source is blank. The
+  server already refused it; the table has both cases, so both halves answer alike.
+- **B.** The absent-field check counts `timeline` as a told source, and names it (`intimatedOn / registeredOn / timeline`).
+- **C.** A told or accident day after today has its own sentence ("The day the insurer was told is after today." / "The accident
+  day is after today.") instead of "Not a claim record."
+- **D.** The look-again badge moved off the title line to the end of the mail line (`.oc-lb`, never shrinks), so the title has the
+  whole width and one fixed row height; the registration is whole. The browser check now measures it, English and Hindi, on the
+  overdue, today and future rows, and that the badge is below the title.
+- **E.** The saved label is put back only where nothing started (state found or done, button still saying "Bringing in"), so a
+  press dragged off at Found or Done no longer leaves "Bringing in", and the fast-failure Done is still left alone.

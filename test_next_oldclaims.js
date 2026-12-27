@@ -7,7 +7,7 @@
  * WHAT IT HOLDS (the names are the ones in the output)
  *   nothing written   no DB write and no Sync.importOldClaims call through choose, each of the five refusals, and found
  *   refusals          5 MB, 2,000 claims, empty, unreadable and "not the tracker's" each draw their sh-err line
- *   found             an eight-record made-up file gives 3 / 1 / 4 / 1 and the right reason for each; a count's list is not in the DOM
+ *   found             an eight-record made-up file gives 4 / 1 / 3 / 1 and the right reason for each; a count's list is not in the DOM
  *                     until its details opens; a count of 0 is aria-disabled with no chevron; 250 rows draw 200 and "50 more not shown"
  *   the press         disabled with ocNothing at n = 0 (which wins) and ocNoNet offline; no confirm before it; on pointerdown the label
  *                     changes before any call; the bar is scaleX with no transition
@@ -242,7 +242,7 @@ check(N_REFUSE, async (page) => {
   assert.deepStrictEqual(r.writes, [], 'nothing written'); assert.deepStrictEqual(r.calls, [], 'nothing sent');
 });
 
-const N_FOUND = 'found: an eight-record file counts 3 / 1 / 4 / 1 with the right reason each, and nothing is written or sent';
+const N_FOUND = 'found: an eight-record file counts 4 / 1 / 3 / 1 with the right reason each, and nothing is written or sent';
 check(N_FOUND, async (page) => {
   const r = await page.evaluate(async function () {
     H.reset('owner');
@@ -264,27 +264,27 @@ check(N_FOUND, async (page) => {
     out.writesEnd = X.writes.slice(); out.callsEnd = X.calls.slice();
     return out;
   });
-  assert.deepStrictEqual([r.counts.toBring.n, r.counts.already.n, r.counts.leftOut.n, r.counts.linksOff.n], [3, 1, 4, 1]);
-  assert.deepStrictEqual(r.plan, { inFile: 8, toBring: 3, already: 1, leftOut: 4, linksOff: 1 });
+  assert.deepStrictEqual([r.counts.toBring.n, r.counts.already.n, r.counts.leftOut.n, r.counts.linksOff.n], [4, 1, 3, 1]);
+  assert.deepStrictEqual(r.plan, { inFile: 8, toBring: 4, already: 1, leftOut: 3, linksOff: 1 });
   assert.strictEqual(r.fileRow, 'tracker-test.json');
   assert.ok(/Claims in the file\s*8/.test(r.inFile), r.inFile);
   assert.strictEqual(r.listsAtFound, 0, 'no list is in the DOM at found');
   assert.strictEqual(r.dirty, true, 'closing with a file read asks');
   assert.ok(r.noSynced, 'a synced device has no ocNotSynced line');
   assert.strictEqual(r.err, true);
-  assert.deepStrictEqual(r.leftWhy.map((x) => x[0]).sort(), ['', 't-notold', 't-same', 't-settled']);
+  assert.deepStrictEqual(r.leftWhy.map((x) => x[0]).sort(), ['', 't-same', 't-settled']);
   const why = {}; r.leftWhy.forEach((x) => { why[x[0] || 'none'] = x[1]; });
-  assert.deepStrictEqual(why, { 't-settled': 'ocWhyNotOpen', 't-notold': 'ocWhyNoTold', 't-same': 'ocWhySameNo', none: 'ocWhyNotRecord' });
+  assert.deepStrictEqual(why, { 't-settled': 'ocWhyNotOpen', 't-same': 'ocWhySameNo', none: 'ocWhyNotRecord' });
   assert.strictEqual(r.leftWhy.filter((x) => x[0] === 't-settled')[0][2], r.stageWord, 'the stage in the tracker\'s words');
   assert.deepStrictEqual(r.linkWhy, [['t-nolink', 'ocLinkFileOff']]);
   assert.strictEqual(r.listsAfter, 4, 'a list is built for each count that was opened');
   /* to bring: newest accident day first (1 Mar, 20 Feb), the one with no day last */
-  assert.deepStrictEqual(r.toBring.map((x) => x.title), ['ZZ01 TS 0001 · accident 1 Mar 2025', 'Test van t-new-2 · accident 20 Feb 2025', 'Vehicle not stated · accident day not known']);
-  assert.deepStrictEqual(r.toBring.map((x) => x.sub[0]), ['No. CN-100 · Test Insurer Alpha', 'No claim number', 'No claim number · Test Insurer Alpha']);
+  assert.deepStrictEqual(r.toBring.map((x) => x.title), ['ZZ01 TS 0001 · accident 1 Mar 2025', 'Test van t-new-2 · accident 20 Feb 2025', 'Test van t-notold · accident 3 Jan 2025', 'Vehicle not stated · accident day not known']);
+  assert.deepStrictEqual(r.toBring.map((x) => x.sub[0]), ['No. CN-100 · Test Insurer Alpha', 'No claim number', 'No claim number · Test Insurer Alpha', 'No claim number · Test Insurer Alpha']);
   assert.strictEqual(r.already.length, 1); assert.strictEqual(r.already[0].title, 'Test van t-old-here · accident 5 Jan 2025');
   const subs = r.leftOut.map((x) => x.sub[0]);
   assert.ok(subs.indexOf('Not open: settled.') >= 0, subs.join(' | '));
-  assert.ok(subs.indexOf('No date for when the insurer was told.') >= 0);
+  assert.ok(subs.every((x) => x !== 'No date for when the insurer was told.'), 'a record with no told day is not left out (it comes in)');
   assert.ok(subs.some((s) => /^Claim number ab-123 is already on the claim for ZZ01 TS 0001, accident 15 Jan 2025\.$/.test(s)), subs.join(' | '));
   assert.ok(subs.indexOf('Not a claim record.') >= 0);
   assert.ok(r.leftOut.some((x) => x.title === 'Record 7 in the file'), 'a record that is not one is named by its place: ' + r.leftOut.map((x) => x.title).join(' | '));
@@ -369,7 +369,7 @@ check(N_PRESS, async (page) => {
   assert.strictEqual(r.zero.dis, 'true'); assert.strictEqual(r.zero.hint, 'Nothing to bring in. Every claim in this file is already in Saathi or left out.');
   assert.strictEqual(r.zero.control, 'oc-bring');
   assert.strictEqual(r.zeroOffline, r.zero.hint, 'n = 0 wins over offline');
-  assert.notStrictEqual(r.ok.dis, 'true'); assert.ok(!r.ok.hint, 'no hint when it can go'); assert.strictEqual(r.ok.label, 'Bring in 3 claims'); assert.strictEqual(r.ok.control, 'oc-bring');
+  assert.notStrictEqual(r.ok.dis, 'true'); assert.ok(!r.ok.hint, 'no hint when it can go'); assert.strictEqual(r.ok.label, 'Bring in 4 claims'); assert.strictEqual(r.ok.control, 'oc-bring');
   assert.strictEqual(r.dialogAtFound, false, 'no confirm before Bring in');
   assert.strictEqual(r.off.dis, 'true'); assert.strictEqual(r.off.hint, 'No connection. Bringing claims in needs a connection.'); assert.ok(r.off.listKept, 'only the footer redraws: an opened count stays open');
   assert.strictEqual(r.offCalls, 0); assert.strictEqual(r.offDialog, false); assert.ok(r.offState);
@@ -653,6 +653,101 @@ check(N_WORDS, async (page) => {
   assert.ok(!/ocSt[A-Z]|ocMode[A-Z]/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), 'the tracker\'s code words are InsureWords\'');
 });
 
+const N_ABSENT = 'found: a field the reader knows that no record names is a plain line on Found, and the press is not blocked';
+check(N_ABSENT, async (page) => {
+  const r = await page.evaluate(async function () {
+    H.reset('owner');
+    await H.open('oldClaims');
+    /* three records with the tracker's names for some fields and none for the links, the claim number or the due day */
+    await H.pick(JSON.stringify(H.many(3)));
+    var out = { lines: H.qa('.oc-absent').map(function (n) { return [n.getAttribute('data-oc-absent'), n.textContent]; }), label: H.text('.k-sheet-act .k-btn-primary'), dis: H.primary().getAttribute('aria-disabled') };
+    H.reset('owner');
+    await H.open('oldClaims');
+    await H.pick(JSON.stringify(H.eight()));
+    out.eight = H.qa('.oc-absent').map(function (n) { return n.getAttribute('data-oc-absent'); });
+    return out;
+  });
+  assert.deepStrictEqual(r.lines.map((x) => x[0]), ['file', 'folder', 'claimNo', 'due']);
+  assert.strictEqual(r.lines[0][1], 'No record in this file has a Drive file link (fileLink). Check the file before bringing it in.');
+  assert.strictEqual(r.lines[2][1], 'No record in this file has a claim number (claimNo). Check the file before bringing it in.');
+  assert.strictEqual(r.label, 'Bring in 3 claims'); assert.notStrictEqual(r.dis, 'true', 'it does not block the press');
+  assert.deepStrictEqual(r.eight, ['due'], 'a field one record names is not a line');
+});
+
+const N_BADFIELD = 'found: a real record with one malformed field is left out in a sentence that names the field, not "Not a claim record."';
+check(N_BADFIELD, async (page) => {
+  const r = await page.evaluate(async function () {
+    H.reset('owner');
+    await H.open('oldClaims');
+    await H.pick(JSON.stringify([H.rec('b-amt', { amountClaimed: '125000' }), H.rec('b-day', { accidentDate: 'the twenty-eighth' }), H.rec('b-ok'), H.rec('b-tl', { intimatedOn: '2099-01-01' }), H.rec('b-al', { accidentDate: '2099-01-01' }), 'not a record']));
+    await H.open1('leftOut');
+    return H.rows('leftOut').map(function (x) { return x.sub[0]; });
+  });
+  assert.deepStrictEqual(r.slice().sort(), ['Accident date is not a date.', 'Amount claimed is not a number.', 'Not a claim record.', 'The accident day is after today.', 'The day the insurer was told is after today.']);
+});
+
+const N_TOLDBAD = 'found: a told value the reader cannot read is left out naming the field, a blank one comes in, and a file whose told days are all in timeline gets no warning';
+check(N_TOLDBAD, async (page) => {
+  const r = await page.evaluate(async function () {
+    H.reset('owner');
+    await H.open('oldClaims');
+    var recs = [H.rec('d-slash', { intimatedOn: '01/03/2025' }), H.rec('d-blank', { intimatedOn: '' }), H.rec('d-tl', { intimatedOn: undefined, timeline: [{ d: '2025-03-02', t: 'x' }] })];
+    await H.pick(JSON.stringify(recs));
+    await H.open1('leftOut');
+    var out = { left: H.rows('leftOut').map(function (x) { return x.sub[0]; }), n: H.foundCounts().toBring.n, told: H.q('[data-oc-absent="told"]') ? 1 : 0 };
+    H.reset('owner');
+    await H.open('oldClaims');
+    await H.pick(JSON.stringify([H.rec('e1', { intimatedOn: undefined, timeline: [{ d: '2025-03-02' }] })]));
+    out.tlOnly = H.q('[data-oc-absent="told"]') ? 1 : 0;
+    return out;
+  });
+  assert.deepStrictEqual(r.left, ['Date the insurer was told is not a date.']);
+  assert.strictEqual(r.n, 2, 'the blank one and the timeline one come in');
+  assert.strictEqual(r.tlOnly, 0, 'a told day only in timeline is not "absent"');
+});
+
+const N_RELABEL = 'run it again: a press that fails inside 500 ms leaves Done\'s button as "Run it again", not the saved "Bring in n claims"';
+check(N_RELABEL, async (page) => {
+  const r = await page.evaluate(async function () {
+    H.reset('owner');
+    await H.open('oldClaims');
+    await H.pick(JSON.stringify(H.many(5)));
+    X.stub = function () { return { ok: false, status: 503, error: 'Try again in a minute.' }; };
+    var b = H.primary();
+    b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 7, isPrimary: true }));
+    b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7, isPrimary: true }));
+    b.click();
+    await H.until(function () { return H.q('.oc-arrive'); }, 5000);
+    var out = { at: H.qa('.k-sheet-act .k-btn').map(function (n) { return n.textContent; }) };
+    await H.sleep(800);
+    out.later = H.qa('.k-sheet-act .k-btn').map(function (n) { return n.textContent; });
+    /* a press dragged off at Done: pointerdown, pointercancel, no click. Nothing started, so the label comes back. */
+    var again = H.qa('.k-sheet-act .k-btn')[0];
+    again.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 8, isPrimary: true }));
+    out.downAtDone = again.textContent;
+    again.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 8, isPrimary: true }));
+    await H.sleep(800);
+    out.cancelDone = H.qa('.k-sheet-act .k-btn').map(function (n) { return n.textContent; });
+    /* and the same at Found */
+    H.reset('owner');
+    await H.open('oldClaims');
+    await H.pick(JSON.stringify(H.many(5)));
+    var f = H.primary(), label = f.textContent;
+    f.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 9, isPrimary: true }));
+    out.downAtFound = H.text('.k-sheet-act .k-btn-primary');
+    f.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 9, isPrimary: true }));
+    await H.sleep(800);
+    out.cancelFound = [label, H.text('.k-sheet-act .k-btn-primary')];
+    return out;
+  });
+  assert.deepStrictEqual(r.at, ['Run it again', 'Done']);
+  assert.deepStrictEqual(r.later, ['Run it again', 'Done'], 'the label the press saved is not put on Done\'s button');
+  assert.strictEqual(r.downAtDone, 'Bringing in');
+  assert.deepStrictEqual(r.cancelDone, ['Run it again', 'Done'], 'a press dragged off at Done leaves no "Bringing in"');
+  assert.strictEqual(r.downAtFound, 'Bringing in');
+  assert.strictEqual(r.cancelFound[1], r.cancelFound[0], 'a press dragged off at Found gets its label back');
+});
+
 /* ===================================================================================================== runner */
 
 async function main() {
@@ -675,6 +770,11 @@ async function main() {
 }
 
 const MUTANTS = [
+  { name: 'a press dragged off at Done keeps "Bringing in"', file: OC, from: "&& s.textContent === W.t('ocBringing')) s.textContent = bringLabel;", to: "&& state === 'found') s.textContent = bringLabel;", red: N_RELABEL },
+  { name: 'a day after today is "Not a claim record."', file: OC, from: "} else if (e.code === 'told_later') {", to: "} else if (false) {", red: N_BADFIELD },
+  { name: 'every field is named, so no line is drawn', file: OC, from: "out.absent = (p.absent || []).map(", to: "out.absent = [].concat([]).map(", red: N_ABSENT },
+  { name: 'the saved label goes back onto Done too', file: OC, from: "&& s.textContent === W.t('ocBringing')) s.textContent = bringLabel;", to: ") s.textContent = bringLabel;", red: N_RELABEL },
+  { name: 'a malformed field is "Not a claim record." again', file: OC, from: "} else if (e.code === 'bad_record' && BAD_KIND[e.field]) {", to: "} else if (false) {", red: N_BADFIELD },
   { name: 'the batch is 21', file: OC, from: 'var BATCH = 20;', to: 'var BATCH = 21;', red: N_BATCH },
   { name: 'the lists are built at found', file: OC, from: "state = 'found'; draw(); markDirty();", to: "state = 'found'; draw(); markDirty(); Array.prototype.forEach.call(el.querySelectorAll('details[data-oc]'), function (d) { d.insertAdjacentHTML('beforeend', listHtml(plan[d.getAttribute('data-oc')], 'plain')); });", red: N_FOUND },
   { name: 'a count of 0 can open', file: OC, from: "(n > 0 ? '' : ' aria-disabled=\"true\"')", to: "''", red: N_LAZY },

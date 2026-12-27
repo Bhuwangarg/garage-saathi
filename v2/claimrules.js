@@ -435,6 +435,14 @@
     file: 'fileLink', folder: 'folderLink'
   };
 
+  /* THE FIELDS THE PREVIEW CHECKS FOR (flow review, finding 1). A real file whose names differ from TRACKER's reads as "every
+   * record has this field empty", and an import cannot be repaired afterwards (contract 9c). So oldPlan says when a field the
+   * reader knows is named by NO record in the file: a name that is wrong shows as a line, not as nothing. The told day is any
+   * of TRACKER.told. A key that is there and empty is present: that is the tracker's own blank, not another name. */
+  var WATCHED = ['file', 'folder', 'accident', 'told', 'claimNo', 'insurer', 'due'];
+  // the told day may be in the timeline alone (toldDay reads it there), so that name counts as naming it
+  function trackerNames(key) { return key === 'told' ? TRACKER.told.concat([TRACKER.timeline]) : [TRACKER[key]]; }
+
   // A text as the item carries it: trimmed; a number as its digits (a claim number is often typed as one); anything else as it is, for oldJudge to refuse.
   function keepText(v) { return v == null ? '' : (typeof v === 'string' ? trim(v) : (num(v) ? String(v) : v)); }
   // A day as the item carries it: the real day it holds; null when blank; as it is when it is something else, for oldJudge to refuse.
@@ -446,14 +454,23 @@
     for (i = 0; i < a.length; i++) out.push(typeof a[i] === 'string' ? trim(a[i]) : a[i]);
     return out;
   }
+  /* The told day: the first of TRACKER.told that is a day, else the earliest timeline day. When no source holds a day but one holds
+   * something (a '01/03/2025', a '1 Mar 2025'), that is kept as written so oldJudge refuses the claim and says the field: null means
+   * every source is truly blank, and only that comes in with no told day. An import cannot be redone, so a day the reader cannot
+   * read must not become "no day" without a word. */
   function toldDay(r) {
-    var i, d, best = null, tl = r[TRACKER.timeline];
-    for (i = 0; i < TRACKER.told.length; i++) { d = dayOfTracker(r[TRACKER.told[i]]); if (d) return d; }
-    for (i = 0; Array.isArray(tl) && i < tl.length; i++) {
-      d = dayOfTracker(isObj(tl[i]) ? tl[i].date : tl[i]);
-      if (d && (!best || d < best)) best = d;
+    var i, d, v, best = null, odd = null, tl = r[TRACKER.timeline];
+    function note(x) {
+      if (x == null || (typeof x === 'string' && !trim(x)) || isObj(x) || Array.isArray(x)) return;
+      if (odd === null) odd = typeof x === 'string' ? trim(x) : String(x);
     }
-    return best;
+    for (i = 0; i < TRACKER.told.length; i++) { v = r[TRACKER.told[i]]; d = dayOfTracker(v); if (d) return d; note(v); }
+    for (i = 0; Array.isArray(tl) && i < tl.length; i++) {
+      v = isObj(tl[i]) ? (tl[i].date != null ? tl[i].date : tl[i].d) : tl[i];   // the real tracker writes { d, t }
+      d = dayOfTracker(v);
+      if (d && (!best || d < best)) best = d; else if (!d) note(v);
+    }
+    return best || odd;
   }
   /* The surveyor: the tracker holds one string. A trailing run of 10 to 15 characters of digits, spaces, + and - holding
    * at least 10 digits is the phone; what is before it is the name. A phone with no name is its own name, so the number is
@@ -590,9 +607,9 @@
     if (bad) return left('bad_record', bad);                                                          // 3
     var stage = trim(item.stage).toLowerCase();
     if (!openStage(stage)) return left('not_open', 'stage');                                          // 4
+    // Row 5 (no_told_date) is gone: a real claim the insurer knows with no told day comes in, with its told day unknown (contract 2.1).
     var told = trim(item.toldOn);
-    if (told == null) return left('no_told_date');                                                    // 5
-    if (told > today) return left('told_later');                                                      // 6
+    if (told != null && told > today) return left('told_later');                                      // 6
     var acc = trim(item.accidentDay);
     if (acc != null && acc > today) return left('accident_later');                                    // 7
     var key = claimNoKey(item.claimNo), hit = null;
@@ -616,7 +633,7 @@
    * 'file', 'folder' or 'both' in linksOff, else null. `reg` is the bus the vehicle names, else null. The sheet draws this and counts nothing. */
   function oldPlan(records, ctx) {
     ctx = ctx || {};
-    var out = { inFile: [], toBring: [], already: [], leftOut: [], linksOff: [] }, seen = {}, i;
+    var out = { inFile: [], toBring: [], already: [], leftOut: [], linksOff: [], absent: [] }, seen = {}, i, named = {}, anyRecord = false;
     var c2 = { claims: ctx.claims, buses: ctx.buses, now: ctx.now, seen: seen };
     for (i = 0; i < (records || []).length; i++) {
       var r = oldIn(records[i], i), e;
@@ -626,8 +643,13 @@
         out.inFile.push(e); out.leftOut.push(e);
         continue;
       }
+      anyRecord = true;
+      for (var w = 0; w < WATCHED.length; w++) {
+        var ns = trackerNames(WATCHED[w]);
+        for (var x = 0; x < ns.length; x++) if (has(records[i], ns[x])) named[WATCHED[w]] = true;
+      }
       var it = r.item, j = oldJudge(it, c2), bus = typeof it.vehicle === 'string' ? busFor(it.vehicle, ctx.buses) : null;
-      e = { index: i, item: it, code: j.code, stage: typeof it.stage === 'string' ? it.stage : '', match: j.match, which: null,
+      e = { index: i, item: it, code: j.code, field: j.field, stage: typeof it.stage === 'string' ? it.stage : '', match: j.match, which: null,
             view: { reg: bus ? bus.regNo || null : null, vehicle: typeof it.vehicle === 'string' ? it.vehicle : '',
                     accidentDay: realDay(it.accidentDay) ? it.accidentDay : null, claimNo: typeof it.claimNo === 'string' ? it.claimNo : '',
                     insurer: typeof it.insurer === 'string' ? it.insurer : '' } };
@@ -642,6 +664,9 @@
           out.linksOff.push(off);
         }
       }
+    }
+    for (i = 0; anyRecord && i < WATCHED.length; i++) {
+      if (!named[WATCHED[i]]) out.absent.push({ key: WATCHED[i], field: trackerNames(WATCHED[i]).join(' / ') });
     }
     function order(a, b) {
       var da = a.view.accidentDay, db2 = b.view.accidentDay;
@@ -674,6 +699,13 @@
       if (s && (!num(s.at) || s.at > b.at)) return true;
     }
     return !!cl.closed || (Array.isArray(cl.closeLog) && cl.closeLog.length > 0);
+  }
+  /* False for an old claim brought in with no told day (before.toldOn is null): its toldOtherWayAt is only the import's time, which
+   * keeps it a told claim, and must never be drawn as a day. True for every other claim, and for an old one whose record has no
+   * toldOn key at all (written before the key existed). */
+  function oldToldKnown(cl) {
+    var b = cl && cl.before;
+    return !(isOld(cl) && isObj(b) && has(b, 'toldOn') && b.toldOn === null);
   }
   // The latest 'look again on' day among a claim's live notes, 'YYYY-MM-DD', or null (UI 2.3 group 4's order and badge).
   function lookAgainOf(cl, notes) {
@@ -721,9 +753,11 @@
       var inc = byInc[incId] && !byInc[incId]._deleted ? byInc[incId] : null;
       var bus = byBus[resolve(inc, cl, null).busId];
       var drv = byDriver[(inc && inc.driverId) || cl.driverId];
+      // An old claim whose latest write is the import's own stamp (before.at) was written by nobody: the owner pressed an import. No name, and `byImport` says why it is blank (the row must not fall back to the reader's own).
+      var imp = isOld(cl) && isObj(cl.before) && num(cl.before.at) && lw.at <= cl.before.at;
       out.push({ incidentId: incId, claimNo: text(cl.claimNo) || null, reg: bus ? text(bus.regNo) : oldReg(cl),
                  driver: drv ? text(drv.name) : '', stage: stageInfo(cl, t), lastAt: lw.at,
-                 lastBy: lw.by ? (names[lw.by] || String(lw.by)) : '', days: days, look: !!due, note: due ? text(due.text) : '' });
+                 lastBy: lw.by && !imp ? (names[lw.by] || String(lw.by)) : '', byImport: imp, days: days, look: !!due, note: due ? text(due.text) : '' });
     }
     return out;
   }
@@ -1350,7 +1384,7 @@
     // Old claims (brought in from the tracker): ids, Drive links, the file, the preview, and when one counts as picked up.
     OLD_PREFIX: OLD_PREFIX, DRIVE_ID: DRIVE_ID, isOld: isOld, oldIdOf: oldIdOf, driveIdOk: driveIdOk, driveIdFrom: driveIdFrom,
     driveIdOf: driveIdFrom, driveLink: driveLink, openStage: openStage, claimNoKey: claimNoKey, oldRead: oldRead, oldIn: oldIn,
-    oldJudge: oldJudge, oldPlan: oldPlan, pickedUp: pickedUp, lookAgainOf: lookAgainOf,
+    oldJudge: oldJudge, oldPlan: oldPlan, pickedUp: pickedUp, oldToldKnown: oldToldKnown, lookAgainOf: lookAgainOf,
     // Lists for Attention and Claims.
     attentionItems: attentionItems, quietItems: quietItems, suggestItems: suggestItems,
     // The mail: what is in it, what stops it, what its button says.

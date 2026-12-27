@@ -136,6 +136,19 @@ got = stored("claims", "cl-inc-x")
 check("an ordinary claim pushed with a before block is stored without it",
       r["applied"] == 1 and got is not None and "before" not in got)
 
+print("\nThe old- incident id is reserved")
+INC_SENTENCE = "an incident id starting old- is kept for the old claims' import"
+for actor in (OWNER, SUP):
+    r = push(actor, "incidents", "old-test-001", {"id": "old-test-001", "type": "accident",
+                                                  "driverId": "d-madeup", "busId": "bus-x"})
+    check("%s: a device incident with an old- id is refused in the sentence" % actor["role"],
+          reason(r) == INC_SENTENCE and r["applied"] == 0)
+check("...so nothing is stored and /claim/preview has no incident to find (404)",
+      stored("incidents", "old-test-001") is None)
+r = push(SUP, "incidents", "inc-ordinary-1", {"id": "inc-ordinary-1", "type": "accident",
+                                               "driverId": "d-madeup", "busId": "bus-x"})
+check("an ordinary incident id is still taken", r["applied"] == 1)
+
 print("\nFollow-up notes")
 r = push(SUP, "claimnotes", "cn-dev123456", {"id": "cn-dev123456", "claimId": "cl-old-test-001",
                                               "incidentId": "old-test-001", "text": "rang them",

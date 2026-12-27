@@ -163,7 +163,7 @@ pressable), at most **200**, then `p.oc-cut` with `ocCut`.
 | Count | Row title | Row sub (`span.oc-l` lines) |
 |---|---|---|
 | To bring in, Already in Saathi | `csRowT` with the registration if it matches a bus, else the tracker's vehicle text (blank: `ocNoVehicle`), and the accident day. No accident day: `ocRowTNoDate` | Line 1: `ocRowNo` (`ocRowNoNone` with no number), then ` · ` and the insurer |
-| Left out | As above | One line, `span.oc-why` (wraps): its reason, `ocWhyNotOpen` with the tracker's stage in words (section 2.4.3), `ocWhyNoTold`, `ocWhySameNo`, or `ocWhyNotRecord`. A record with no vehicle and no date has the title `ocWhyNotRecordT` with its place in the file |
+| Left out | As above | One line, `span.oc-why` (wraps): its reason, `ocWhyNotOpen` with the tracker's stage in words (section 2.4.3), `ocWhySameNo`, or `ocWhyNotRecord`. A record with no vehicle and no date has the title `ocWhyNotRecordT` with its place in the file |
 | Links left off | As above | One line, `span.oc-why`: `ocLinkFileOff`, `ocLinkFolderOff` or `ocLinkBothOff` |
 
 A count of 0 cannot open. Its summary has `aria-disabled="true"`, no chevron, and a click calls `preventDefault`.
@@ -286,7 +286,7 @@ falls back to the driver record, which an old claim does not have).
 | # | Part | Built with | Content |
 |---|---|---|---|
 | 1 | State | `Kit.hero` | Label `ocStateBefore`. Value: the stage in `InsureWords.stage` words, as any claim. Sub: the stage's day as `stageDay` gives it, **except** when the stage is `number`: then no sub. The claim number came with the tracker, and the day it was given is not known. Tone: the stage's |
-| 2 | Told line | `div.n4-card.in-facts > p` | `ocToldBefore` with the told day. Replaces `pcToldBy`. Names no person (UX 3.1) |
+| 2 | Told line | `div.n4-card.in-facts > p` | `ocToldBefore` with the told day, or `ocToldBeforeNoDay` ("Told the insurer before Saathi.") when `before.toldOn` is null. Replaces `pcToldBy`. Names no person (UX 3.1) |
 | 3 | From before Saathi | `div.k-section > h2.k-section-t` `ocBeforeH`, then `div.n4-card.in-facts > dl.gp-kv` | Rows in this order, each **left out** when the tracker had nothing: `ocBInsurer` (insurer, then `, ` and the office); `ocBPolicy`; `ocBDriver`; `ocBCover` (2.4.3); `ocBWorkshop`; `ocBStood` (2.4.3); `ocBLastMail` (a day). Under the `dl`, `p.sh-fact` `ocBroughtBy` |
 | 4 | Documents still owed | List: `Kit.group({ head: ocDocsH with n, rows })`, one `div.k-row` per document, title in `span.sh-wrap`. Empty: no group. `p.sh-fact` `ocDocsNone` goes under the card in part 3 instead | The tracker's documents pending, one per row, in the tracker's order |
 | 5 | Drive links | `Kit.group({ rows, foot: ocLinksFoot })` with two rows | See 2.4.2 |
@@ -433,7 +433,6 @@ exactly one, chosen by `InsureWords.say`. Ids already in the app are used as the
 | `ocRowTNoDate` | {reg} · accident day not known | {reg} · दुर्घटना की तारीख़ पता नहीं |
 | `ocNoVehicle` | Vehicle not stated | गाड़ी नहीं लिखी |
 | `ocWhyNotOpen` | Not open: {stage}. | खुला नहीं: {stage}। |
-| `ocWhyNoTold` | No date for when the insurer was told. | बीमा कंपनी को कब बताया, इसकी तारीख़ नहीं। |
 | `ocWhySameNo` | Claim number {no} is already on the claim for {reg}, accident {date}. | क्लेम नंबर {no} पहले से {reg} के क्लेम पर है, दुर्घटना {date}। |
 | `ocWhyNotRecord` | Not a claim record. | यह क्लेम का रिकॉर्ड नहीं है। |
 | `ocWhyNotRecordT` | Record {n} in the file | फ़ाइल का रिकॉर्ड {n} |

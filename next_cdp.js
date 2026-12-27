@@ -187,6 +187,8 @@ function makePage(send, b, sessionId, ctx) {
     async room(origin, bytes) { await S('Storage.overrideQuotaForOrigin', bytes === undefined ? { origin } : { origin, quotaSize: bytes }); },
     /* The signal gone, or back: navigator.onLine, the page's own offline and online events, and no request of this page
        gets out. Its worker is another program to the browser and is not cut off by this. */
+    /* the page's CPU slowed `rate` times (1 is full speed): what a slow office PC is sometimes stood in for with. It slows the renderer only. */
+    async throttleCpu(rate) { await S('Emulation.setCPUThrottlingRate', { rate: rate || 1 }); },
     async setOffline(off) { await S('Network.emulateNetworkConditions', { offline: !!off, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }); },
     /* What this page sends goes at so many bytes a second, or at full speed again without a number: a phone's weak line. */
     async slowUpload(perSecond) { await S('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: perSecond || -1 }); },

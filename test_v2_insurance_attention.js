@@ -361,6 +361,22 @@ test('a told claim with nothing for 14 days is band 3 and presses to claims with
 mutant('a quiet claim pressing somewhere else', ATT, "act: figureOf(num(it.days), 'attUnitD'),\n        to: 'claims',",
        "act: figureOf(num(it.days), 'attUnitD'),\n        to: 'people',", (src) => quietCheck({ att: src }));
 
+const importCheck = (o) => {
+  const sb = load(o);
+  const n = new Date(NOW), p2 = (v) => (v < 10 ? '0' : '') + v;
+  const today = n.getFullYear() + '-' + p2(n.getMonth() + 1) + '-' + p2(n.getDate());
+  const at = NOW - 3 * DAY;
+  const old = { id: 'cl-old-x1', incidentId: 'old-x1', toldHow: 'before', toldOtherWayAt: at, toldOtherWayBy: null, claimNo: 'CLM-5', claimNoBy: 'u-own', claimNoAt: at,
+                before: { trackerId: 'x1', vehicle: 'Test van', at: at, by: 'u-own' }, updatedAt: at };
+  const note = { id: 'cn-old-x1', claimId: old.id, incidentId: 'old-x1', text: 'Chase the surveyor', lookAgain: today, from: 'before', by: 'u-own', at: at };
+  const r = quiet(sb, claimData({ incidents: [], claims: [old], notes: [note] }));
+  assert.strictEqual(r.length, 1, 'the look-again row of an untouched old claim');
+  assert(!/ by /.test(r[0].sub) && r[0].sub.indexOf('Mohan') < 0, 'an import is not a writer, and not the reader either: ' + r[0].sub);
+  assert(/Brought in from the old tracker/.test(r[0].sub), r[0].sub);
+};
+test('an untouched old claim\'s look-again row does not say anyone wrote last', () => importCheck());
+mutant('the import named on a look-again row', ATT, 'let sub = it.byImport ?', 'let sub = false ?', (src) => importCheck({ att: src }));
+
 const lookCheck = (o) => {
   const sb = load(o);
   const n = new Date(NOW), p2 = (v) => (v < 10 ? '0' : '') + v;

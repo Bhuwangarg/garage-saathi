@@ -3018,6 +3018,11 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
             return why
 
     if store == "incidents":
+        # `old-` is the id an imported old claim carries as its incident (contract 4.1).
+        # No incident exists behind one, so /claim/preview answers 404 for it; a device
+        # that makes one would join the claim to a made-up accident against a driver.
+        if not old and isinstance(rid, str) and rid.startswith("old-"):
+            return "an incident id starting old- is kept for the old claims' import"
         # v2 adds damage photos and writes the bus (contract §6.3). Only what v2
         # adds is judged, and `busId` only when it changes, so a v1 save of an old
         # record is never refused for a shape it was already stored with.

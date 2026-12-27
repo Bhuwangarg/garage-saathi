@@ -99,6 +99,12 @@ def bus_for(vehicle, buses):
     return min(hits, key=lambda b: (b.get("regNo") != reg, b["id"]))["id"]
 
 
+def _day_of_ms(ms):
+    """The India day an instant falls on, 'YYYY-MM-DD'."""
+    import datetime
+    return (datetime.datetime(1970, 1, 1) + datetime.timedelta(milliseconds=ms + _IST_MS)).strftime("%Y-%m-%d")
+
+
 def _ms_of_day(day):
     return day_ms(day) - _IST_MS
 
@@ -286,10 +292,10 @@ def judge(item, ctx):
     stage = item["stage"].strip().lower()
     if not is_open_stage(stage):                                                       # 4
         return _refuse("not_open", "not open: the tracker has it as " + stage, "stage")
+    # Row 5 (no_told_date) is gone: a real claim the insurer knows, with no told day in the tracker, comes in
+    # with its told day unknown (contract 2.1).
     told = _t(item.get("toldOn"))
-    if told is None:                                                                   # 5
-        return _refuse("no_told_date", "no date for when the insurer was told")
-    if told > today:                                                                   # 6
+    if told is not None and told > today:                                                                 # 6
         return _refuse("told_later", "the day the insurer was told is later than today")
     acc = _t(item.get("accidentDay"))
     if acc is not None and acc > today:                                                # 7
@@ -318,7 +324,7 @@ def build(item, actor, now_ms, buses):
     uid = actor["id"]
     tid = item["trackerId"].strip()
     vehicle = _s(item.get("vehicle"))
-    told = item["toldOn"].strip()
+    told = _t(item.get("toldOn")) or None          # None: the tracker holds no told day
     acc = _t(item.get("accidentDay")) or None
     no = _s(item.get("claimNo"))
     links, links_off = {}, []
@@ -335,7 +341,9 @@ def build(item, actor, now_ms, buses):
     if acc:
         claim["accidentAt"] = _ms_of_day(acc)
     claim["place"] = _s(item.get("place"))
-    claim["toldOtherWayAt"] = _ms_of_day(told)
+    # No told day: the claim is still told (every "is it open" rule reads toldOtherWayAt), at the import's own time, and
+    # before.toldOn is null so no screen draws that time as a day.
+    claim["toldOtherWayAt"] = _ms_of_day(told) if told else now_ms
     claim["toldHow"] = TOLD_BEFORE
     claim["toldOtherWayBy"] = None
     if no:
@@ -348,7 +356,7 @@ def build(item, actor, now_ms, buses):
                            "by": uid, "at": now_ms}
     if item.get("amountClaimed") is not None:
         claim["estimate"] = {"amount": item["amountClaimed"],
-                             "date": _t(item.get("registeredOn")) or told, "by": uid, "at": now_ms}
+                             "date": _t(item.get("registeredOn")) or told or acc or _day_of_ms(now_ms), "by": uid, "at": now_ms}
     claim["before"] = {
         "trackerId": tid,
         "vehicle": vehicle,

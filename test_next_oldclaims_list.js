@@ -458,21 +458,68 @@ check(DAMAGED, async (page) => {
   assert.ok(r.text.indexOf(r.w.none) < 0 && r.text.indexOf(r.w.foot) < 0 && r.text.indexOf(r.w.file) < 0, 'parts 3, 4 and 5 are not drawn');
 });
 
+const FIRST = '60 open + 30 closed + 120 old draws 60 + 20 + 40 and "Show 80 more": the old rows are what the list costs on a slow desk, so only 40 are drawn first';
+check(FIRST, async (page) => {
+  await ready(page);
+  const r = await page.evaluate(async function () {
+    var out = {}, i;
+    H.reset('owner', function (f) {
+      f.claims = []; f.claimnotes = [];
+      for (i = 0; i < 60; i++) f.claims.push({ id: 'cl-x' + i, incidentId: 'x' + i, toldOtherWayAt: H.NOW - 86400000 * (i + 1), toldHow: 'phone', updatedAt: H.NOW - 86400000 * (i + 1) });
+      for (i = 0; i < 30; i++) f.claims.push({ id: 'cl-y' + i, incidentId: 'y' + i, toldOtherWayAt: H.NOW - 86400000 * 50, toldHow: 'phone', updatedAt: H.NOW - 86400000 * 40,
+                                                closed: { how: 'settled', date: H.dayStr(-40), by: 'u-own', at: H.NOW - 86400000 * (40 + i) } });
+      for (i = 0; i < 120; i++) H.addOld(f, 'p' + (100 + i), { lastMailOn: H.dayStr(-(i + 1)) });
+    });
+    await H.open('claims', {}, 500);
+    var el = H.topEl();
+    out.rows = T.ids(el).length; out.g4 = T.ids(T.group(el, T.head(120))).length;
+    out.more = H.qa('[data-act="ocMore"]', el).map(function (n) { return n.textContent; }); out.moreWord = W.t('shMore', [80]);
+    H.q('[data-act="ocMore"]', el).click();
+    await H.sleep(300);
+    out.after = T.ids(T.group(H.topEl(), T.head(120))).length;
+    await H.closeAll();
+    return out;
+  });
+  assert.strictEqual(r.g4, 40, 'group 4 draws 40 first');
+  assert.strictEqual(r.rows, 120);
+  assert.deepStrictEqual(r.more, [r.moreWord]);
+  assert.strictEqual(r.after, 120, 'and all of them once asked');
+});
+
+const TOLDNODAY = 'an old claim brought in with no told day: the told line says it was told before Saathi with no day, and the hero has none';
+check(TOLDNODAY, async (page) => {
+  const r = await page.evaluate(async function () {
+    H.reset('owner', function (f) { f.claims = []; var o = H.addOld(f, 'nd', { vehicle: 'TEST VEH 34', stage: 'survey' }); o.claim.before.toldOn = null; o.claim.toldOtherWayAt = H.NOW; });
+    await H.claim('old-nd');
+    var el = H.topEl(), hero = H.q('.k-hero', el), card = hero ? hero.nextElementSibling : null;
+    var out = { card: card ? card.textContent : null, sub: H.text('.k-hero-sub', el) };
+    out.w = W.t('ocToldBeforeNoDay');
+    await H.closeAll();
+    return out;
+  });
+  assert.strictEqual(r.card, 'Told the insurer before Saathi.');
+  assert.strictEqual(r.card, r.w);
+  assert.ok(!r.sub || !/20\d\d/.test(r.sub), 'the hero draws no import day as the told day: ' + r.sub);
+});
+
 const MUTANTS = [
   { name: 'the Drive link is built from the stored value', file: CL, from: 'url = CR().driveLink(id, kind), o =', to: 'url = id ? String(id) : null, o =', red: DRIVE },
   { name: 'the repair-cost foot is drawn on an old claim', file: CL, from: "foot = old ? '' : repairFoot(c, cl);", to: 'foot = repairFoot(c, cl);', red: REPAIR },
   { name: 'a picked-up old claim stays in group 4', file: CL, from: 'if (old && !C.pickedUp(cl, mine)) {', to: 'if (old) {', red: GROUP },
   { name: 'the newest last mail comes last', file: CL, from: 'return a.lastMailOn > b.lastMailOn ? -1 : 1;', to: 'return a.lastMailOn > b.lastMailOn ? 1 : -1;', red: ORDER },
   { name: 'a look-again day that is today is grey', file: CL, from: "r.look <= today ? 'amber' : 'grey'", to: "r.look < today ? 'amber' : 'grey'", red: BADGE },
+  { name: 'all 120 old claims are drawn first', file: CL, from: 'var OLD_FIRST = 40;', to: 'var OLD_FIRST = 400;', red: FIRST },
   { name: 'group 4 ignores the 200-row cap', file: CL, from: 'Math.max(OLD_MIN, LIST_MAX - m.open.length - shown.length)', to: 'm.old.length', red: CAP },
   { name: '"more" leaves the cursor nowhere', file: CL, from: 'v.focusRow = v.firstNew;', to: 'v.focusRow = null;', red: CAP },
-  { name: 'the told line names the person who brought it in', file: CL, from: "esc(W.t('ocToldBefore', { date: IW().date(cl.toldOtherWayAt) }))", to: "esc(W.t('ocToldBefore', { date: IW().date(cl.toldOtherWayAt) }) + ' ' + C.userName(cl.before && cl.before.by, c.users))", red: TOLD },
+  { name: 'the told line names the person who brought it in', file: CL, from: "esc(C.oldToldKnown(cl) ? W.t('ocToldBefore', { date: IW().date(cl.toldOtherWayAt) }) : W.t('ocToldBeforeNoDay'))", to: "esc(C.oldToldKnown(cl) ? W.t('ocToldBefore', { date: IW().date(cl.toldOtherWayAt) }) + ' ' + C.userName(cl.before && cl.before.by, c.users) : W.t('ocToldBeforeNoDay'))", red: TOLD },
+  { name: 'an unknown told day is drawn as the import day', file: CL, from: 'esc(C.oldToldKnown(cl) ?', to: 'esc(true ?', red: TOLDNODAY },
+  { name: 'the hero dates a told old claim by the import day', file: CL, from: "C.oldToldKnown(cl) ? IW().date(cl.sentAt || cl.toldOtherWayAt) : ''", to: "IW().date(cl.sentAt || cl.toldOtherWayAt)", red: TOLDNODAY },
   { name: 'the hero dates the stage "claim number" by the import day', file: CL, from: "sub = old && info.code === 'number' ? '' : stageDay(cl, info);", to: 'sub = stageDay(cl, info);', red: HERO },
   { name: 'the claimed sum counts every claim, not only old ones', file: CL, from: 'if (old && a.claimed !== null) out.claimedBefore += a.claimed;', to: 'if (a.claimed !== null) out.claimedBefore += a.claimed;', red: SUM },
   { name: 'a fact the tracker did not have is drawn empty', file: CL, from: "function kvIf(word, value) { return text(value) ? kv(word, value) : ''; }", to: 'function kvIf(word, value) { return kv(word, value); }', red: BEFORE },
   { name: 'a record with no `before` is drawn as if it had one', file: CL, from: "if (cl.before && typeof cl.before === 'object') out += beforeParts(c, cl.before);", to: 'out += beforeParts(c, cl.before);', red: DAMAGED },
   { name: 'the tracker\'s note carries a writer\'s name', file: CL, from: "sub: W.t('ocNoteFrom', { date: IW().date(t) }) + look });", to: "sub: who + ', ' + IW().date(t) + look });", red: NOTE },
-  { name: 'a row line is not cut to one line', file: CL, from: "'</span><span class=\"oc-l\">' + esc(mail)", to: "'</span><span>' + esc(mail)", red: ROW },
+  { name: 'a row line is not cut to one line', file: CL, from: "'</span><span class=\"oc-l' + (badge ? ' oc-lb' : '')", to: "'</span><span class=\"' + (badge ? ' oc-lb' : '')", red: ROW },
   { name: 'a blank vehicle is drawn blank', file: CL, from: "var r = reg || W.t('ocNoVehicle');", to: 'var r = reg;', red: ROW }
 ];
 main(MUTANTS).catch((e) => { console.log(' FAIL ' + (e && e.stack || e)); process.exit(1); });

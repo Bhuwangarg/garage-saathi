@@ -94,7 +94,7 @@ real calendar day as `"YYYY-MM-DD"`. `rupees` means a whole number 0..100,000,00
 |---|---|---|---|
 | `trackerId` | string, required | `^[A-Za-z0-9][A-Za-z0-9_-]{1,59}$` after trimming. Case is kept | the three ids (section 0.4); `before.trackerId` |
 | `stage` | string, required, 1..40 | the tracker's stage code; compared lower-cased | `before.stage` (lower-cased). `settled`, `closed`, `repudiated` are refused `not_open` |
-| `toldOn` | day, required | not after today (India date). The device chose it: `intimatedOn`, else `registeredOn`, else the earliest timeline date (UX 3.1) | `toldOtherWayAt` = 00:00 IST of that day; `before.toldOn` |
+| `toldOn` | day or null | not after today (India date). The device chose it: `intimatedOn`, else `registeredOn`, else the earliest timeline date (`{ d }` or `{ date }`). Null is allowed: 32 of the real file's open claims hold no told day at all, and the insurer knows them (changed after review) | `toldOtherWayAt` = 00:00 IST of that day, or the import's own time when null (so the claim stays told); `before.toldOn` (null when none) |
 | `registeredOn` | day or null | | the estimate step's date, when there is an estimate |
 | `accidentDay` | day or null | not after today | `accidentAt` = 00:00 IST of that day (absent when null); `before.accidentDay` |
 | `vehicle` | string 0..40 | the tracker's vehicle text; `""` when not stated | `before.vehicle`; the bus match (below) |
@@ -163,7 +163,7 @@ order**, so a claim is in the same group on the device and in the result.
 | 2 | `already` | a `claims` row with id `cl-old-<trackerId>` exists on the server, in any state; or the same id came earlier in this batch | none | |
 | 3 | `refused` / `bad_record` | any other key of the wrong type, length or format | `<key>: <what is wrong>`, e.g. `amountClaimed: the amount is whole rupees`, `toldOn: the date must be a real day, as YYYY-MM-DD`; a step's own refusal from `insurance_rules.step_problem` as it reads (`survey: the phone is at most 15 digits, spaces, + or -`) | `field` |
 | 4 | `refused` / `not_open` | `stage` lower-cased is `settled`, `closed` or `repudiated` (the owner's decision of 26 Dec) | `not open: the tracker has it as <stage>` | `stage` |
-| 5 | `refused` / `no_told_date` | `toldOn` missing or null | `no date for when the insurer was told` | |
+| 5 | (none) | was `no_told_date`. Removed after review: a claim with no told day is not refused, it falls through to row 6 onward | | |
 | 6 | `refused` / `told_later` | `toldOn` after today (India date) | `the day the insurer was told is later than today` | |
 | 7 | `refused` / `accident_later` | `accidentDay` after today | `the accident day is later than today` | |
 | 8 | `refused` / `same_claim_no` | `claimNo` is not empty and its key (trimmed, upper-cased) equals the key of a **live, non-old** claim's `claimNo` on the server | `claim number <claimNo> is already on the claim for <reg>, accident <D Mon YYYY>` (`<reg>` the bus's `regNo`, else `no bus`; the accident as `claim_mail.fmt_date`, else `day not known`) | `match: { claimId, reg: string or null, accidentDay: day or null }` |

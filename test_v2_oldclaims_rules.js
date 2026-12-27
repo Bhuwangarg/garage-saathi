@@ -131,10 +131,22 @@ check('oldIn: the told day falls back intimatedOn, registeredOn, earliest timeli
   assert.strictEqual(told({ registeredOn: '2026-11-03', timeline: ['2026-10-01'] }), '2026-11-03');
   assert.strictEqual(told({ intimatedOn: 'soon', registeredOn: '2026-11-03' }), '2026-11-03');
   assert.strictEqual(told({ timeline: ['2026-10-05', '2026-09-30', 'junk', { date: '2026-10-01' }] }), '2026-09-30');
-  assert.strictEqual(told({ timeline: ['junk'] }), null);
+  // the real tracker's timeline entries are { d, t }
+  assert.strictEqual(told({ timeline: [{ d: '2026-10-05', t: 'mailed' }, { d: '2026-09-28', t: 'intimated' }, { t: 'no day' }] }), '2026-09-28');
+  // a value that is there and unreadable is kept as written (null is for blank alone), and oldJudge then names the field
+  assert.strictEqual(told({ timeline: ['junk'] }), 'junk');
+  assert.strictEqual(told({ intimatedOn: '01/03/2025' }), '01/03/2025');
+  assert.strictEqual(told({ intimatedOn: '', registeredOn: '  ', timeline: [] }), null);
+  assert.strictEqual(told({ timeline: [{ d: '2025-3-1', t: 'x' }] }), '2025-3-1');
+  assert.strictEqual(told({ intimatedOn: '1 Mar 2025', timeline: [{ d: '2025-03-04' }] }), '2025-03-04', 'a readable day anywhere wins');
+  ['01/03/2025', '1 Mar 2025'].forEach((v) => {
+    const j = CR.oldJudge(CR.oldIn({ id: 'AB1', stage: 'survey', intimatedOn: v }, 0).item, { claims: [], now: NOW });
+    assert.deepStrictEqual([j.outcome, j.code, j.field], ['left', 'bad_record', 'toldOn'], v);
+  });
   assert.strictEqual(told({}), null);
   const j = CR.oldJudge(CR.oldIn({ id: 'AB1', stage: 'survey' }, 0).item, { claims: [], now: NOW });
-  assert.strictEqual(j.code, 'no_told_date');
+  assert.strictEqual(j.outcome, 'bring', 'no told day: the claim comes in, it is not refused');
+  assert.strictEqual(CR.oldIn({ id: 'AB1', stage: 'survey' }, 0).item.toldOn, null);
 });
 check('oldIn: the surveyor splits on a trailing 10 to 15 character phone with 10 digits', (CR) => {
   const sv = (s) => CR.oldIn({ id: 'AB1', stage: 'survey', surveyor: s }, 0).item.surveyor;
@@ -188,6 +200,24 @@ check('oldPlan: 8 records, the groups and their order, a cl-old- tombstone count
   assert.strictEqual(p.toBring.length + p.already.length + p.leftOut.length, 8);
 });
 
+// ---- a field the reader knows that no record in the file names (flow review, finding 1)
+check('oldPlan: a known field named by no record is listed in absent, a field one record names is not', (CR) => {
+  const full = { id: 'F1', stage: 'survey', intimatedOn: '2026-11-02', accidentDate: '2026-10-01', claimNo: 'N-1', insurer: 'Made Up Ins',
+    fileLink: 'https://drive.google.com/file/d/AAAAAAAAAA1_test/view', folderLink: 'https://drive.google.com/drive/folders/BBBBBBBBBB1_test',
+    nextDue: '2026-12-30' };
+  const ctx = { now: NOW, claims: [], buses: [] }, keys = (p) => J(p.absent).map((a) => a.key);
+  assert.deepStrictEqual(keys(CR.oldPlan([full, 'not a record'], ctx)), [], 'a file that names every field warns of none');
+  const other = { id: 'F2', stage: 'survey', registered_on: '2026-11-02', accident_date: '2026-10-01', claim_no: 'N-1', insurer_name: 'X',
+    claimFile: 'https://drive.google.com/file/d/AAAAAAAAAA1_test/view', claimFolder: 'x', next_due: '2026-12-30' };
+  const p = CR.oldPlan([other], ctx);
+  assert.deepStrictEqual(keys(p), ['file', 'folder', 'accident', 'told', 'claimNo', 'insurer', 'due']);
+  assert.deepStrictEqual(J(p.absent).map((a) => a.field), ['fileLink', 'folderLink', 'accidentDate', 'intimatedOn / registeredOn / timeline', 'claimNo', 'insurer', 'nextDue']);
+  const mixed = CR.oldPlan([other, Object.assign({}, other, { id: 'F3', stage: 'settled', fileLink: '', registeredOn: '2026-11-03' })], ctx);
+  assert.deepStrictEqual(keys(mixed), ['folder', 'accident', 'claimNo', 'insurer', 'due']);
+  assert.deepStrictEqual(keys(CR.oldPlan([Object.assign({}, other, { timeline: [{ d: '2026-11-02', t: 'x' }] })], ctx)).indexOf('told'), -1, 'told days only in timeline: no warning');
+  assert.deepStrictEqual(keys(CR.oldPlan(['a', 7, null], ctx)), [], 'no record at all: nothing to say of the fields');
+});
+
 // ---- picked up
 const T0 = NOW - 20 * DAY;
 const oldClaim = (o) => Object.assign({
@@ -235,6 +265,16 @@ check('quietItems: its look-again day of today gives one look row', (CR) => {
   assert.strictEqual(rows[0].reg, 'MP09 ZZ 1111');
   assert.strictEqual(rows[0].incidentId, 'old-TRK-100');
 });
+check('quietItems: untouched since the import, nobody wrote last; picked up, the writer is named', (CR) => {
+  const lk = [Object.assign({}, bNote, { lookAgain: '2026-12-26' })], users = [{ id: 'u-imp', name: 'Made Up Owner' }, { id: 'u-sup', name: 'Made Up Super' }];
+  const row = quiet(CR, [oldClaim()], lk, { users })[0];
+  assert.strictEqual(row.lastBy, '', 'the owner pressed an import, he wrote nothing');
+  assert.strictEqual(row.byImport, true);
+  const up = oldClaim({ estimate: { amount: 1, by: 'u-sup', at: T0 + DAY } });
+  const row2 = quiet(CR, [up], lk, { users })[0];
+  assert.strictEqual(row2.lastBy, 'Made Up Super');
+  assert.strictEqual(row2.byImport, false);
+});
 check('quietItems: a look-again day before the import gives none', (CR) => {
   assert.strictEqual(quiet(CR, [oldClaim()], [Object.assign({}, bNote, { lookAgain: '2026-12-01' })]).length, 0);
 });
@@ -273,6 +313,12 @@ check('the way an old claim was told is not one a device can choose', (CR) => {
 const MUTANTS = [
   ['the old-claim condition dropped from quietItems', 'if (!due && isOld(cl) && !pickedUp(cl, mine)) continue;', '',
    'quietItems: a fresh import 20 days old gives no row'],
+  ['absent is never filled', 'if (!named[WATCHED[i]]) out.absent.push', 'if (false) out.absent.push',
+   'oldPlan: a known field named by no record is listed in absent, a field one record names is not'],
+  ['the import named as the writer', 'lastBy: lw.by && !imp ?', 'lastBy: lw.by ?',
+   'quietItems: untouched since the import, nobody wrote last; picked up, the writer is named'],
+  ['an unreadable told value becomes no day', 'return best || odd;', 'return best;', 'oldIn: the told day falls back intimatedOn, registeredOn, earliest timeline date'],
+  ['timeline is not a told source for the warning', "TRACKER.told.concat([TRACKER.timeline])", "TRACKER.told", 'oldPlan: a known field named by no record is listed in absent, a field one record names is not'],
   ['pickedUp compares with >=', 'if (num(cl.claimNoAt) && cl.claimNoAt > b.at) return true;', 'if (num(cl.claimNoAt) && cl.claimNoAt >= b.at) return true;',
    'pickedUp: false for a fresh import, true for each trigger, strict on the import time'],
   ['driveLink accepts 9 characters', '{10,100}$/;\n  var TRACKER_ID', '{9,100}$/;\n  var TRACKER_ID', 'driveLink builds the two links, and only from a checked id']

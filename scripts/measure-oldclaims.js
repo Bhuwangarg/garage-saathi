@@ -47,9 +47,12 @@ const PORT = Number(process.env.MEASURE_OLDCLAIMS_PORT || 8992);
 const ORIGIN = 'http://127.0.0.1:' + PORT;
 const MAX_BUSY = Number(process.env.MEASURE_OLDCLAIMS_MAX_BUSY || 0.35);
 const FORCE = process.env.MEASURE_OLDCLAIMS_FORCE === '1';
-const VIEWS = [{ name: 'desk', width: 1280, height: 800 }, { name: 'phone', width: 360, height: 740 }];
+const THROTTLE = Math.max(1, Number(process.env.MEASURE_OLDCLAIMS_THROTTLE || 1));         // CDP CPU slowdown, set after the machine check, before the runs
+const VIEWS = [{ name: 'desk', width: 1280, height: 800 }, { name: 'phone', width: 360, height: 740 }]
+  .filter((v) => !process.env.MEASURE_OLDCLAIMS_VIEWS || process.env.MEASURE_OLDCLAIMS_VIEWS.split(',').indexOf(v.name) >= 0);
 const RUNS = 3;
 const CAP = 200, N_OPEN = 60, N_CLOSED = 30, SHOWN_CLOSED = 20, N_OLD = 120;     // claims.js LIST_MAX and CLOSED_ROWS
+const OLD_FIRST = Number(process.env.MEASURE_OLDCLAIMS_OLD_FIRST || 40);   // claims.js OLD_FIRST: the old claims drawn before "Show more"
 const PLACEHOLDER = 250;                           // predeploy-gate.sh, the desk's 200 rows: said beside the figures, never asserted
 const STEADY_SPREAD = 1.5, DISAGREE = 1.5;         // measure-policies.js's two ratios, with its meanings
 
@@ -204,7 +207,7 @@ async function main() {
     if (made.err) throw new Error(made.err);
     const [uid, pin] = (await srv.addLogins(['owner'])).owner;
     line(' bed       : ' + (made.rows !== undefined ? made.rows : '?') + ' rows in the server (' + FLEET.reduce((a, f) => a + f[1], 0) + ' of them the fleet\'s, 40,000 GPS events among them), ' + made.old + ' old claims, ' + made.notes + ' notes');
-    line('             the draw is ' + N_OPEN + ' open + ' + SHOWN_CLOSED + ' closed + ' + N_OLD + ' old = ' + Math.min(CAP, N_OPEN + SHOWN_CLOSED + N_OLD) + ' rows');
+    line('             the draw is ' + N_OPEN + ' open + ' + SHOWN_CLOSED + ' closed + ' + Math.min(N_OLD, OLD_FIRST) + ' old (of ' + N_OLD + ') = ' + Math.min(CAP, N_OPEN + SHOWN_CLOSED + Math.min(N_OLD, OLD_FIRST)) + ' rows' + (THROTTLE > 1 ? '   CPU THROTTLED ' + THROTTLE + 'x (CDP)' : ''));
     line();
     let said = false;
     for (const v of VIEWS) {
@@ -215,7 +218,7 @@ async function main() {
       if (!said) {
         said = true;
         line(' browser   : ' + await p.evaluate('navigator.userAgent.replace(/^.*(HeadlessChrome|Chrome)\\/([\\d.]+).*$/, "$1 $2")') + ' (GPU off, 1x)');
-        line('             *** NOT the office browser: the office runs Chrome 109 on Windows 7. ***');
+        line('             *** NOT the office browser unless this is Chrome 109 (the office runs it on Windows 7). ***');
         line();
       }
       line('  ' + v.name.toUpperCase() + ' ' + v.width + ' x ' + v.height);
@@ -237,7 +240,8 @@ async function main() {
         continue;
       }
       line('    machine before: ' + pct(busy) + ' of its cores in use; a fixed loop timed 5 times varied ' + spread(steady).toFixed(2) + 'x' + (why ? '   *** TAKEN UNDER LOAD (forced): ' + why + ' ***' : ''));
-      const runs = [], want = Math.min(CAP, N_OPEN + SHOWN_CLOSED + N_OLD);
+      const runs = [], shownOld = Math.min(N_OLD, OLD_FIRST), want = Math.min(CAP, N_OPEN + SHOWN_CLOSED + shownOld);
+      if (THROTTLE > 1) await p.throttleCpu(THROTTLE);
       for (let i = 1; i <= RUNS; i++) {
         await p.goto(ORIGIN + '/next/');
         await p.waitForSelector('#frame:not([hidden])', { timeout: 60000 });
@@ -248,7 +252,7 @@ async function main() {
         runs.push(r);
         line('    run ' + i + '   rows ' + ms(r.rows) + '   of which layout ' + ms(r.layout) + '      drew ' + r.drawn + ' rows, ' + r.old + ' in group 4');
         if (r.drawn !== want) problems.push(v.name + ', run ' + i + ': drew ' + r.drawn + ' claim rows, not ' + want);
-        if (r.old !== N_OLD) problems.push(v.name + ', run ' + i + ': ' + r.old + ' rows in group 4, not ' + N_OLD);
+        if (r.old !== shownOld) problems.push(v.name + ', run ' + i + ': ' + r.old + ' rows in group 4, not ' + shownOld);
         const hs = Array.from(new Set(r.heights)).sort((a, b) => a - b);
         if (hs.length > 1) problems.push(v.name + ', run ' + i + ': group 4 rows are not one height: ' + hs.join(', ') + ' px (' + r.wrapped + ' of ' + r.old + ' have a title of two lines)');
       }

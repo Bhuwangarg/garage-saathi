@@ -92,6 +92,31 @@ test('the Claims list draws a row for it and does not throw', async () => {
                                                      cache, offline: false, stale: false, replica: { behind: 0, complete: true } }));
   assert(/data-cs-open="old-t1"/.test(html), 'a row opens old-t1');
 });
+async function noDayCheck(src) {
+  const nd = Object.assign({}, OLD, { before: { insurer: 'Made Up Insurer', toldOn: null } });
+  const sb = load(src, { claims: { 'cl-old-t1': nd }, users: USERS });
+  sb.Claim.open('old-t1'); await settle();
+  const html = sb.Claim.bodyHtml(sb.Claim._ctx());
+  assert(html.indexOf('Told the insurer before Saathi.') >= 0 && !/Saathi, on /.test(html), 'the told line has no day when the tracker had none');
+}
+test('an old claim with no told day says so without a day', () => noDayCheck(CLAIMS));
+test('MUTANT: the import time drawn as the told day turns the no-day check red', () =>
+  mutant('noday', "Rules.oldToldKnown(c) ? say('ocToldBefore'", "true ? say('ocToldBefore'", noDayCheck));
+async function writerCheck(src) {
+  const cl = Object.assign({}, OLD, { claimNo: 'TST-55', claimNoBy: 'u8', claimNoAt: TOLD_AT, before: { insurer: 'Made Up Insurer', at: TOLD_AT, by: 'u8' } });
+  const note = { id: 'cn-old-t1', claimId: 'cl-old-t1', incidentId: 'old-t1', text: 'Chase the surveyor', from: 'before', by: 'u8', at: TOLD_AT };
+  const sb = load(src, { claims: { 'cl-old-t1': cl }, claimnotes: { 'cn-old-t1': note }, users: USERS });
+  sb.Claim.open('old-t1'); await settle();
+  const html = sb.Claim.bodyHtml(sb.Claim._ctx());
+  assert(html.indexOf('Chase the surveyor') >= 0 && html.indexOf('TST-55') >= 0, 'the note and the number are drawn');
+  assert(html.indexOf(IMPORTER) < 0, 'the importer is named nowhere: ' + html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 600));
+  assert(html.indexOf('From the old tracker, brought in') >= 0, 'the number and the note say where they came from');
+}
+test('an imported claim number and the tracker note name nobody as their writer', () => writerCheck(CLAIMS));
+test('MUTANT: the importer named on the claim number turns the writer check red', () =>
+  mutant('no', 'esc(claimNoFromImport(c) ?', 'esc(false ?', writerCheck));
+test('MUTANT: the importer named on the tracker note turns the writer check red', () =>
+  mutant('note', "if (n.from === 'before' && Rules.isOld(ctx.claim)) sub =", "if (false) sub =", writerCheck));
 test('an ordinary told claim keeps its own told line', async () => {
   const sb = load(CLAIMS, { claims: { 'cl-i1': PLAIN }, incidents: { i1: { id: 'i1', type: 'accident', driverId: 'd1', busId: 'b1', at: TOLD_AT } },
                             users: USERS, drivers: { d1: { id: 'd1', name: 'Dee' } } });

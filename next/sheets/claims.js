@@ -272,6 +272,7 @@ var NextClaims = (function (root) {
     ocLookToday: { en: 'Look again today', hi: 'आज फिर देखें' },
     ocStateBefore: { en: 'Told before Saathi', hi: 'सारथी से पहले बताया' },
     ocToldBefore: { en: 'Told the insurer before Saathi, on {date}.', hi: 'सारथी से पहले बीमा कंपनी को बताया, {date} को।' },
+    ocToldBeforeNoDay: { en: 'Told the insurer before Saathi.', hi: 'सारथी से पहले बीमा कंपनी को बताया।' },
     ocBeforeH: { en: 'From before Saathi', hi: 'सारथी से पहले का' },
     ocBInsurer: { en: 'Insurer', hi: 'बीमा कंपनी' },
     ocBPolicy: { en: 'Policy number', hi: 'पॉलिसी नंबर' },
@@ -299,6 +300,10 @@ var NextClaims = (function (root) {
   var CLOSED_ROWS = 20, NOTE_ROWS = 10;
   /* the most rows the Claims list draws (UI 2.3): the row count of the measured desk budget. Open is whole, Closed 20, group 4 the rest, at least OLD_MIN */
   var LIST_MAX = 200, OLD_MIN = 20;
+  /* The old claims drawn before "Show more". Measured in Chromium 109 with the CPU slowed 4x, the desk draw of 60 open + 20 closed + 120
+     old claims was 267 to 308 ms against the 250 ms budget (floor review, finding 1); the old rows are what the list costs, so fewer are drawn
+     first and the rest wait behind the press. Still a starting value: the measure is scripts/measure-oldclaims.js. */
+  var OLD_FIRST = 40;
   var STORES = ['claims', 'incidents', 'claimnotes', 'buses', 'drivers', 'users', 'meta', 'policies', 'jobcards', 'ledger'];
   var STEP_WORD = { claimNo: 'pcClaimNo', survey: 'pcStepSurvey', estimate: 'pcStepEstimate', approved: 'pcStepApproved', paid: 'pcStepPaid',
                     note: 'pcFollow', reject: 'pcReject', withdraw: 'pcWithdraw' };
@@ -614,8 +619,13 @@ var NextClaims = (function (root) {
     var l1 = W.t(r.claimNo ? 'ocRowNo' : 'ocRowNoNone', { no: r.claimNo }) + (r.insurer ? ' \u00b7 ' + r.insurer : '');
     mail = r.lastMailOn ? W.t('ocRowMail', { date: IW().day(r.lastMailOn), stage: r.where }) : W.t('ocRowMailNone', { stage: r.where });
     if (r.look) badge = K.badge(r.look === today ? W.t('ocLookToday') : W.t('ocLookBadge', { date: IW().day(r.look) }), r.look <= today ? 'amber' : 'grey');
+    /* The look-again badge stands at the end of the mail line, not beside the title: beside it, at 360 px, it left the title so little room that
+       the kit's two-line title wrapped (93 px against 75) and, held to one line, cut the registration. The title has the whole width, and what
+       is cut, if anything, is the end of the accident date. The mail line gives way to the badge, which never shrinks (insurance.css .oc-lb). */
     return K.row({ act: 'clOpen', args: String(r.incidentId), control: 'cl-row', title: rowTitle(r),
-                   sub: { html: '<span class="oc-l">' + esc(l1) + '</span><span class="oc-l">' + esc(mail) + '</span>' }, badge: badge, chevron: true });
+                   sub: { html: '<span class="oc-l">' + esc(l1) + '</span><span class="oc-l' + (badge ? ' oc-lb' : '') + '"><span class="oc-lt">' + esc(mail) + '</span>' + badge + '</span>' },
+                   chevron: true })
+      .replace('class="k-row ', 'class="k-row oc-row ');
   }
 
   function listBody(m, ctx, v) {
@@ -637,7 +647,7 @@ var NextClaims = (function (root) {
     var shown = v.all ? m.closed : m.closed.slice(0, CLOSED_ROWS);
     v.firstNew = null;
     if (m.old.length) {
-      var left = Math.max(OLD_MIN, LIST_MAX - m.open.length - shown.length), oshown = v.oldAll ? m.old : m.old.slice(0, left);
+      var left = Math.min(OLD_FIRST, Math.max(OLD_MIN, LIST_MAX - m.open.length - shown.length)), oshown = v.oldAll ? m.old : m.old.slice(0, left);
       var orows = oshown.map(oldRow);
       if (oshown.length < m.old.length) {
         v.firstNew = m.old[oshown.length].incidentId;
@@ -954,7 +964,7 @@ var NextClaims = (function (root) {
   function stageDay(cl, info) {
     var C = CR(), s;
     if (info.closed) return '';
-    if (info.code === 'told') return IW().date(cl.sentAt || cl.toldOtherWayAt);
+    if (info.code === 'told') return C.oldToldKnown(cl) ? IW().date(cl.sentAt || cl.toldOtherWayAt) : '';   // an old claim told on no known day has none to give
     if (info.code === 'number') return IW().date(cl.claimNoAt);
     s = C.stepOf(cl, info.code === 'surveyed' ? 'survey' : info.code);
     return s && C.dayStr(s.date) ? IW().day(s.date) : '';
@@ -1022,7 +1032,7 @@ var NextClaims = (function (root) {
     out = K.hero({ label: W.t(old ? 'ocStateBefore' : (st === 'sent' ? 'pcStateSent' : 'pcStateTold')), value: sw.text, sub: sub || undefined, tone: sw.tone });
     if (old) {
       /* told before Saathi: names no person */
-      out += '<div class="n4-card in-facts"><p>' + esc(W.t('ocToldBefore', { date: IW().date(cl.toldOtherWayAt) })) + '</p></div>';
+      out += '<div class="n4-card in-facts"><p>' + esc(C.oldToldKnown(cl) ? W.t('ocToldBefore', { date: IW().date(cl.toldOtherWayAt) }) : W.t('ocToldBeforeNoDay')) + '</p></div>';
       if (cl.before && typeof cl.before === 'object') out += beforeParts(c, cl.before);
     } else if (st === 'sent') {
       var to = Array.isArray(cl.sentTo) ? cl.sentTo.join(', ') : text(cl.sentTo), cc = Array.isArray(cl.sentCc) ? cl.sentCc.join(', ') : text(cl.sentCc);

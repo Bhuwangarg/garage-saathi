@@ -571,6 +571,8 @@ function oldClaimsCheck(src) {
   assert.strictEqual(C.pickedUp(cl, []), false, 'every stamp at before.at: not picked up');
   assert.strictEqual(C.pickedUp(cl, [{ id: 'cn-x', claimId: cl.id, text: 'rang them' }]), true, 'a note of ours picks it up');
   assert.strictEqual(C.pickedUp(SENT, []), false, 'an ordinary claim is never "picked up"');
+  assert.strictEqual(C.oldToldKnown(Object.assign({}, cl, { before: Object.assign({}, cl.before, { toldOn: null }) })), false, 'an old claim brought in with no told day');
+  assert.strictEqual(C.oldToldKnown(cl) && C.oldToldKnown(SENT), true, 'one with a told day, and an ordinary claim');
   assert.strictEqual(C.lookAgainOf(cl, [{ claimId: cl.id, lookAgain: '2026-12-20' }, { claimId: cl.id, lookAgain: '2026-12-25' }, { claimId: 'cl-i1', lookAgain: '2026-12-31' }]), '2026-12-25');
 }
 check('9.10 old claims, with no page: every old-claim export answers', () => oldClaimsCheck());

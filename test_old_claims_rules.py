@@ -98,7 +98,7 @@ check("item_problem trackerId words", O.item_problem(item(trackerId="-x"), T) ==
     "trackerId", "trackerId: the tracker id must be 2 to 60 letters, digits, - or _"))
 check("item_problem toldOn words", O.item_problem(item(toldOn="2026-02-30"), T) == (
     "toldOn", "toldOn: the date must be a real day, as YYYY-MM-DD"))
-check("item_problem toldOn missing is row 5's, not row 3's", O.item_problem(item(toldOn=None), T) is None)
+check("item_problem toldOn missing is no problem now (row 5 is gone)", O.item_problem(item(toldOn=None), T) is None)
 check("item_problem amount string", O.item_problem(item(amountClaimed="1000"), T) == (
     "amountClaimed", "amountClaimed: the amount is whole rupees"))
 check("item_problem amount bool", O.item_problem(item(amountClaimed=True), T)[0] == "amountClaimed")
@@ -166,7 +166,7 @@ for c in TERMS["judge"]:
           == (want["outcome"] == "added"))
 codes = {c["expect"].get("code") or c["expect"]["outcome"] for c in TERMS["judge"]}
 check("fixture holds a case for every row",
-      codes >= {"bad_record", "already", "not_open", "no_told_date", "told_later", "accident_later",
+      codes >= {"bad_record", "already", "not_open", "told_later", "accident_later",
                 "same_claim_no", "added"})
 
 # judge: reasons word for word
@@ -180,7 +180,7 @@ def why(it, **over):
 check("reason row 1", why(item(trackerId="-")) == "trackerId: the tracker id must be 2 to 60 letters, digits, - or _")
 check("reason row 1 not a record", why(None) == "this is not a claim record")
 check("reason row 4", why(item(stage=" Settled ")) == "not open: the tracker has it as settled")
-check("reason row 5", why(item(toldOn=None)) == "no date for when the insurer was told")
+check("row 5 is gone: no told day is added, not refused", O.judge(item(toldOn=None), dict(CTX, seen=set()))["outcome"] == "added")
 check("reason row 6", why(item(toldOn="2026-12-27")) == "the day the insurer was told is later than today")
 check("reason row 7", why(item(accidentDay="2026-12-27")) == "the accident day is later than today")
 check("reason row 3 is item_problem's", why(item(amountClaimed="1")) == "amountClaimed: the amount is whole rupees")
@@ -283,6 +283,10 @@ check("build: reg is kept without a bus, empty claim number is none",
 c, _, _ = O.build(item(estimate=None, amountClaimed=0), ACTOR, NOW, [])
 check("build: estimate date falls back to toldOn, zero is an amount", c["estimate"]["date"] == "2026-11-02"
       and c["estimate"]["amount"] == 0)
+c, _, _ = O.build(item(toldOn=None, amountClaimed=900), ACTOR, NOW, [])
+check("build: no told day is stored as null and the claim is still told, at the import's time",
+      c["before"]["toldOn"] is None and c["toldOtherWayAt"] == NOW and c["toldHow"] == "before")
+check("build: ...and its estimate still has a real day", O.is_day(c["estimate"]["date"]))
 a, _, _ = O.build(item(), {"id": "u-sup", "role": "supervisor"}, NOW + 7, [])
 check("build: stamps come from the arguments", a["_by"] == "u-sup" and a["_byRole"] == "supervisor"
       and a["updatedAt"] == NOW + 7 and a["before"]["by"] == "u-sup")

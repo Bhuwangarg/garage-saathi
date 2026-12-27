@@ -1048,7 +1048,7 @@
    }
   },
   {
-   "name": "row5 told missing",
+   "name": "row5 told missing comes in",
    "item": {
     "trackerId": "TRK-100",
     "stage": "survey"
@@ -1105,12 +1105,11 @@
     "today": "2026-12-26"
    },
    "expect": {
-    "outcome": "refused",
-    "code": "no_told_date"
+    "outcome": "added"
    }
   },
   {
-   "name": "row5 told null",
+   "name": "row5 told null comes in",
    "item": {
     "trackerId": "TRK-100",
     "stage": "survey",
@@ -1168,8 +1167,7 @@
     "today": "2026-12-26"
    },
    "expect": {
-    "outcome": "refused",
-    "code": "no_told_date"
+    "outcome": "added"
    }
   },
   {
@@ -2304,7 +2302,7 @@
    }
   },
   {
-   "name": "order 5 before 7",
+   "name": "order 7 answers when told is missing",
    "item": {
     "trackerId": "TRK-100",
     "stage": "survey",
@@ -2364,7 +2362,135 @@
    },
    "expect": {
     "outcome": "refused",
-    "code": "no_told_date"
+    "code": "accident_later"
+   }
+  },
+  {
+   "name": "told 01/03/2025 refused as bad_record",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "01/03/2025"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "bad_record",
+    "field": "toldOn"
+   }
+  },
+  {
+   "name": "told 1 Mar 2025 refused as bad_record",
+   "item": {
+    "trackerId": "TRK-100",
+    "stage": "survey",
+    "toldOn": "1 Mar 2025"
+   },
+   "ctx": {
+    "exists": [],
+    "claims": [
+     {
+      "id": "cl-a1",
+      "busId": "b-1",
+      "claimNo": "CL/77/001",
+      "accidentAt": 1773081000000
+     },
+     {
+      "id": "cl-a2",
+      "claimNo": "NOBUS-5"
+     },
+     {
+      "id": "cl-a3",
+      "claimNo": "GONE-1",
+      "_deleted": true
+     },
+     {
+      "id": "cl-old-OTHER",
+      "claimNo": "OLDNO-9",
+      "before": {
+       "trackerId": "OTHER"
+      }
+     }
+    ],
+    "buses": [
+     {
+      "id": "b-1",
+      "regNo": "MP09ZZ1111"
+     },
+     {
+      "id": "b-2",
+      "regNo": "MP 09 ZZ 2222"
+     },
+     {
+      "id": "b-3",
+      "regNo": "mp 09 zz 3333"
+     },
+     {
+      "id": "b-4",
+      "regNo": "MP09ZZ3333"
+     },
+     {
+      "id": "b-9",
+      "regNo": "MP09ZZ9999",
+      "_deleted": true
+     }
+    ],
+    "today": "2026-12-26"
+   },
+   "expect": {
+    "outcome": "refused",
+    "code": "bad_record",
+    "field": "toldOn"
    }
   }
  ]

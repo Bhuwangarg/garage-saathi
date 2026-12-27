@@ -52,13 +52,15 @@ function oldClaim(tid, o) {
   return [['claims', claim], ['claimnotes', note]];
 }
 /* short: the plain row. long: 90 characters of insurer. nolink: a file that is no Drive id. badge: a look-again day that has come, so a
-   badge stands beside the title (not asserted: see the NOTE below). */
+   badge stands beside the title (asserted: the row is as high as the rest). */
 const RECORDS = [].concat(
   oldClaim('short', { insurer: 'Test Insurer', claimNo: 'TCL/1' }),
   oldClaim('long', { insurer: LONG_HI, claimNo: 'TCL/2' }),
   oldClaim('nolink', { insurer: 'Test Insurer Two', claimNo: 'TCL/3', fileId: 'not a drive id!' }),
   oldClaim('bare', { insurer: '' }),
-  oldClaim('badge', { insurer: 'Test Insurer Three', claimNo: 'TCL/4', look: day(0) }));
+  oldClaim('badge', { insurer: 'Test Insurer Three', claimNo: 'TCL/4', look: day(0) }),
+  oldClaim('badgeod', { insurer: 'Test Insurer Four', claimNo: 'TCL/5', look: day(-3) }),
+  oldClaim('badgefut', { insurer: 'Test Insurer Five', claimNo: 'TCL/6', look: day(5) }));
 RECORDS.push(['users', { id: 'u-imp', name: 'Test Importer', role: 'owner' }]);
 const SEED = `
 c = S.db(); rev = S._base_rev(c); now = S.now_ms()
@@ -168,25 +170,45 @@ K.run(() => launch({ dir: own }), async ({ browser, dir, check, server }) => {
       const ls = Array.from(r.querySelectorAll('.oc-l'));
       if (!ls.length) return;
       out.rows[r.getAttribute('data-args')] = { h: r.offsetHeight - parseFloat(getComputedStyle(r).borderBottomWidth), t: r.querySelector('.k-row-title').offsetHeight, w: r.offsetWidth,
+        /* the registration, the first part of the title before ' · ', must lie wholly inside the title's box: the accident date may be cut, the bus may not */
+        reg: (() => { const ti = r.querySelector('.k-row-title'), tn = ti.firstChild, txt = ti.textContent, k = txt.indexOf(' \u00b7 '), rg = document.createRange();
+          rg.setStart(tn, 0); rg.setEnd(tn, k < 0 ? txt.length : k); const a = rg.getBoundingClientRect(), b = ti.getBoundingClientRect();
+          return { text: txt.slice(0, k < 0 ? txt.length : k), whole: a.right <= b.right + 0.5 && a.width > 0, badge: !!r.querySelector('.k-badge'), below: (() => { const g = r.querySelector('.k-badge'); return !g || g.getBoundingClientRect().top >= b.bottom - 1; })(), lines: a.height < 40 }; })(),
         lines: ls.map((l) => ({ sh: l.scrollHeight, ch: l.clientHeight, lh: parseFloat(getComputedStyle(l).lineHeight), cut: l.scrollWidth > l.clientWidth, t: l.textContent.length })) };
     });
     return out;
   });
   const short = m.rows['old-short'], long = m.rows['old-long'];
-  check('OC1 Claims draws its five group 4 rows, in Hindi, at 360 px', rows && Object.keys(m.rows).length === 5 && /^hi/.test(m.lang) && short && long && long.w <= 360, m);
+  check('OC1 Claims draws its seven group 4 rows, in Hindi, at 360 px', rows && Object.keys(m.rows).length === 7 && /^hi/.test(m.lang) && short && long && long.w <= 360, m);
   if (short && long) {
     check('OC1 the row whose insurer is 90 characters is as high as the one with a short insurer', short.h === long.h && short.h > 0, { short: short.h, long: long.h });
-    const plainRows = Object.keys(m.rows).filter((k) => k !== 'old-badge').map((k) => m.rows[k].h);
-    check('OC1 every group 4 row with no badge has the one height (the hairline under a row is not counted: the last of a group has none)', plainRows.every((h) => h === plainRows[0]), plainRows);
-    /* NOT ASSERTED, and said here so that it is read: the kit lets a title take two lines (kit.css .k-row-title, line-clamp 2), and a badge
-       beside it at 360 px in Hindi leaves it so little room that it does. That row is then taller than the rest. UI 2.3's "one fixed
-       height" holds for the two sub-lines, which is what OC1 asserts; it does not hold for a wrapped title. */
-    if (m.rows['old-badge'] && m.rows['old-badge'].h !== short.h) console.log('  NOTE the row with a look-again badge is ' + m.rows['old-badge'].h + ' px high, the others ' + short.h + ' px: its title is ' + m.rows['old-badge'].t + ' px high, theirs ' + short.t + ' px (UI 2.3 says one fixed height)');
+    /* every group 4 row, the one with a look-again badge too: oc-row holds the title to one line, so a badge beside it cannot make the row taller
+       (flow review, finding 5: 93 px against 75 at 360 px). The hairline under a row is not counted: the last of a group has none. */
+    const allRows = Object.keys(m.rows).map((k) => m.rows[k].h);
+    check('OC1 every group 4 row has the one height, the one with a look-again badge included', allRows.length === 7 && allRows.every((h) => h === allRows[0]), m.rows);
+    const badged = Object.keys(m.rows).filter((k) => m.rows[k].reg.badge);
+    check('OC1 the look-again rows (overdue, today, in the future) show the registration whole, beside no badge on the title line', badged.length === 3 && badged.every((k) => m.rows[k].reg.whole && m.rows[k].reg.below && /^ZZ99 OC \d{4}$/.test(m.rows[k].reg.text)),
+      badged.map((k) => [k, m.rows[k].reg]));
     const one = short.lines[0].sh;
     check('OC1 each .oc-l of that row is one line: its scrollHeight is the short row\'s and its line-height\'s, not two lines',
       long.lines.length === 2 && long.lines.every((l) => l.sh === one && l.sh === l.ch && (!isFinite(l.lh) || l.sh === l.lh)), { long: long.lines, one });
     check('OC1 and the 90 characters are cut by the line, not shortened by the fixture (the first line\'s text is wider than the line)', long.lines[0].t >= 90 && long.lines[0].cut, long.lines[0]);
   }
+  await shut(p);
+
+  /* the same in English: the 93 px row was English too, and the registration must be whole there as well */
+  await p.evaluate(() => { W.setLang('en'); Session.redraw({ route: true }); return true; });
+  await opened('claims', {});
+  await until(() => p.evaluate(() => document.querySelectorAll('[data-control="cl-row"] .oc-l').length >= 8), 10000);
+  const en = await p.evaluate(() => Array.from(document.querySelectorAll('[data-control="cl-row"]')).filter((r) => r.querySelector('.oc-l')).map((r) => {
+    const ti = r.querySelector('.k-row-title'), txt = ti.textContent, k = txt.indexOf(' \u00b7 '), rg = document.createRange();
+    rg.setStart(ti.firstChild, 0); rg.setEnd(ti.firstChild, k < 0 ? txt.length : k);
+    const a = rg.getBoundingClientRect(), b = ti.getBoundingClientRect();
+    const g = r.querySelector('.k-badge');
+    return { h: r.offsetHeight - parseFloat(getComputedStyle(r).borderBottomWidth), text: txt.slice(0, k < 0 ? txt.length : k), whole: a.right <= b.right + 0.5 && a.width > 0, badge: !!g, below: !g || g.getBoundingClientRect().top >= b.bottom - 1 };
+  }));
+  check('OC1 in English too: seven rows of one height, and the registration whole on each of the three look-again rows', en.length === 7 && en.every((x) => x.h === en[0].h)
+    && en.filter((x) => x.badge).length === 3 && en.filter((x) => x.badge).every((x) => x.whole && x.below && /^ZZ99 OC \d{4}$/.test(x.text)), en);
   await shut(p);
 
   const bad = K.threw(p);
