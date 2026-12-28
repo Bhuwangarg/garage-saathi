@@ -12,9 +12,10 @@
  *
  * Each function below names the v2/boot.js function it reproduces, and says what it leaves out and why. Left out on
  * purpose, each one a v2 feature with its own audit history that Saathi Next has not asked for: the density
- * switch (the frame decides desk by width), the route history (v2/history.js: sheets own the Back button here), and
- * "moving to a new build" (v2/boot.js watchBuild: next/sw.js asks the server which build it is at every open, so a
- * deploy arrives on the next open rather than being negotiated between open tabs).
+ * switch (the frame decides desk by width) and the route history (v2/history.js: sheets own the Back button here).
+ * "Moving to a new build" (v2/boot.js watchBuild) is told differently: next/sw.js asks the server which build it is at
+ * every open, so a deploy arrives with the next open; and a page that is not opened again for days, as on the office PC,
+ * loads itself again while nobody is at it ("a page that nobody closes", below).
  *
  * `S` is a plain global on purpose. v2/cache.js reads it at call time ("cache.js needs boot.js (S)") and throws
  * when it is missing, so this file loads before anything calls Cache, and `Cache.scopeTo` runs before any read
@@ -390,6 +391,70 @@ var Session = (function (root) {
     root.addEventListener('online', function () { outWait = FIRST_WAIT_MS; picturesOut(); });
   }
 
+  /* ===== A page that nobody closes (v2/boot.js watchBuild) =================================================== */
+
+  /* The office PC's page stands open for days, and a new build came with the next open and with nothing else: it ran the
+     code of 24 Dec 2026 until the 27th, through eight releases. So a page that is left alone asks which build is newest,
+     once each ASK_MS at most, and loads itself again when that is not its own. The worker answers (next/sw.js), with a
+     build it has whole, so the page comes from this device, and the same person is back at the same tab. The answer is
+     always a fresh one: a page that may move asks first.
+     LEFT ALONE: nobody has touched it for REST_MS. Out of sight AWAY_MS will do, for nobody sees it draw itself again.
+     LONG_MS with something open, or a search in its box, for that is gone afterwards; a phone's camera, too, puts the page
+     out of sight of the sheet that waits for the photo. LONG_MS also as it comes back into sight, for somebody is
+     looking at it: a phone stops the clock of a page in its pocket, so that one can move at no other time. And never with
+     something typed that is unsaved, nor for somebody let in by the PIN this phone keeps: they have no session, and would
+     be asked for it again. */
+  var LOOK_MS = 60000, ASK_MS = 1800000, REST_MS = 600000, AWAY_MS = 120000, LONG_MS = 3600000, BACK_MS = 3000;
+  var MOVED = 'nextMoved';        // sessionStorage: what this tab loaded itself again for { to: the build, at, who, route }
+  var touchedAt = Date.now(), askedAt = 0;
+  var away = 0;                   // for BACK_MS after it came back into sight: how long it had been left alone by then
+  function touched() { touchedAt = Date.now(); away = 0; }
+  function leftAlone() {
+    var d = root.document, K = pick('Kit'), D = pick('Desk');
+    if ((S.user && !sync().info().authed) || K.sheet.typed() || D.typed()) return false;
+    var open = d.querySelector('.k-sheet, .k-dialog, .dk-d') ||
+      Array.prototype.some.call(d.querySelectorAll('.k-search-in'), function (box) { return box.value; });
+    return Date.now() - touchedAt + away >= (open || away ? LONG_MS : d.hidden ? AWAY_MS : REST_MS);
+  }
+  function askNewest() {
+    if (!leftAlone() || Date.now() - askedAt < ASK_MS) return;
+    askedAt = Date.now();
+    root.navigator.serviceWorker.getRegistration().then(function (reg) {
+      if (!reg || !reg.active) return;
+      var line = new root.MessageChannel();
+      line.port1.onmessage = function (e) { moveTo(e.data.build); };
+      reg.active.postMessage({ type: 'gs-newest?' }, [line.port2]);
+    }).catch(function () { /* asked again another time */ });
+  }
+  function moved() {
+    try { return JSON.parse(root.sessionStorage.getItem(MOVED)) || {}; } catch (e) { return {}; }
+  }
+  /* Not twice for one build: what brought the old page back would do so again, and it must not go round. */
+  function moveTo(build) {
+    if (build === root.document.documentElement.getAttribute('data-build') || build === moved().to || !leftAlone()) return;
+    try {
+      root.sessionStorage.setItem(MOVED, JSON.stringify({ to: build, at: Date.now(), who: S.user && S.user.id, route: S.route }));
+    } catch (e) { return; }
+    root.location.reload();
+  }
+  function keepNew() {
+    var d = root && root.document, nav = root && root.navigator;
+    if (!d || typeof d.addEventListener !== 'function' || !nav || !nav.serviceWorker) return;
+    ['pointerdown', 'pointermove', 'keydown', 'wheel'].forEach(function (name) {
+      d.addEventListener(name, touched, { capture: true, passive: true });
+    });
+    d.addEventListener('visibilitychange', function () {
+      var alone = Date.now() - touchedAt;
+      touched();
+      if (d.hidden) return;
+      away = alone;
+      setTimeout(function () { away = 0; }, BACK_MS);        // it is being read by now
+      askNewest();
+    });
+    nav.serviceWorker.addEventListener('message', touched);    // a tapped alert: the page is about to show what it was about
+    setInterval(askNewest, LOOK_MS);
+  }
+
   /* ===== start (v2/boot.js start) ============================================================================ */
 
   /* One boot per document. Before anyone signs in, the two once-per-device settlements run (what of the sync state
@@ -401,6 +466,7 @@ var Session = (function (root) {
     started = true;
     if (h) setHooks(h);
     watchDevice();
+    keepNew();
     var sy = sync();
     var settled = Promise.resolve();
     if (sy && typeof sy.settleOwn === 'function') {
@@ -443,6 +509,8 @@ var Session = (function (root) {
       }
       var ch = cache();
       var scoping = (ch && ch.scopeTo && S.user.id) ? ch.scopeTo(S.user.id) : null;
+      var was = moved();
+      if (!user && was.who === S.user.id && Date.now() - was.at < LOOK_MS) S.route = was.route;      // it loaded itself again just now: where it was
       hooks.draw({ route: true, entered: !!(user && user.id) });     // first paint: the frame, from the session alone
       wireSync();
       return Promise.resolve(scoping).then(function (out) {

@@ -29,6 +29,9 @@
  *  10. two workers share the device's caches (the one in charge and the deploy's own, installing): neither deletes
  *      what the other is writing or has kept whole -- the build before may be gone by then -- and once one has a build
  *      whole the other writes nothing more into it
+ *  11. a page that is left open and asks which build is newest is told the server's once that is whole on the device, so
+ *      that loading it again shows it at once; of a build that cannot be had it hears nothing (next/session.js,
+ *      test_next_left_open_browser.js)
  * Each was broken once in next/sw.js, alone, and watched go red; the commits that added and changed this file name the
  * breaks.
  *
@@ -256,8 +259,9 @@ function worker(W, src) {
     addEventListener: (n, f) => { listeners[n] = f; },
     skipWaiting: () => Promise.resolve(),
     clients: { claim: () => Promise.resolve(), matchAll: () => Promise.resolve([]) },
-    registration: { scope: ORIGIN + '/next/' }
+    registration: { scope: ORIGIN + '/next/', update: () => { made.updates++; return Promise.resolve(); } }
   };
+  const made = { listeners, updates: 0 };                  // updates: how often it asked the browser for its own newer copy
   self.self = self;
   function Request(u, init) {
     const from = u && typeof u === 'object' && u.url ? u : { url: String(u) };   // a Request made from another keeps its address and mode
@@ -272,7 +276,7 @@ function worker(W, src) {
   }
   const ctx = vm.createContext(Object.assign({ self, URL, Request, Response, Headers, AbortController, fetch: W.fetch, caches: W.caches, console }, fast));
   vm.runInContext(src || SRC, ctx);
-  return { listeners };
+  return made;
 }
 
 /* An event's lifetime: what it was answered with, and every promise it was kept alive for, waited out. */
@@ -929,6 +933,83 @@ check('23. with Cache Storage failing altogether (a disk that cannot be read) th
   assert.strictEqual(buildOf(await ask(w, ORIGIN + '/next/', { mode: 'navigate', resultingClientId: 'tab-1' }).answered), 'b2c3d4e', 'the page');
   W.dead = false;
   for (const f of ['app.js', '/v2/db.js']) assert.strictEqual(buildOf(await ask(w, abs(f), { clientId: 'tab-1' }).answered), 'b2c3d4e', f + ' after a page Cache Storage failed for');
+});
+
+/* ---------------------------------------------------------------- a page that is left open */
+
+/* What the worker answers such a page: a list, empty when it says nothing. asks.kept: the builds that were whole as it said it. */
+async function asks(W, w, data, noPort) {
+  const life = lifetime(), said = [];
+  assert.ok(w.listeners.message, 'the worker hears no question of a page');
+  const port = { postMessage: (m) => { said.push(JSON.parse(JSON.stringify(m))); asks.kept = Array.from(W.stores).filter(([, c]) => c.has(abs('sw.js?whole'))).map(([n]) => n); } };
+  w.listeners.message({ data: data === undefined ? { type: 'gs-newest?' } : data, ports: noPort ? [] : [port], waitUntil: life.waitUntil });
+  await life.settle();
+  return said;
+}
+const KEEP = (b) => 'garage-saathi-next-build-' + b;
+
+check('27. a page left open asks which build is newest: one small question to the server while that is the one kept; a deploy is told once it is whole here, and the next open has it', async () => {
+  const W = world(), w = worker(W);
+  await install(w);
+  W.srv.log.length = 0;
+  assert.deepStrictEqual(await asks(W, w), [{ type: 'gs-newest', build: 'a1b2c3d' }]);
+  assert.strictEqual(W.srv.log.length, 1, 'asked of the server: ' + W.srv.log.join(', '));
+  W.srv.build = 'b2c3d4e';
+  assert.deepStrictEqual(await asks(W, w), [{ type: 'gs-newest', build: 'b2c3d4e' }]);
+  assert.ok(asks.kept.indexOf(KEEP('b2c3d4e')) >= 0, 'told before the build was whole: ' + asks.kept);
+  assert.deepStrictEqual(Array.from(W.stores.keys()), [KEEP('b2c3d4e')], 'the build before is gone');
+  W.srv.log.length = 0;
+  allOf(await openApp(W, w, '/next/', 'tab-2'), 'b2c3d4e', 'the page loaded again');
+  assert.strictEqual(shellAsked(W.srv.log).length, 0, 'and it downloads nothing more');
+  assert.strictEqual(w.updates, 0);
+});
+
+check('28. ...it hears nothing of a deploy that cannot be had whole, with no signal, or from a server that names no build; and of the deploy once it can be had', async () => {
+  const W = world(), w = worker(W);
+  await install(w);
+  W.srv.build = 'b2c3d4e';
+  W.srv.fail.add('/next/app.js');
+  assert.deepStrictEqual(await asks(W, w), [], 'a file of it failed');
+  assert.deepStrictEqual(Array.from(W.stores.keys()), [KEEP('a1b2c3d')], 'the build kept stays');
+  W.srv.fail.clear();
+  W.srv.down = true;
+  assert.deepStrictEqual(await asks(W, w), [], 'no signal');
+  W.srv.down = false;
+  W.srv.build = 'dev-0011223344';
+  assert.deepStrictEqual(await asks(W, w), [], 'a server that names no build to key on');
+  W.srv.build = 'b2c3d4e';
+  assert.deepStrictEqual(await asks(W, w), [{ type: 'gs-newest', build: 'b2c3d4e' }]);
+  /* the kept page damaged since: the page that asked would be loaded again to nothing, so it is put back first */
+  for (const how of ['gone', 'empty', 'half', 'unreadable']) {
+    damage(W, KEEP('b2c3d4e'), abs('index.html'), how);
+    assert.deepStrictEqual(await asks(W, w), [{ type: 'gs-newest', build: 'b2c3d4e' }], how);
+    W.srv.down = true;
+    allOf(await openApp(W, w, '/next/', 'tab-' + how), 'b2c3d4e', 'the page loaded again with no signal, its kept copy having been ' + how);
+    W.srv.down = false;
+  }
+});
+
+check('29. ...a deploy with other files, which this worker cannot keep, has it ask the browser for the deploy\'s own worker, which can', async () => {
+  const W = world(), w = worker(W);
+  await install(w);
+  W.srv.build = 'b2c3d4e';
+  W.srv.add = ['sheets/added.js'];
+  assert.deepStrictEqual(await asks(W, w), []);
+  assert.strictEqual(w.updates, 1, 'it did not ask for its own newer copy');
+  assert.deepStrictEqual(Array.from(W.stores.keys()), [KEEP('a1b2c3d')]);
+  const next = worker(W, srcWith(['sheets/added.js']));
+  await install(next);
+  assert.deepStrictEqual(await asks(W, next), [{ type: 'gs-newest', build: 'b2c3d4e' }]);
+  assert.strictEqual(next.updates, 0);
+});
+
+check('30. ...and any other message is none of its business', async () => {
+  const W = world(), w = worker(W);
+  await install(w);
+  W.srv.log.length = 0;
+  for (const data of [null, 'gs-newest?', { type: 'gs-build?' }, {}]) assert.deepStrictEqual(await asks(W, w, data), [], JSON.stringify(data));
+  assert.deepStrictEqual(await asks(W, w, undefined, true), []);       // with nowhere to answer
+  assert.deepStrictEqual(W.srv.log, []);
 });
 
 /* ---------------------------------------------------------------- alerts (saathi-next-follow-up-ui.md section 5) */

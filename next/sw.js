@@ -54,7 +54,8 @@
  * one in charge and the deploy's own, installing), and can be taking one build into one cache at once: a download that
  * stops deletes only a cache it opened itself (not one the page named other files for, or that never came) and never
  * one that is whole, which the other worker may have kept in place of the build before; and once one of them has it
- * whole, the other writes nothing more into it. Nothing here reloads a page.
+ * whole, the other writes nothing more into it. Nothing here reloads a page: one that is left open for days asks which
+ * build is newest, is told once that is whole here, and loads itself again (session.js, "a page that nobody closes").
  *
  * This file is not in SHELL: a worker that can serve itself from a cache is a device that can pin an old worker,
  * and it is served no-cache. */
@@ -612,6 +613,21 @@ self.addEventListener('activate', (event) => {
     if (installedAs) await keepOnly(installedAs);
     await self.clients.claim();
   })());
+});
+
+/* A page that is left open asks which build is newest (session.js). It is told once that build is whole here, so that
+ * loading it again shows it at once; of one that cannot be had it hears nothing, and asks again another time. A build whose
+ * page names other files than SHELL is for the deploy's own worker to keep, and a page that is never opened again has the
+ * browser look for that one once a day at most: asked for here. */
+self.addEventListener('message', (event) => {
+  const port = event.ports[0];
+  if (!port || !event.data || event.data.type !== 'gs-newest?') return;
+  event.waitUntil((async () => {
+    const b = await probe(GIVE_UP_MS);
+    await behind(b);
+    if (await caches.match(WHOLE, { cacheName: BUILD_PREFIX + b })) port.postMessage({ type: 'gs-newest', build: b });
+    else await self.registration.update();
+  })().catch(() => {}));
 });
 
 self.addEventListener('fetch', (event) => {
