@@ -489,9 +489,10 @@ As of the final gate on `ac38863`. The assembly's version of this list is in thi
    - May a person take his own late mark without giving a reason? **Decided 28 Dec:** no. A supervisor or crew manager
      who takes (answer 1) a late mark whose entry's server-stamped `by` is his own id, or that has none, gives a reason,
      as for any change to an ended night; without one it is refused, "taking a late mark you made yourself needs a
-     reason" (contract 5 #15a, `hazri_rules._own_late`). Keeping the stored mark, another person's late mark and the
-     owner need none. Each take writes a change line, as since `07d7d85`, and this one's carries the reason. A page
-     that does not ask the reason has that take refused, and it is on the person's refused list with that sentence.
+     reason" (contract 5 #15a, `hazri_rules._own_late`, in `c4b2b73`). Keeping the stored mark, another person's late
+     mark and the owner need none. Each take writes a change line, as since `07d7d85`, and this one's carries the
+     reason. A page that does not ask the reason has that take refused, and it is on the person's refused list with
+     that sentence.
    - If the first night is moved **later** than nights already stored, those nights can no longer be answered and their
      month cannot close. Do they still count? (`4cb2ea7`)
    - B3 and B8 are judged differently from what stage 2 first wrote (`1e2d545`, 6.4). If the first B3 figure is the
