@@ -501,14 +501,15 @@ def log():
           got == [("hazri", e["id"], "change", {"crewId": "d-arun", "date": NIGHT},
                    {"mark": ["duty", "leave"], "reason": [None, "phoned in"]})], got)
 
-    # A mark that reached the server after the night ended, taken by answering its late: item. It asks no reason, so
-    # this line is all the owner has of a stored mark moved after the end (review authorization-1).
+    # A mark that reached the server after the night ended, taken by answering its late: item. Taken by another than
+    # its maker it asks no reason, so this line is all the owner has of a stored mark moved after the end (review
+    # authorization-1). Its maker's own take needs a reason since the owner's decision of 28 Dec 2026: scene 17.
     slow = entry("lg03", "d-chand", "absent", madeAt=END - MIN)
     mark(CM, slow)
     kept_ = entry("lg04", "d-chand", None, item="late:" + slow["id"], answer=0)
     took = entry("lg05", "d-chand", "absent", item="late:" + slow["id"], answer=1)
-    a, b = mark(CM, kept_), mark(CM, took)
-    mark(CM, took)
+    a, b = mark(CM, kept_), mark(SUP, took)
+    mark(SUP, took)
     got = [(i, a_, json.loads(about), json.loads(fields)) for s, i, a_, about, fields in lines()
            if i in (slow["id"], kept_["id"], took["id"])]
     check("12c taking a late mark writes one line, the mark before and after; keeping the stored one writes none",
@@ -518,7 +519,7 @@ def log():
     slow = entry("lg06", "d-deep", "duty", busId="b1", seat="d2", madeAt=END - MIN)
     mark(SUP, slow)
     took = entry("lg07", "d-deep", "duty", busId="b1", seat="d2", item="late:" + slow["id"], answer=1)
-    r = mark(SUP, took)
+    r = mark(CM, took)
     got = [json.loads(fields) for s, i, a_, about, fields in lines() if i == took["id"]]
     check("12d one that moves him from bus to bus names the buses",
           not r["refused"] and got == [{"mark": ["duty", "duty"], "busId": ["b2", "b1"]}], (r, got))
@@ -594,8 +595,93 @@ def nobody_on_a_bus():
           and stored("hazri", "hm-2026-12") is not None, (code, out, [n.get("items") for n in nights]))
 
 
+def own_late():
+    print("\n17. a late mark taken by the one who made it")
+    # The owner's decision of 28 Dec 2026 (contract 5 #15a): a supervisor or crew manager who takes his own late mark
+    # gives a reason, as for any change to an ended night. Else a mark made after the end with an earlier madeAt, then
+    # taken, moves a stored mark on one person's word. Keeping the stored mark, another's late mark and the owner: none.
+    # Each check has a late mark of its own, so that only 17b reads the refusal and goes red without it.
+    own = "taking a late mark you made yourself needs a reason"
+    reset()
+    server_write("drivers", crew("d-esha", "Test Esha", "b2", driverSlot=2))
+    server_write("drivers", crew("d-faiz", "Test Faiz", "b2", crewRole="conductor"))
+    NOW[0] = END + HOUR
+    pull(OWNER)
+
+    def lines(rid):
+        return [json.loads(f) for f, in sql("SELECT fields FROM changelog WHERE store='hazri' AND recid=?", (rid,))]
+
+    def item(e):
+        """The late item of `e` as the night now settles: None once gone, the mark it offered being what stands."""
+        return next((i for i in settled()["items"] if i["id"] == "late:" + e["id"]), None)
+
+    def answer(eid, e, n, mark_=None, **kw):
+        return entry(eid, e["crewId"], mark_, item="late:" + e["id"], answer=n, **kw)
+
+    def man(crew_id):
+        return settled()["people"][crew_id]
+
+    # each made before 06:00 by the one named, reaching the server at 07:00
+    makers = (("ol01", "d-chand", "absent", SUP), ("ol02", "d-bala", "leave", CM), ("ol03", "d-esha", "absent", SUP),
+              ("ol04", "d-faiz", "leave", CM), ("ol05", "d-arun", "off", CM), ("ol06", "d-deep", "absent", OWNER))
+    late = {}
+    for eid, crew_id, m, actor in makers:
+        late[eid] = entry(eid, crew_id, m, madeAt=END - MIN)
+        late[eid + "r"] = mark(actor, late[eid])
+    got = [(stored("hazri", late[eid]["id"]) or {}).get("late") is True
+           and (stored("hazri", late[eid]["id"]) or {}).get("by") == actor["id"] and not late[eid + "r"]["refused"]
+           for eid, _c, _m, actor in makers]
+    check("17a the six are stored late, each with its maker's by", all(got), got)
+
+    a = mark(SUP, answer("ol11", late["ol01"], 1, "absent"))
+    b = mark(CM, answer("ol12", late["ol02"], 1, "leave"))
+    check("17b a supervisor and a crew manager each taking his own late mark with no reason: refused, nothing moved, "
+          "the items still open, no line",
+          why(a) == [own] and why(b) == [own] and [x["id"] for x in a["refused"] + b["refused"]]
+          == ["hz-%s-ol11" % NIGHT, "hz-%s-ol12" % NIGHT]
+          and (man("d-chand")["mark"], man("d-bala")["mark"]) == ("duty", "duty")
+          and item(late["ol01"])["settled"] is None and item(late["ol02"])["settled"] is None
+          and lines("hz-%s-ol11" % NIGHT) == lines("hz-%s-ol12" % NIGHT) == [], (a, b))
+
+    took = answer("ol13", late["ol03"], 1, "absent", reason="saw him leave at 23:00")
+    a, again = mark(SUP, took), mark(SUP, took)
+    check("17c with a reason it is a change: the mark moves, the item is gone (what it offered now stands), and one "
+          "line carries the reason, sent twice or not",
+          not a["refused"] and not again["refused"] and man("d-esha")["mark"] == "absent" and item(late["ol03"]) is None
+          and lines(took["id"]) == [{"mark": ["duty", "absent"], "reason": [None, "saw him leave at 23:00"]}],
+          (a, again, item(late["ol03"]), lines(took["id"])))
+
+    keep = answer("ol14", late["ol04"], 0)
+    a = mark(CM, keep)
+    check("17d a crew manager keeping the stored mark over his own late mark: no reason, nothing moved, the item "
+          "settled, no line",
+          not a["refused"] and man("d-faiz")["mark"] == "duty" and item(late["ol04"])["settled"] == keep["id"]
+          and lines(keep["id"]) == [], (a, item(late["ol04"])))
+
+    other = answer("ol15", late["ol05"], 1, "off")
+    a = mark(SUP, other)
+    check("17e a supervisor taking the crew manager's late mark: no reason, and the line it wrote before",
+          not a["refused"] and man("d-arun")["mark"] == "off" and lines(other["id"]) == [{"mark": ["duty", "off"]}],
+          (a, lines(other["id"])))
+
+    mine = answer("ol16", late["ol06"], 1, "absent")
+    a = mark(OWNER, mine)
+    check("17f the owner taking his own late mark: no reason",
+          not a["refused"] and man("d-deep")["mark"] == "absent"
+          and lines(mine["id"]) == [{"mark": ["duty", "absent"]}],
+          (a, lines(mine["id"])))
+
+    off_list = entry("ol07", "d-bala", "duty", busId="b9", seat="d1", madeAt=END - MIN)
+    mark(SUP, off_list)
+    was = man("d-bala")
+    a = mark(SUP, answer("ol17", off_list, 1, "duty", busId="b9", seat="d1", reason="he drove the spare"))
+    check("17g his own late On duty on a bus not on the list, with a reason, meets the change's bus check",
+          why(a) == ["that bus was not on the night's list or let go at its gate"] and man("d-bala") == was, (a, was))
+
+
 SCENES = {1: roles, 2: refusals, 3: replay, 4: scope, 5: stamps, 6: before_write, 7: lazy, 8: ended, 9: two_marks,
-          10: close, 11: month, 12: log, 13: late_tick, 14: held_to_released, 15: revs, 16: nobody_on_a_bus}
+          10: close, 11: month, 12: log, 13: late_tick, 14: held_to_released, 15: revs, 16: nobody_on_a_bus,
+          17: own_late}
 
 
 def run(numbers):

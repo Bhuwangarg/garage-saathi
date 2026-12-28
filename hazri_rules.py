@@ -41,6 +41,7 @@ REFUSALS = {
     "closed": "this month is closed; only the owner can change it",
     "bus": "that bus was not on the night's list or let go at its gate",
     "reason": "a change to a night that has ended needs a reason",
+    "own_late": "taking a late mark you made yourself needs a reason",
 }
 
 # Its own copy of v2_perms.HAZRI_ROLES for the guard's first line; push has already refused the others.
@@ -519,6 +520,22 @@ def _fits(data, stored, now, entries):
                for f in answer["effects"])
 
 
+def _own_late(data, actor, entries):
+    """§5 #15a: whether this answer takes (answer 1) a `late:` mark that a supervisor or crew manager made himself.
+
+    Without a reason that would be his own word approved by himself: a mark made after the end with an earlier
+    `madeAt`, then taken, moves a stored mark on one person's say-so. Another's late mark is a second pair of eyes, and
+    keeping the stored mark (answer 0) moves nothing. The owner is not held: the change log is his own. A late entry
+    with no `by` (the guard stamps one on every entry, so only a hand edit lacks it) cannot be shown to be another's,
+    and counts as his own."""
+    item = data.get("item")
+    if actor.get("role") == "owner" or data.get("answer") != 1 or not item.startswith("late:"):
+        return False
+    late = next((e for e in entries if e.get("id") == item[5:]), None) or {}
+    by = late.get("by")
+    return not isinstance(by, str) or not by or by == actor["id"]
+
+
 def guard_entry(rid, data, actor, old, read, now):
     """One pushed `hz-` entry: a refusal, or None with `data` corrected in place.
 
@@ -599,7 +616,8 @@ def guard_entry(rid, data, actor, old, read, now):
     if item is not None and stored:
         entries = read("entries", night) or []
         if _fits(data, stored, settle(stored, entries, closed, now), entries):
-            return None
+            # refused, and not left to #16: a made-up madeAt before the end must not turn it into another late mark
+            return REFUSALS["own_late"] if _own_late(data, actor, entries) else None
     # made in time and only slow to arrive: kept, and changes nothing until somebody takes it
     if made < end:
         data["late"] = True

@@ -339,13 +339,62 @@ eq("before the night is stored, the same mark is an ordinary one",
 first = taken("the first phone", entry(NEXT, id="hz-%s-one1" % N, item="over:c-arun", answer=0), **LATE)
 taken("the second phone, the item already settled", entry(NEXT, item="over:c-arun", answer=0), entries=[first], **LATE)
 
+# A late mark taken by the man who made it (contract 5 #15a, the owner's decision of 28 Dec 2026). Without a reason
+# his own word would be approved by himself: a mark made after the end with an earlier madeAt, then taken.
+OWN = "taking a late mark you made yourself needs a reason"
+CM = {"id": "u-cm", "role": "crewmanager", "name": "Test Crew Manager"}
+
+
+def late_mark(eid, by, **kw):
+    """A mark made before the end that reached the server after it, as the guard stored it, `by` its maker."""
+    e = dict({"id": "hz-%s-%s" % (N, eid), "night": N, "crewId": "c-arun", "mark": "absent", "over": [],
+              "madeAt": END - 60000, "receivedAt": NEXT - 60000, "late": True, "by": by}, **kw)
+    return {k: v for k, v in e.items() if v is not None}
+
+
+def take(e, answer=1, **kw):
+    """What the page writes for e's late: item: answer 1, its effect; answer 0 ("Leave it as stored"), mark null."""
+    said = {"mark": None} if answer == 0 else {k: e.get(k) for k in ("mark", "busId", "seat")}
+    return entry(NEXT, **dict(said, crewId=e["crewId"], item="late:" + e["id"], answer=answer, **kw))
+
+
+by_sup, by_cm, by_owner = late_mark("lsup", "u-sup"), late_mark("lcm1", "u-cm"), late_mark("lown", "u-own")
+for who, e in ((SUP, by_sup), (CM, by_cm)):
+    role = who["role"]
+    refused("a %s takes his own late mark with no reason" % role, OWN, take(e), actor=who, entries=[e], **LATE)
+    made = taken("a %s takes his own late mark with a reason" % role, take(e, reason="saw him at the gate"),
+                 actor=who, entries=[e], **LATE)
+    eq("it is a change, not late: the %s's" % role, (made.get("late"), made.get("reason")),
+       (None, "saw him at the gate"))
+    taken("a %s keeps the stored mark over his own late mark, no reason" % role, take(e, 0), actor=who, entries=[e],
+          **LATE)
+    taken("a %s keeps it by writing the stored mark, as the item's answer 0 says, no reason" % role,
+          take(e, 0, mark="off"), actor=who, entries=[e], **LATE)
+taken("a supervisor takes the crew manager's late mark with no reason", take(by_cm), actor=SUP, entries=[by_cm], **LATE)
+taken("a crew manager takes the supervisor's late mark with no reason", take(by_sup), actor=CM, entries=[by_sup],
+      **LATE)
+taken("the owner takes his own late mark with no reason", take(by_owner), actor=OWNER, entries=[by_owner], **LATE)
+nobody = late_mark("lnob", None)
+refused("a late mark with no by cannot be shown to be another's, and counts as his own", OWN, take(nobody),
+        entries=[nobody], **LATE)
+taken("...and the owner takes that one with no reason", take(nobody), actor=OWNER, entries=[nobody], **LATE)
+refused("his own take made out to be from before the end is refused, not stored as another late mark", OWN,
+        dict(take(by_sup), madeAt=EVE), entries=[by_sup], **LATE)
+on_held = late_mark("lb3s", "u-sup", mark="duty", busId="b3", seat="d1")
+refused("his own late On duty on a bus held at its gate, with a reason, meets the change's bus check", BUS,
+        take(on_held, reason="r"), entries=[on_held], **LATE)
+gone_by = late_mark("lacl", "u-sup", late=None, afterClose=True)
+refused("in a closed month his own take of an afterClose mark is the close's to refuse, as before",
+        "this month is closed; only the owner can change it", take(gone_by), entries=[gone_by], closed=CLOSED, **LATE)
+taken("...and the owner takes it with no reason", take(gone_by), actor=OWNER, entries=[gone_by], closed=CLOSED, **LATE)
+
 got = {v for v in R.REFUSALS.values()}
 eq("§5 has these sentences and no others", sorted(got), sorted([
     "role may not write this store", "the server writes the stored night and the month",
     IMMUTABLE, "a hazri mark needs an id hz-<night>-<id>", "a hazri mark needs a night", "the hazri began on %s",
     "a hazri mark is for no more than 60 nights ahead", SHAPE, PERSON,
     "a night that has ended takes one of the four marks", "he was not on the hazri that night",
-    "this month is closed; only the owner can change it", BUS, REASON]))
+    "this month is closed; only the owner can change it", BUS, REASON, OWN]))
 
 # ---- 6. the send window ----
 eq("history_days", [R.history_days(v) for v in (None, "", "x", "10", "62", "365")], [70, 70, 70, 62, 62, 365])
@@ -362,9 +411,17 @@ check("the sweep is at least 500 ids", len(ids) >= 500, len(ids))
 
 # What contract 5 #15 says of Off through "which ran": for a round after _left_unticked it still said anybody on the roster.
 with open(os.path.join(HERE, "docs", "v2", "plan", "crew-hazri-contract.md"), encoding="utf-8") as f:
-    row15 = next((ln for ln in f.read().split("\n## 5. ")[1].split("\n## 6. ")[0].splitlines() if ln.startswith("| 15 |")), "")
+    section5 = f.read().split("\n## 5. ")[1].split("\n## 6. ")[0]
+row15 = next((ln for ln in section5.splitlines() if ln.startswith("| 15 |")), "")
 check("contract 5 #15: Off through choose buses fits only a bus the latest answer left unticked",
       "left unticked" in row15 and "`mark: \"off\"` with a person on the roster" not in row15, row15)
+# "Contract §5, word for word" (REFUSALS): a phone shows these to the person, so a new one is in the contract too.
+for k, v in sorted(R.REFUSALS.items()):
+    said = v % "<first night>" if k == "first" else v
+    check("contract 5 has this refusal word for word: " + k, "`%s`" % said in section5, said)
+row15a = next((ln for ln in section5.splitlines() if ln.startswith("| 15a |")), "")
+check("contract 5 #15a: taking one's own late mark needs a reason, judged by the entry's by",
+      "`late:`" in row15a and "`by`" in row15a and "`%s`" % OWN in row15a, row15a)
 for now in (R.night_start("2026-03-01") - 1, R.night_start("2026-03-01"), EVE, R.night_end("2026-12-31") + 5):
     for days in (62, 70, 200):
         frag, params = R.kept_sql(now, days)
