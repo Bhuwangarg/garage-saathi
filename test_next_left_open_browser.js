@@ -10,7 +10,7 @@
  *   O3  out of sight two minutes are enough. A phone stops the clock of a page in its pocket: that one moves as it comes back
  *       into sight, in front of somebody, so only after an hour, and it stays when a finger was quicker
  *   O4  something is typed, in a sheet, under another one or in the desk's pane: it stays, for as long as it takes, and the
- *       browser asks nobody "Leave site?"
+ *       browser asks nobody "Leave site?". Let go, it moves, and stands at the list of Fleet that was chosen, as at a tab
  *   O5  a sheet nobody typed in, a row chosen at the desk, a search: an hour
  *   O6  a tapped alert brings it back into sight: it stays for what was tapped
  *   O7  it stays when the answer comes late or not at all, when a page loaded again would ask for the PIN, and when it has
@@ -200,12 +200,13 @@ K.run(() => launch({}), async ({ browser, dir, check, server }) => {
         await later(p, 5 * HOUR);
         await stays(p, 'O4 typed in the desk\'s pane, five hours: the page stays');
         check('O4 ...and the browser asked nobody whether to leave', p.dialogs.length === 0, p.dialogs);
-        await p.click('.dk-side [data-act="dkGo"][data-args="inbox"]');
+        await p.click('.dk-side [data-act="dkGo"][data-args="fuel"]');
         await p.click('.k-dialog .k-dlg-ok');
         await until(() => p.evaluate(() => !document.querySelector('.dk-d, .k-dialog')), 5000);
         await later(p, 11 * MIN);
-        const now = await moves(p, 'O4 ...let go, it runs the new version', 'C', 'u-owner');
-        check('O4 ...at the place that was chosen last', !!now && now.at === 'inbox', now);
+        await moves(p, 'O4 ...let go, it runs the new version', 'C', 'u-owner');
+        const at = await p.evaluate(() => Array.from(document.querySelectorAll('.dk-side [aria-current]')).map((el) => el.dataset.args).join());
+        check('O4 ...at the place that was chosen last', at === 'fuel', at);
         check('O4 ...and nobody was asked then either', p.dialogs.length === 0, p.dialogs);
       });
     }
@@ -232,7 +233,13 @@ K.run(() => launch({}), async ({ browser, dir, check, server }) => {
         await p.click('.dk-list .k-row'); await p.waitForSelector('.dk-d');
         await held(p, 'a bus chosen at the desk', 1);
       });
-      await left(K.PHONE, sup, async (p) => { await tab(p, 'fleet'); await p.type('#screen .k-search-in', 'RJ'); await held(p, 'something searched for', 0); });
+      await left(K.PHONE, sup, async (p) => {
+        await tab(p, 'fleet'); await p.click('[data-control="fleet-segments"] [data-args="people"]');
+        await p.type('#screen .k-search-in', 'RJ');
+        await held(p, 'something searched for', 0);
+        const at = await p.evaluate(() => document.querySelector('[data-control="fleet-segments"] [aria-selected="true"]').dataset.args);
+        check('O5 ...at the list of Fleet that was chosen', at === 'people', at);
+      });
     }
 
     /* ---- O6 */

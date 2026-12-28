@@ -396,8 +396,8 @@ var Session = (function (root) {
   /* The office PC's page stands open for days, and a new build came with the next open and with nothing else: it ran the
      code of 24 Dec 2026 until the 27th, through eight releases. So a page that is left alone asks which build is newest,
      once each ASK_MS at most, and loads itself again when that is not its own. The worker answers (next/sw.js), with a
-     build it has whole, so the page comes from this device, and the same person is back at the same tab. The answer is
-     always a fresh one: a page that may move asks first.
+     build it has whole, so the page comes from this device, and the same person is back at the same tab, or the same place
+     of the desk. The answer is always a fresh one: a page that may move asks first.
      LEFT ALONE: nobody has touched it for REST_MS. Out of sight AWAY_MS will do, for nobody sees it draw itself again.
      LONG_MS with something open, or a search in its box, for that is gone afterwards; a phone's camera, too, puts the page
      out of sight of the sheet that waits for the photo. LONG_MS also as it comes back into sight, for somebody is
@@ -405,7 +405,7 @@ var Session = (function (root) {
      something typed that is unsaved, nor for somebody let in by the PIN this phone keeps: they have no session, and would
      be asked for it again. */
   var LOOK_MS = 60000, ASK_MS = 1800000, REST_MS = 600000, AWAY_MS = 120000, LONG_MS = 3600000, BACK_MS = 3000;
-  var MOVED = 'nextMoved';        // sessionStorage: what this tab loaded itself again for { to: the build, at, who, route }
+  var MOVED = 'nextMoved';        // sessionStorage: what this tab loaded itself again for { to: the build, at, who, route, seg: the list of Fleet }
   var touchedAt = Date.now(), askedAt = 0;
   var away = 0;                   // for BACK_MS after it came back into sight: how long it had been left alone by then
   function touched() { touchedAt = Date.now(); away = 0; }
@@ -432,8 +432,9 @@ var Session = (function (root) {
   /* Not twice for one build: what brought the old page back would do so again, and it must not go round. */
   function moveTo(build) {
     if (build === root.document.documentElement.getAttribute('data-build') || build === moved().to || !leftAlone()) return;
+    var F = pick('NextFleet');
     try {
-      root.sessionStorage.setItem(MOVED, JSON.stringify({ to: build, at: Date.now(), who: S.user && S.user.id, route: S.route }));
+      root.sessionStorage.setItem(MOVED, JSON.stringify({ to: build, at: Date.now(), who: S.user && S.user.id, route: S.route, seg: F && F._state.seg }));
     } catch (e) { return; }
     root.location.reload();
   }
@@ -509,8 +510,11 @@ var Session = (function (root) {
       }
       var ch = cache();
       var scoping = (ch && ch.scopeTo && S.user.id) ? ch.scopeTo(S.user.id) : null;
-      var was = moved();
-      if (!user && was.who === S.user.id && Date.now() - was.at < LOOK_MS) S.route = was.route;      // it loaded itself again just now: where it was
+      var was = moved(), F = pick('NextFleet');
+      if (!user && was.who === S.user.id && Date.now() - was.at < LOOK_MS) {      // it loaded itself again just now: where it was
+        S.route = was.route;
+        if (F) F.show({ seg: was.seg });
+      }
       hooks.draw({ route: true, entered: !!(user && user.id) });     // first paint: the frame, from the session alone
       wireSync();
       return Promise.resolve(scoping).then(function (out) {
