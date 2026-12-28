@@ -9588,7 +9588,7 @@ function viewAssignments() {
   body += crew.length ? crew.map((d) => {
     const bus = byId(buses, d.busId);
     return `<div class="li" data-act="assignBus" data-driver="${esc(d.id)}" style="cursor:pointer"><div class="ava">${CREW_ROLE_META[role][0]}</div>
-      <div class="main"><div class="t">${esc(d.name)}</div><div class="s">${bus ? esc(bus.regNo) + (role === 'driver' && driverSlotOf(d) === 2 ? ' · ' + t('asDriverN') + ' 2' : '') + ' · ' + esc(bus.company || '') : t('asNoBus')}${esc(crewRatingTag(d.id))}</div></div>
+      <div class="main"><div class="t">${esc(d.name)}</div><div class="s">${bus ? esc(bus.regNo) + (role === 'driver' && driverSlotOf(d) === 2 ? ' · ' + t('asDriverN') + ' 2' : '') + ' · ' + esc(bus.company || '') : t('asNoBus')}${crewRatingTag(d.id)}</div></div>
       <span class="badge ${bus ? 'b-green' : 'b-amber'}">${bus ? t('asAssigned') : t('asUnassigned')}</span></div>`;
   }).join('') : `<div class="empty">${t('asNobodyYet')}</div>`;
   body += `</div>`;
@@ -10665,10 +10665,13 @@ function openMyReview(id) {
     ${(r.tags || []).length ? `<div class="row" style="gap:6px;flex-wrap:wrap">${r.tags.map((x) => `<span class="badge b-low">${esc(x)}</span>`).join('')}</div>` : ''}`);
 }
 // " · ★3.8 (12)" beside a name wherever crew are listed or picked; '' when nothing is traced.
-function crewRatingTag(id) {
+// It returns HTML (the star is an SVG icon): put it beside esc(...), never inside it, or
+// the icon's markup is printed as text. plain=true gives a text-only form for an <option>.
+function crewRatingTag(id, plain) {
   if (!can(S.user.role, 'crewReviews')) return '';
   const o = driverOverall(id);
-  return o.n ? ` · ${icon('star')}${o.avg.toFixed(1)} (${o.n})` : '';
+  if (!o.n) return '';
+  return plain ? ` · ${o.avg.toFixed(1)}/5 (${o.n})` : ` · <span style="white-space:nowrap">${icon('star', { size: 14 })}${o.avg.toFixed(1)} (${o.n})</span>`;
 }
 let _dpRvWin = 30, _dpRvMore = false;   // driver page review window: 30, 90, or 0 = everything collected
 function rvCrewCard(crewId) {
@@ -11424,7 +11427,7 @@ function crewLi(d) {
     <div class="main"><div class="t">${esc(d.name)}</div>
       <div class="crewmeta"><span class="rolepill">${meta[0]} ${esc(crewRoleLabel(role))}</span>${
         bus ? `<span class="buschip">${icon('bus')} ${esc(bus)}</span>` : ''}</div>
-      <div class="s">${esc([d.phone || t('cbNoPhone'), crewLicenceNo(d)].filter(Boolean).join(' · ') + crewRatingTag(d.id))}</div></div>
+      <div class="s">${esc([d.phone || t('cbNoPhone'), crewLicenceNo(d)].filter(Boolean).join(' · '))}${crewRatingTag(d.id)}</div></div>
     ${badge}</div>`;
 }
 
@@ -12100,7 +12103,7 @@ function sheetAssignDriverToBus(busId, role, slot) {
   const cur = seat === 'conductor' ? conductorOfBus(busId) : driverSeatsOf(busId)[n - 1];
   const title = seat === 'conductor' ? t('asAssignConductor') : `${t('asAssignDriver')} · ${t('asSeat')} ${n}`;
   openSheet(title, `<label class="field"><span class="lbl">${esc(crewRoleLabel(seat))} — ${t('asForThisBus')}</span>
-    <select id="f-adrv"><option value="">${esc(t('asNone'))}</option>${ds.map((d) => `<option value="${d.id}" ${cur && cur.id === d.id ? 'selected' : ''}>${esc(d.name + crewRatingTag(d.id))}</option>`).join('')}</select></label>
+    <select id="f-adrv"><option value="">${esc(t('asNone'))}</option>${ds.map((d) => `<option value="${d.id}" ${cur && cur.id === d.id ? 'selected' : ''}>${esc(d.name + crewRatingTag(d.id, true))}</option>`).join('')}</select></label>
     <button class="btn primary" data-act="saveAssignDriver" data-bus="${esc(busId)}" data-role="${esc(seat)}" data-slot="${seat === 'driver' ? n : ''}">${t('save')}</button>`);
 }
 async function saveAssignDriver(busId, role, slot) {
