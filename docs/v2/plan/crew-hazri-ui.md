@@ -187,6 +187,7 @@ The rules behind these are UX §3.1 and §10, and they are stage 3's. This list 
 - `markOf(cache, crewId, date)` gives `'duty' | 'off' | 'leave' | 'absent' | null`, made by hand only (T4).
 - `onHazri(rec)`: false for a record linked to a garage login (F2).
 - `askWhy(h, o)` gives a Promise of `'absent' | 'leave' | 'move' | null` (§10).
+- `ownLate(ctx, item, i)`: true when answer `i` takes a late mark this user made himself, so a reason is asked (§5.2).
 - `write(ctx, o)` writes one mark and resolves at `early` (the local write). `markSeated(ctx, crewId, busId, seat)`
   is used by T5.
 
@@ -371,6 +372,15 @@ Rules for the words:
 Focus then moves to the next card's first answer. With none left, the "To settle" head is removed and focus goes to the
 search field.
 
+**His own late mark** (decided 28 Dec; contract §5 #15a). For a supervisor or the crew manager, a late item whose
+entry's `by` is his own login id, or that has none (`NextHazri.ownLate`), carries one more line under "Counted for
+now": "Your own late mark: give a reason to take it." (`hzOwnLate`). Its second answer writes nothing on the tap. On the
+night it opens his person's night (`hazriPerson`, `args.take` the item's id); there, or when tapped there, the late
+mark, bus and seat are chosen, the reason box of §6.1 point 6 is drawn with the cursor in it, and "Save the change"
+writes the take with the reason (`item`, `answer: 1`). Closing the sheet without saving, or tapping the stored mark's
+answer, writes no take. The stored mark's answer, another's late mark and the owner are as every answer. A refusal from
+the server is listed as every refused hazri entry is.
+
 ### 5.3 A person's row
 `Kit.row({ act: 'hzPerson', args: crewId, avatar: { id, name, src: faceOf(d) }, title: name, sub: { html }, chevron: true })`.
 The sub is `<span class="hz-l sh-wrap">…</span>`, so it wraps instead of being cut (the house's 360px rule). Rows are
@@ -520,7 +530,8 @@ Title: his name. Sub: "Night of Friday, 26 December" (`hzNightOf`). Large detent
 
 **Save the change** (ended nights): it writes the mark with the reason and draws the sheet again with the new mark and
 history. The button reads "Saving" (`shSaving`) while it is disabled. The toast is "Ramesh Kumar: On duty"; with no
-signal, `shSavedPhone`. Answering an item never asks a reason (UX §3.6).
+signal, `shSavedPhone`. Answering an item asks no reason (UX §3.6), but for taking one's own late mark
+(§5.2).
 
 **Typing makes the sheet dirty**, so closing it with a reason typed and not saved asks first, in the kit's own words.
 A search box never does (`typed(ev)`).
@@ -1181,6 +1192,7 @@ All are in `hazri.js` with the prefix `hz`. Times and dates are filled in; `06:0
 | hzAThey | {0}: On duty | {0}: ड्यूटी पर |
 | hzATheyOff | {0}: Off | {0}: खाली |
 | hzAndMore | and {0} more | और {0} |
+| hzOwnLate | Your own late mark: give a reason to take it. | यह आपकी अपनी लगाई हाज़िरी है: इसे लेने के लिए वजह लिखें। |
 | hzAStored | Stored at {t} | सुबह {t} बजे दर्ज |
 | hzMade | {0} · {1} | {0} · {1} |
 | hzMadeReached | {0} · made {1} · reached {2} | {0} · {1} बजे लगाई · {2} बजे पहुंची |

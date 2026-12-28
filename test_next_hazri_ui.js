@@ -29,7 +29,7 @@ const test = (name, fn) => tests.push({ name, fn });
 const at = (d, h, m) => Date.parse('2026-12-' + d + 'T' + h + ':' + m + ':00+05:30');
 const online = (v) => Object.defineProperty(global, 'navigator', { value: { onLine: v }, configurable: true, writable: true });
 
-const IDS = ('hzTitle hzNightOf hzFirstNight hzClosedOther hzOffline hzWaitArrive hzNotOnPhone hzBegan hzThisNight hzToSettle hzNToSettle hzOneToSettle hzDuty hzOff hzLeave hzAbsent hzAll hzSearch hzMonthBefore hzMonthAfter hzThisMonth hzOpen hzClosedBy hzUntilShort hzShared hzNoNumber hzCounted hzCountedNotRun hzCountedRan hzWSeated hzAtGate hzWTwo hzWOver hzDriverLc hzConductorLc hzExtraDriver hzExtraConductor hzWEmpty hzWHeld hzWOffList hzWTwoMarks hzWLate hzWUnset hzAOnBus hzAGateAt hzADidNotRun hzAChooseWho hzAWentLater hzADidNotGo hzARan hzAAllRan hzAChooseRan hzAThey hzATheyOff hzAndMore hzAStored hzMade hzMadeReached hzSettled hzRanTitle hzTheList hzQ hzQSub hzQGoes hzQAbsent hzQAbsentS hzQLeave hzQLeaveS hzQMove hzQMoveS hzWEmptyNow hzCountedWillNot hzAWillNotRun hzWUnsetOne hzAAllRanOne hzWSeatedNow').split(' ');
+const IDS = ('hzTitle hzNightOf hzFirstNight hzClosedOther hzOffline hzWaitArrive hzNotOnPhone hzBegan hzThisNight hzToSettle hzNToSettle hzOneToSettle hzDuty hzOff hzLeave hzAbsent hzAll hzSearch hzMonthBefore hzMonthAfter hzThisMonth hzOpen hzClosedBy hzUntilShort hzShared hzNoNumber hzCounted hzCountedNotRun hzCountedRan hzWSeated hzAtGate hzWTwo hzWOver hzDriverLc hzConductorLc hzExtraDriver hzExtraConductor hzWEmpty hzWHeld hzWOffList hzWTwoMarks hzWLate hzWUnset hzAOnBus hzAGateAt hzADidNotRun hzAChooseWho hzAWentLater hzADidNotGo hzARan hzAAllRan hzAChooseRan hzAThey hzATheyOff hzAndMore hzAStored hzMade hzMadeReached hzSettled hzRanTitle hzTheList hzQ hzQSub hzQGoes hzQAbsent hzQAbsentS hzQLeave hzQLeaveS hzQMove hzQMoveS hzWEmptyNow hzCountedWillNot hzAWillNotRun hzWUnsetOne hzAAllRanOne hzWSeatedNow hzOwnLate').split(' ');
 
 /* ================================================================= C1: the stylesheet */
 
@@ -147,8 +147,8 @@ test('the hazri docs and sheets, and the crew form, show no phone number but an 
 
 /* ================================================================= C3 and W1: the words */
 
-test('C3: the 76 ids, each with English and Hindi, no emoji or symbol and no exclamation mark', () => {
-  assert.strictEqual(IDS.length, 76);
+test('C3: the 77 ids, each with English and Hindi, no emoji or symbol and no exclamation mark', () => {
+  assert.strictEqual(IDS.length, 77);
   assert.deepStrictEqual(Object.keys(U.WORDS).sort(), IDS.slice().sort());
   const all = W.all();
   IDS.forEach((id) => {
@@ -332,6 +332,16 @@ test('itemCard seated: the board of a night still running is the board now, not 
 test('itemCard unset at one bus: "1 bus had", "Yes, it ran"', () => {
   const h = U.itemCard(itemOf('unset', { title: '', crewId: null, busId: null, facts: { n: 1 }, answers: [{ ran: true }, { opens: 'hazriRan' }] }), {});
   assert(h.indexOf('1 bus had crew on the board.') > 0 && h.indexOf('>Yes, it ran<') > 0 && h.indexOf('1 buses') < 0 && h.indexOf('all 1') < 0, h);
+});
+
+test('itemCard: a late mark of one\'s own says a reason is needed to take it; another\'s does not', () => {
+  const late = itemOf('late', CASES[8][1]);
+  const own = U.itemCard(late, { own: true });
+  assert(own.indexOf('<p class="hz-item-w">Your own late mark: give a reason to take it.</p><div class="hz-ans">') > 0, own);
+  assert.strictEqual(U.itemCard(late, { own: false }).indexOf('Your own late mark'), -1);
+  assert.strictEqual(U.itemCard(late, {}).indexOf('Your own late mark'), -1);
+  W.setLang('hi');
+  try { assert(U.itemCard(late, { own: true }).indexOf('इसे लेने के लिए वजह लिखें।') > 0); } finally { W.setLang('en'); }
 });
 
 test('itemCard: closed as a plain yes takes the month from the late mark\'s id, and always disables', () => {

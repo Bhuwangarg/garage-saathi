@@ -76,7 +76,9 @@ var NextHazriPerson = (function (root) {
   function sheet(args, ctx) {
     var crewId = String(args.crewId), date = args.date || H().nightOf(ctx.now());
     var H0 = null, st = { chosen: null, reason: '', busy: false, saving: false, fading: false, picking: false,
-      other: false, otherValue: '', fetching: false, fetched: false, loading: false, failed: false };
+      other: false, otherValue: '', fetching: false, fetched: false, loading: false, failed: false,
+      /* take: a late mark of his own being taken, so a reason is asked first; args.take is the night sheet's tap */
+      take: args.take || null, asked: false };
 
     function own() { return ctx.rows('drivers').filter(function (d) { return String(d.id) === crewId; })[0] || null; }
 
@@ -111,10 +113,12 @@ var NextHazriPerson = (function (root) {
       if (!rec) return { night: night, html: K().empty({ icon: 'person', title: tt('n4FlLoadError') }) };
       if (!p) return { night: night, html: '<div class="hz-now"><p class="hz-now-s">' + esc(tt('hzNotOnNight', [rec.name || crewId])) + '</p></div>' };
       var reasoned = night.ended || !!night.closed;
+      var mine = function (id) { return night.items.filter(function (i) { return i.id === id && String(i.crewId) === crewId; })[0]; };
       return { night: night, p: p, rec: rec, reasoned: reasoned,
         locked: !!night.closed && !ctx.can('hazriClose'),
         wait: night.wait || !!(ctx.arriving && ctx.arriving(draw)),
-        item: p.item ? night.items.filter(function (i) { return i.id === p.item; })[0] || null : null };
+        /* the one being taken is the card drawn, though another of his waits too */
+        item: (st.take && mine(st.take)) || (p.item ? night.items.filter(function (i) { return i.id === p.item; })[0] || null : null) };
     }
     function fetched() { st.fetching = false; st.fetched = true; draw(); }
 
@@ -238,7 +242,7 @@ var NextHazriPerson = (function (root) {
     function body(m) {
       var inner = m.html !== undefined ? m.html
         : markCard(m) + lateCards(m) +
-          (m.item ? U().itemCard(m.item, { wait: m.wait, closed: m.locked ? H().monthOf(date) : false }) : '') +
+          (m.item ? U().itemCard(m.item, { wait: m.wait, closed: m.locked ? H().monthOf(date) : false, own: H().ownLate(ctx, m.item, 1) }) : '') +
           pictures(m) + marks(m) + leaveUntil(m) + reason(m) + putSeat(m) + call(m) + history();
       var note = ctx.can('hazri') ? U().note(ctx, draw) : '';
       return '<div data-control="hazri-person">' + note + inner + '</div>';
@@ -292,8 +296,22 @@ var NextHazriPerson = (function (root) {
       var m = model();
       var title = H0.el.querySelector('.k-sheet-title');
       if (title && title.textContent !== titleOf()) title.textContent = titleOf();
+      var ask = chooseOwn(m);
       paint(body(m));
       setFooter(footer(m));
+      var box = ask && H0.el.querySelector('.hz-reason');
+      if (box) { box.scrollIntoView({ block: 'center' }); box.focus({ preventScroll: true }); }
+    }
+
+    /* His own late mark, to be taken (NextHazri.ownLate): its mark, bus and seat are chosen once, and Save writes the
+       take with the reason, as the owner's "Take it" is written. Closed without Save, nothing was written. */
+    function chooseOwn(m) {
+      if (!st.take || st.asked || !m.item || m.item.id !== st.take || m.locked || m.wait) return false;
+      st.asked = true;
+      if (!H().ownLate(ctx, m.item, 1)) return false;
+      var a = m.item.answers[1];
+      st.chosen = { mark: a.mark, busId: a.busId || null, seat: a.seat || null, item: m.item.id };
+      return true;
     }
 
     /* ----- what a tap does ----------------------------------------------------------------------------------- */
@@ -397,6 +415,12 @@ var NextHazriPerson = (function (root) {
       if (st.fading || !item || item.id !== btn.args.slice(0, at)) return;
       var a = item.answers[i];
       if (a.opens) { ctx.open(a.opens, { date: date, busId: item.busId, itemId: item.id }, btn); return; }
+      if (H().ownLate(ctx, item, i)) {
+        if (!st.busy && !m.locked && !m.wait) { st.take = item.id; st.asked = false; draw(); }
+        return;
+      }
+      /* answered the other way: the take that was waiting for its reason is let go */
+      if (st.chosen && st.chosen.item === item.id) { st.take = null; st.chosen = null; st.reason = ''; H0.dirty(false); }
       var word = a.mark ? U().markWord(a.mark) : a.ran ? tt('hzARan') : tt('hzADidNotRun');
       fade(btn.closest('.hz-item'), function () { return H().answer(ctx, item, i); }, tt('hzSettled', [item.title, word]));
     }

@@ -717,7 +717,9 @@ var NextHazri = (function (root) {
       madeBy(a[1], other);
     } else if (it.kind === 'late') {
       a[0].stored = true;
-      madeBy(a[1], entry(ref.entryId));
+      var lateOne = entry(ref.entryId);
+      madeBy(a[1], lateOne);
+      out.by = lateOne.by || null;          // the login the server stamped on it (ownLate)
     }
     out.answers = a;
     return out;
@@ -1082,7 +1084,7 @@ var NextHazri = (function (root) {
   }
 
   /* o.via says where it was made (UX §7 counts it): the person's night unless the caller says otherwise. With o.item
-     it is the owner's "Take it" on a late mark, the one item answered with a reason. */
+     it is a "Take it" on a late mark written with a reason: the owner's, or a person's own (ownLate). */
   function write(ctx, o) {
     return put(ctx, { crewId: o.crewId, date: o.date, mark: o.mark, busId: o.busId, seat: o.seat, reason: o.reason,
       item: o.item, answer: 1, via: o.via || 'night' });
@@ -1100,6 +1102,13 @@ var NextHazri = (function (root) {
       list.push({ crewId: crewId, date: d, mark: 'clear', via: 'leave' });
     }
     return putAll(ctx, list);
+  }
+
+  /* Contract §5 #15a: a supervisor or the crew manager who takes (answer 1) a late mark he made himself, or one that
+     names no maker, gives a reason, so the sheets ask for it and write() the take. The owner is not held to it. */
+  function ownLate(ctx, item, i) {
+    if (!item || item.kind !== 'late' || i !== 1 || ctx.role === 'owner') return false;
+    return !item.by || (!!ctx.user && String(item.by) === String(ctx.user.id));
   }
 
   function answer(ctx, item, i, extra) {
@@ -1195,7 +1204,7 @@ var NextHazri = (function (root) {
     onHazri: onHazri, propose: proposeNight, night: night, month: month, personMonth: personMonth, open: open,
     markOf: markOf, history: history, busChoices: busChoices, freeOn: freeOn, ranCandidates: ranCandidates, ownNumber: ownNumber,
     write: write, writeLeave: writeLeave, answer: answer, setRan: setRan, markSeated: markSeated, close: close,
-    leaveAsStored: leaveAsStored, fetchMonth: fetchMonth
+    leaveAsStored: leaveAsStored, ownLate: ownLate, fetchMonth: fetchMonth
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;

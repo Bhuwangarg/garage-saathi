@@ -244,6 +244,21 @@ test('a differing mark that arrives after the end is a `late` item and changes n
   same(H.night(fleet({ hazri: [stored(base, D), agrees] }), D, MORNING).items, []);
 });
 
+test('ownLate: taking a late mark one made oneself, or one that names no maker; never the keep, never the owner', () => {
+  const base = fleet();
+  const item = (more) => H.night(fleet({ hazri: [stored(base, D), mark('s', 'absent', 23, Object.assign({ late: true, receivedAt: at(NEXT_D, 8) }, more))] }), D, MORNING).items[0];
+  const who = (role, id) => ({ role, user: { id } });
+  const mine = item({ by: 'u-me' });
+  assert.strictEqual(mine.by, 'u-me', 'the card carries the server\'s stamp');
+  assert.strictEqual(H.ownLate(who('supervisor', 'u-me'), mine, 1), true);
+  assert.strictEqual(H.ownLate(who('crewmanager', 'u-me'), mine, 1), true);
+  assert.strictEqual(H.ownLate(who('supervisor', 'u-me'), mine, 0), false, 'keeping the stored mark');
+  assert.strictEqual(H.ownLate(who('supervisor', 'u-other'), mine, 1), false, 'another\'s mark');
+  assert.strictEqual(H.ownLate(who('owner', 'u-me'), mine, 1), false, 'the owner');
+  assert.strictEqual(H.ownLate(who('supervisor', 'u-me'), item({}), 1), true, 'no by');
+  assert.strictEqual(H.ownLate(who('supervisor', 'u-me'), { kind: 'twoMarks' }, 1), false, 'another kind');
+});
+
 test('a list never set is asked first, once the night has ended and not before', () => {
   const c = fleet({ nightlist: [], hazri: [mark('s', 'absent', 19), mark('s', 'leave', 20)] });
   same(kinds(H.night(c, D, EVENING)), ['twoMarks']);

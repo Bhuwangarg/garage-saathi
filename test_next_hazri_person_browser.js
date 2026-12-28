@@ -75,6 +75,18 @@ def mark(night, crew, what, **more):
     assert not out.get("refused"), out["refused"]
 mark(tonight, "d", "absent")
 mark(last, "a", "absent")
+# late marks on yesterday (made at 23:00, arriving after the night was stored): two the supervisor's own, one not
+cm = row(IDS["cm"])
+cm = {"id": cm[0], "name": cm[1], "role": cm[2]}
+yesterday = tonight - datetime.timedelta(days=1)
+mark(yesterday, "c", "absent", madeAt=night_ms(yesterday, 23))
+mark(yesterday, "d", "absent", madeAt=night_ms(yesterday, 23))
+def mark_as(who, night, crew, what):
+    rid = "hz-%s-test-%s0000" % (night.isoformat(), crew)
+    d = {"id": rid, "night": night.isoformat(), "crewId": crew, "mark": what, "busId": None, "seat": None, "over": [], "via": "night", "madeAt": night_ms(night, 23), "updatedAt": now}
+    out = S.push([{"store": "hazri", "id": rid, "data": d, "updatedAt": now}], who)
+    assert not out.get("refused"), out["refused"]
+mark_as(cm, yesterday, "a", "absent")
 `;
 const K = kit({ prefix: 'NEXTHZP', tag: 'hzp', root: __dirname, pinUsers: ['u-owner', 'u-sup'], fixture: FIXTURE, after: AFTER });
 
@@ -303,6 +315,77 @@ check('C12: the owner changes a closed month, with a reason; the late mark can b
   await tap(p, SAVE);
   await srvEntry('the owner\'s', 'a', CLOSED, (r) => r.reason === 'he phoned in' && r.mark === 'absent' && String(r.item).indexOf('late:') === 0);
   await until(p, (s) => !document.querySelector(s + ' [data-act="hzLateTake"]'), S_, 'the late card stays');
+});
+
+check('a supervisor takes his own late mark only with a reason; cancelled writes nothing; another\'s asks none', 'u-sup', PHONE, async (t) => {
+  const p = t.p;
+  const OWN = 'Your own late mark: give a reason to take it.';
+  const takes = (crewId) => K.srvRows('hazri').filter((r) => r.night === YESTERDAY && r.crewId === crewId && r.item);
+  const TAKE = ' .hz-item .hz-a[data-args$=":1"]';
+  const typeIn = (v) => p.evaluate((a) => { const b = document.querySelector(a.s); b.value = a.v; b.dispatchEvent(new Event('input', { bubbles: true })); return true; }, { s: S_ + ' .hz-reason', v });
+  const asked = () => until(p, (s) => document.activeElement === document.querySelector(s + ' .hz-reason') && !!document.querySelector(s + ' .hz-reason'), S_, 'no reason box with the cursor in it');
+  const late = K.srvRows('hazri').filter((r) => r.night === YESTERDAY && r.late).map((r) => r.crewId).sort().join();
+  must(late === 'a,c,d', 'the fixture\'s late marks: ' + late);
+
+  /* from his night: another's card says nothing of a reason, his own does */
+  await open(p, 'a', YESTERDAY);
+  must((await text(p, S_ + ' .hz-item')).indexOf(OWN) < 0, 'another\'s mark is called his own');
+  await shut(p);
+  await open(p, 'c', YESTERDAY);
+  must((await text(p, S_ + ' .hz-item')).indexOf(OWN) >= 0, 'his own card does not say so');
+  const n = (await held(p, 'c', YESTERDAY)).n;
+  await tap(p, S_ + TAKE);
+  await asked();
+  must(await attr(p, SAVE, 'aria-disabled') === 'true', 'Save without a reason');
+  for (const lang of ['hi', 'en']) {
+    await p.evaluate((l) => { W.setLang(l); Session.redraw(); return true; }, lang);
+    await sleep(600);
+    await shot(p, 'own-late-' + lang);
+    const bad = await cut(p);
+    must(!bad.length, 'cut at 360px in ' + lang + ': ' + bad.join(' | '));
+  }
+  await typeIn('saw him leave');
+  await tap(p, S_ + ' .k-close');
+  await until(p, () => !!document.querySelector('.k-dlg-ok'), null, 'closed without asking');
+  await p.click('.k-dlg-ok');
+  await until(p, (s) => !document.querySelector(s), S_, 'the sheet stays');
+  await sleep(1500);
+  must((await held(p, 'c', YESTERDAY)).n === n && takes('c').length === 0, 'a cancelled take was written');
+
+  /* from the night: the same tap opens his night at the reason, and Save sends it */
+  await p.evaluate((d) => { App.sheet('hazriNight', { date: d }); return true; }, YESTERDAY);
+  const N = '[data-sheet="hazriNight"]';
+  const card = (c) => N + ' .hz-item[data-item^="late:hz-' + YESTERDAY + '-test-' + c + '"]';
+  await until(p, (s) => !!document.querySelector(s), card('c'), 'no card on the night');
+  await sleep(500);
+  must((await text(p, card('c'))).indexOf(OWN) >= 0 && (await text(p, card('a'))).indexOf(OWN) < 0, 'the night\'s cards');
+  await tap(p, card('c') + ' .hz-a[data-args$=":1"]');
+  await asked();
+  must((await held(p, 'c', YESTERDAY)).n === n, 'written before the reason');
+  await typeIn('saw him leave at 23:00');
+  await tap(p, SAVE);
+  const sent = await srvEntry('the take', 'c', YESTERDAY, (r) => r.item && r.reason === 'saw him leave at 23:00');
+  must(sent.answer === 1 && sent.mark === 'absent' && sent.item === 'late:hz-' + YESTERDAY + '-test-c0000' && !sent.late, 'sent ' + JSON.stringify(sent));
+  await until(p, (s) => !document.querySelector(s + ' .hz-item') && !document.querySelector(s + ' .hz-reason'), S_, 'the card or the box stays');
+  await shut(p);
+  await until(p, (s) => !document.querySelector(s), card('c'), 'the night still shows the card');
+
+  /* another's is taken at once, with no reason */
+  await tap(p, card('a') + ' .hz-a[data-args$=":1"]');
+  const other = await srvEntry('another\'s take', 'a', YESTERDAY, (r) => !!r.item);
+  must(other.answer === 1 && other.reason === undefined && !(await count(p, S_)), 'another\'s take asked: ' + JSON.stringify(other));
+  await p.evaluate(() => { Kit.sheet.close(); return true; });
+  await until(p, (s) => !document.querySelector(s), N, 'the night stays');
+
+  /* keeping the stored mark asks none, and lets go of a take that was waiting for its reason */
+  await open(p, 'd', YESTERDAY);
+  await tap(p, S_ + TAKE);
+  await asked();
+  await tap(p, S_ + ' .hz-item .hz-a[data-args$=":0"]');
+  await until(p, (s) => !document.querySelector(s + ' .hz-item') && !document.querySelector(s + ' .hz-reason') && !document.querySelector(s + ' [data-act="hzSave"]:not([aria-disabled])'), S_, 'the card or the box stays');
+  const kept = await srvEntry('the keep', 'd', YESTERDAY, (r) => !!r.item);
+  must(kept.answer === 0 && kept.reason === undefined && takes('d').length === 1, 'kept ' + JSON.stringify(kept));
+  must(!(await p.evaluate(() => window.__toasts)).some((x) => /Could not|not sent/i.test(x)), 'a toast of a failure');
 });
 
 /* ================================================================= C5 */

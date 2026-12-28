@@ -223,7 +223,7 @@ var NextHazriNight = (function (root) {
     function cardList(n) {
       var wait = !!(n.wait || (ctx.arriving && ctx.arriving(again)));
       var closed = n.closed && !ctx.can('hazriClose') ? H().monthOf(n.date) : null;
-      return n.items.map(function (it) { return { id: it.id, html: U().itemCard(it, { wait: wait, closed: closed, running: !n.ended }) }; });
+      return n.items.map(function (it) { return { id: it.id, html: U().itemCard(it, { wait: wait, closed: closed, running: !n.ended, own: H().ownLate(ctx, it, 1) }) }; });
     }
     function settleHead(count) { return '<div class="k-section"><h2 class="k-section-t">' + esc(tt('hzToSettleN', [count])) + '</h2></div>'; }
 
@@ -384,6 +384,13 @@ var NextHazriNight = (function (root) {
         var to = a.opens === 'hazriBus' ? { date: st.date, busId: item.busId, itemId: item.id } : { date: st.date, itemId: item.id };
         if (third()) to.page = true;
         ctx.open(a.opens, to, b);
+        return;
+      }
+      /* taking one's own late mark asks why, in the box of the person's night: nothing is written here */
+      if (H().ownLate(ctx, item, i)) {
+        var own = { crewId: String(item.crewId), date: st.date, take: item.id };
+        if (third()) own.page = true;
+        ctx.open('hazriPerson', own, b);
         return;
       }
       var card = b.closest('.hz-item');

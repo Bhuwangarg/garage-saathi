@@ -242,7 +242,9 @@ puts him back, as the board works today.
    there is one), and every mark made for this night with who, when and why.
 2. He picks another mark and gives a reason, a few words. 2 taps and the reason. *Writes the new mark with his name,
    the time and the reason. The stored mark it replaces stays in that night's history. The owner's change log gets a
-   line* (`next/sheets/changelog.js`, the owner's alone). Answering an item is not a change and asks no reason.
+   line* (`next/sheets/changelog.js`, the owner's alone). Answering an item is not a change and asks no reason, but for
+   one: a supervisor or the crew manager who takes a late mark he made himself gives a reason, as for a change (decided
+   28 Dec; keeping the stored mark, another's late mark and the owner need none).
 
 ### 3.7 The month (the owner at month end; the crew manager and the supervisors any time)
 

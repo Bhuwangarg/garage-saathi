@@ -55,6 +55,7 @@ var NextHazriUi = (function (root) {
     hzWOffList: { en: 'Let go at the gate at {0}. It is not on the night\'s list.', hi: '{0} बजे गेट से जाने दी गई। यह रात की सूची में नहीं है।' },
     hzWTwoMarks: { en: 'Two different marks for this night.', hi: 'इस रात के लिए दो अलग हाज़िरी लगी हैं।' },
     hzWLate: { en: 'This mark reached the server after the night ended.', hi: 'यह हाज़िरी रात खत्म होने के बाद सर्वर पर पहुंची।' },
+    hzOwnLate: { en: 'Your own late mark: give a reason to take it.', hi: 'यह आपकी अपनी लगाई हाज़िरी है: इसे लेने के लिए वजह लिखें।' },
     hzWUnset: { en: 'Nobody set the list for this night. {0} buses had crew on the board.', hi: 'इस रात की सूची किसी ने तय नहीं की। बोर्ड पर {0} बसों में स्टाफ़ था।' },
     hzWUnsetOne: { en: 'Nobody set the list for this night. 1 bus had crew on the board.', hi: 'इस रात की सूची किसी ने तय नहीं की। बोर्ड पर 1 बस में स्टाफ़ था।' },
     hzAOnBus: { en: 'On duty on {0}', hi: '{0} पर ड्यूटी पर' },
@@ -252,6 +253,7 @@ var NextHazriUi = (function (root) {
       '<div class="hz-item-h">' + lead + '<h4 class="hz-item-t">' + esc(title) + '</h4></div>' +
       '<p class="hz-item-w">' + esc(why(item, running)) + '</p>' +
       (now ? '<p class="hz-item-now">' + esc(now) + '</p>' : '') +
+      (o.own ? '<p class="hz-item-w">' + esc(tt('hzOwnLate')) + '</p>' : '') +
       '<div class="hz-ans">' + item.answers.map(function (a, i) {
         var w = answerWords(item, a, running);
         return '<button type="button" class="hz-a" data-act="hzAns" data-args="' + esc(item.id + ':' + i) + '"' +
