@@ -50,6 +50,17 @@ var W = (function () {
     return s.replace(/\{(\w+)\}/g, function (m, k) { return args[k] === undefined ? m : String(args[k]); });
   }
 
+  /* The same word in a language the caller names, whatever the app is set to: a WhatsApp message carries both, because
+     the sender's language is not the reader's, and a file for Excel is English. */
+  function tIn(l, id, args) {
+    var w = table[id];
+    if (!w) throw new Error('W.tIn: unregistered word "' + id + '"');
+    var s = (l === 'hi' && w.hi) ? w.hi : w.en;
+    if (args === undefined || args === null) return s;
+    if (typeof args !== 'object') args = [args];
+    return s.replace(/\{(\w+)\}/g, function (m, k) { return args[k] === undefined ? m : String(args[k]); });
+  }
+
   function getLang() {
     if (lang === null) lang = readLang();
     return lang;
@@ -72,7 +83,7 @@ var W = (function () {
     return o;
   }
 
-  return { register: register, t: t, lang: getLang, setLang: setLang, missing: missing, all: all };
+  return { register: register, t: t, tIn: tIn, lang: getLang, setLang: setLang, missing: missing, all: all };
 }());
 
 W.register({

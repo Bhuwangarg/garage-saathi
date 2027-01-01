@@ -117,6 +117,9 @@ ASKED = [
     ("/bus/fix", "body"),
     # 16 Dec: the owner's change log (saathi-next-changelog-ui.md). The same rows either way.
     ("/changelog?limit=50", "body"),
+    # An older month of the crew hazri (docs/v2/plan/crew-hazri-contract.md §10.2). Its body carries `serverTime`,
+    # so, as with the crew reviews, two askings are the same answer less that.
+    ("/hazri/month?ym=2026-12", "answer"),
     ("/insurance/active", "status"),
     ("/push/vapid", "body"),          # the key a browser needs for the alerts (saathi-next-follow-up-ui.md section 5)
 ]
@@ -136,7 +139,9 @@ def same(plain, own, what):
             return False
         a.pop("asOf", None)
         b.pop("asOf", None)
-        return a == b and "crew" in a
+        a.pop("serverTime", None)
+        b.pop("serverTime", None)
+        return a == b and ("crew" in a or "records" in a)
     return True
 
 

@@ -387,7 +387,7 @@ The notes group and its row are absent when the person on screen is the reader's
 Title "New person".
 1. Group: Name (field, required).
 2. Segmented `crRole`: "Driver" | "Conductor" (default Driver).
-3. Group head "Phone": Phone (`tel`, placeholder "98290 12345").
+3. Group head "Phone": Phone (`tel`, placeholder "90000 00001").
 4. Group head "Licence" (only while Driver is chosen): Licence number (`stack`, `autocap`, required for a driver),
    Licence expiry (`date`).
 5. Group head "Aadhaar": Aadhaar number (`stack`, `numeric`, `maxlength 14`, drawn as typed).

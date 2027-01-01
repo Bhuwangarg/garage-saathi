@@ -217,6 +217,10 @@
     // server's BUS_TIMING_ROLES is the boundary; this gates the Saathi Next
     // entry row, desk place, trip sheet and both corrections.
     busTiming: ['owner', 'supervisor'],
+    // The crew hazri: read, mark and answer (crew-hazri-contract.md §1; mirrors v2_perms.HAZRI_ROLES).
+    hazri: ['owner', 'supervisor', 'crewmanager'],
+    // Closing a hazri month, and changing a closed one (crew-hazri-contract.md §1; v2_perms.HAZRI_CLOSERS).
+    hazriClose: ['owner'],
     // Putting right a bus's own reading that was typed too high (owner, 22 Dec).
     // Everybody else can only raise it. The server's ODOMETER_ROLES is the
     // boundary.
@@ -537,6 +541,10 @@
     // drawn in Saathi Next only (docs/v2/plan/bus-timing-ui.md: "nothing in
     // v2/ draws this feature"), so no v2 screen uses the capability.
     busTiming: ['owner', 'supervisor'],
+    // As busTiming: not one of the screens v2-ux.md §5.2 gave v2. The hazri is
+    // drawn in Saathi Next only (docs/v2/plan/crew-hazri-ux.md §10).
+    hazri: ['owner', 'supervisor', 'crewmanager'],
+    hazriClose: ['owner'],
     // The sheet that puts an odometer right is in Saathi Next only
     // (docs/v2/plan/saathi-next-small-rules-ui.md, R4).
     correctOdometer: ['owner'],

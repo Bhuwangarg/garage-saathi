@@ -1213,7 +1213,8 @@ test('every sheet stub index.html loads is on disk, and every slot name the host
   assert.ok(idx.indexOf('href="sheets/sheets.css"') >= 0);
   const LISTED = ['busTop', 'busesTop', 'moneyMore', 'moneyOwed', 'yardDone', 'busCrew', 'busesTool', 'peopleTool', 'peopleTop', 'personSignin', 'personNotes', 'personActions', 'fillActions', 'fuelFoot',
     'counterMore', 'partActions', 'yardAway', 'yardMech', 'tonightFoot', 'myworkFoot', 'jobActions', 'reviewActions', 'busFoot',      // busFoot: saathi-next-small-rules-ui.md section 4
-    'fuelTop'];     // saathi-next-diesel-calendar-ui.md 2.5
+    'fuelTop',      // saathi-next-diesel-calendar-ui.md 2.5
+    'tonightTop', 'personHazri'];     // crew-hazri-ui.md 2.5 (T1, F1)
   const used = {};
   fs.readdirSync(path.join(NEXT, 'screens')).filter((f) => /\.js$/.test(f)).forEach((f) => {
     const src = read(path.join(NEXT, 'screens', f));

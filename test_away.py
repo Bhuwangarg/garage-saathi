@@ -29,6 +29,9 @@ import tempfile
 
 os.environ["DB_PATH"] = tempfile.mktemp(suffix=".db")
 os.environ.pop("ENABLE_DEMO_SEED", None)
+# The crew hazri has not begun here: its eight-day clock jump below would otherwise store eight nights, which a new
+# phone is sent, and the rows counted at the end are the away rows (crew-hazri-contract.md §2, "The first night").
+os.environ["HAZRI_FIRST_NIGHT"] = "2999-01-01"
 for _k in ("DATABASE_URL", "TURSO_URL", "TURSO_DATABASE_URL"):
     os.environ.pop(_k, None)
 HERE = os.path.dirname(os.path.abspath(__file__))

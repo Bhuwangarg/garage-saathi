@@ -1222,7 +1222,7 @@ let y;
 for (const k of z) {}
 class Foo {}'
 GAL_TAB_SAMPLE="$(printf 'let\tx = 1;')"
-GAL_SCAN_TMP="$(mktemp -t galscan)"
+GAL_SCAN_TMP="$(mktemp "${TMPDIR:-/tmp}/galscan.XXXXXX")"  # a template with X's: GNU mktemp refuses "-t galscan", and the self-test then read 0 of 17
 # One page per known-bad line, the line inside a <script>.
 gal_selftest_hits() {
   local line n=0

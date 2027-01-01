@@ -206,15 +206,17 @@ async function main() {
     /* Outside repair added no store and bumped nothing, which is what these two pinned. They
      * moved twice since, on purpose: insurance-claim-mail added `claims` and took DB_VERSION to
      * 30 (insurance-claim-mail-contract.md §0.2), and the insurance tracker added `policies` and
-     * `claimnotes` and took it to 31 (insurance-tracker-contract.md §0.2). They stay exact, so
-     * the next store is red here until a diff says why. */
-    check('6. DB_VERSION is 31 (29 through outside repair, 30 for insurance claims, 31 for the insurance tracker)', /const DB_VERSION = 31;/.test(DB_SRC));
+     * `claimnotes` and took it to 31 (insurance-tracker-contract.md §0.2), and the crew hazri added
+     * `hazri` and took it to 32 (crew-hazri-contract.md §0.11). They stay exact, so the next store
+     * is red here until a diff says why. */
+    check('6. DB_VERSION is 32 (29 through outside repair, 30 for insurance claims, 31 for the insurance tracker, 32 for hazri)', /const DB_VERSION = 32;/.test(DB_SRC));
     // 43 is the count on disk before this slice (the brief said 41; it was counted from a
     // doc). Pinning the real number is what makes an added store red. 44 with `claims`, 46
-    // with `policies` and `claimnotes`.
-    check('6. STORES is 46 keys (43 through outside repair, gatepasses among them; then claims; then policies and claimnotes)',
-          h.STORES.length === 46 && h.STORES.indexOf('gatepasses') >= 0 && h.STORES.indexOf('claims') >= 0 &&
-          h.STORES.indexOf('policies') >= 0 && h.STORES.indexOf('claimnotes') >= 0);
+    // with `policies` and `claimnotes`, 47 with `hazri`.
+    check('6. STORES is 47 keys (43 through outside repair, gatepasses among them; then claims; then policies and claimnotes; then hazri)',
+          h.STORES.length === 47 && h.STORES.indexOf('gatepasses') >= 0 && h.STORES.indexOf('claims') >= 0 &&
+          h.STORES.indexOf('policies') >= 0 && h.STORES.indexOf('claimnotes') >= 0 &&
+          h.STORES.indexOf('hazri') >= 0);
     check('6. no index is created (contract 4.4)', !/createIndex/.test(DB_SRC));
   }
 

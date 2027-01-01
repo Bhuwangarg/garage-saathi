@@ -365,9 +365,12 @@ test('tonight\'s gate state is TONIGHT\'s: last night\'s release does not read a
   const r = Tonight.rows(CACHE, NOW), by = {}; r.forEach((x) => { by[x.busId] = x; });
   assert.strictEqual(by.b3.gate, 'none', 'b3 was released on the 5th, not tonight');
   assert.strictEqual(by.b4.gate, 'released');
-  const c = Tonight.currentCheck([{ id: 'x', busId: 'b9', date: '2026-12-06', startedAt: NOW - 19 * HR, status: 'open' }], 'b9', NOW);
-  assert.ok(c, 'a check started 19 hours ago is still tonight\'s (the 20-hour window)');
-  assert.strictEqual(Tonight.currentCheck([{ id: 'x', busId: 'b9', date: '2026-12-06', startedAt: NOW - 21 * HR, status: 'open' }], 'b9', NOW), null);
+  /* crew-hazri: the night decides, not the old 20-hour window, which carried a 01:00 check into the next evening. This
+     file runs without hazri.js, so the night is the calendar day; the 06:00 boundary is in test_next_hazri_tonight.js. */
+  const x = { id: 'x', busId: 'b9', date: '2026-12-06', startedAt: NOW - 21 * HR, status: 'open' };
+  assert.strictEqual(Tonight.currentCheck([x], 'b9', NOW), null, 'started on the night before');
+  assert.ok(Tonight.currentCheck([Object.assign({}, x, { night: TODAY_IST })], 'b9', NOW), 'the server\'s stamp says tonight');
+  assert.strictEqual(Tonight.currentCheck([Object.assign({}, x, { startedAt: NOW, night: '2026-12-06' })], 'b9', NOW), null, 'and the stamp is over the phone\'s clock');
 });
 test('three different empties: not loaded, nobody has decided tonight, and no buses run', () => {
   assert.strictEqual(Tonight.rows({}, NOW).state, 'loading');
@@ -894,7 +897,8 @@ test('every word these files register has English and Hindi, and an id with this
   assert.ok(ids.length > 250, 'the words were captured (' + ids.length + ')');
   ids.forEach((id) => {
     const w = REGISTERED[id];
-    assert.ok(/^(fl|hAgoShort|rw|n4)/.test(id), id + ' is outside the slice\'s prefix');
+    /* crew-hazri-ui.md 14.1 names three words of the hazri that only tonight.js says (its seat picker); by name, not by prefix */
+    assert.ok(/^(fl|hAgoShort|rw|n4)|^(hzMarkedTonight|hzFreeAbsent|hzFreeLeave)$/.test(id), id + ' is outside the slice\'s prefix');
     assert.ok(w.en && w.hi, id + ' has no ' + (w.en ? 'Hindi' : 'English'));
   });
 });

@@ -676,7 +676,7 @@ var NextCrew = (function (root) {
       Kt.group({ rows: [field('cr-name', t('crName'))] }) +
       '<div class="sh-gap"></div>' + Kt.segmented({ id: 'crRole', on: 'driver', items: [{ id: 'driver', label: t('crDriver') }, { id: 'conductor', label: t('crConductor') }] }) +
       '<div class="sh-gap"></div>' +
-      Kt.group({ head: t('crPhone'), rows: [field('cr-phone', t('crPhone'), { type: 'tel', placeholder: '98290 12345' })] }) +
+      Kt.group({ head: t('crPhone'), rows: [field('cr-phone', t('crPhone'), { type: 'tel', placeholder: '90000 00001' })] }) +
       '<div class="cr-lic">' + Kt.group({ head: t('crLicence'), rows: [field('cr-lic', t('crLicNo'), { stack: true, autocap: 'characters' }), field('cr-licexp', t('crLicExp'), { type: 'date' })] }) + '</div>' +
       Kt.group({ head: t('crAadhaar'), rows: [field('cr-aadhaar', t('crAadhaarNo'), { stack: true, inputmode: 'numeric', maxlength: 14 })] }) +
       '<div data-crbus>' + Kt.group({ head: t('crBus'), rows: [busRow()] }) + '</div>' +

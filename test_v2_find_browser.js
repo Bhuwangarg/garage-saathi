@@ -388,4 +388,93 @@ check('the Duty board\'s lookup: a bus found by typing and a date make Show pres
   await t.waitFor('!!document.querySelector(".dt-loglist") || (document.getElementById("app").innerText.indexOf("Nobody was recorded on that bus that day") >= 0)', 8000, 'what Show shows');
 });
 
+/* THE LOOKUP, WITH A CARD COMING IN WHILE IT IS FILLED IN (CI on 2f7fa3d, 27 Dec 2026). The check above went red once
+ * in CI, about 8 suites at once: a bus chosen, a date typed, and Show still greyed, over a bus search drawn empty again.
+ * The page had been drawn again 140 ms after the bus was chosen. Run 16 at once here it did the same on 5831185, and the
+ * page said why: the job card the check before this one makes on the supervisor's device reached the crew manager's tab
+ * (the crew manager holds job cards) while the bus was being typed; the redraw it brought waited for the bus search to
+ * let go of the cursor (audit A4), and choosing the bus is what lets go of it, so the redraw landed 120 ms after the
+ * choice. The lookup was drawn from the route, which holds a bus and a date only once Show has been pressed, so that
+ * redraw took the bus away, and the press on the date landed where the date had been. Alone, the card comes in before
+ * the lookup is opened. Here a card is made late on purpose, twice: while the bus is being typed, and after the date is
+ * typed and the cursor has left it; each time the check waits until the crew manager's page holds the card and has been
+ * drawn again. Red on every run while the lookup is drawn from the route alone, and not a race. */
+async function lateCard(fault) {
+  const t = BOXES[4].t;                                  // the supervisor's Jobs tab
+  await t.send('Page.bringToFront');
+  await go(t, 'jobs');
+  await t.pressFor('[data-filter="open"]', '!!document.querySelector(\'[data-filter="open"][aria-selected="true"]\')', 'the Open tab');
+  const q = 'document.querySelector(\'dialog.ov-sheet[open] [data-picker="jbBus"] [data-pk-q]\')';
+  await t.pressFor('[data-act="jobNew"]', '!!(' + q + ')', 'New job card');
+  await aim(t, q, 'the new card\'s bus search');
+  await t.type('4404', 80);
+  await sleep(300);
+  await t.enter();
+  await t.waitFor('document.querySelector(\'dialog.ov-sheet[open] [data-picker="jbBus"]\').getAttribute("data-value") === "b-ar-04"', 5000, 'AR06 KA 4404 chosen');
+  await t.pressEl('document.querySelector(\'dialog.ov-sheet[open] [data-field="problem"]\')', 'the fault box');
+  await t.type(fault, 40);
+  await t.press('dialog.ov-sheet[open] [data-act="jobNewSave"]', 'Save');
+  await K.srvWait('the card "' + fault + '"', () => K.srvRows('jobcards').filter((c) => c.problem === fault)[0], 40000);
+}
+// The crew manager's tab in front again; it asks the server on its next beat (4 s) or as it takes the focus.
+const hasCard = (fault) => '!!(window.S && S.cache && (S.cache.jobcards || []).some(function (c) { return c && c.problem === ' + JSON.stringify(fault) + '; }))';
+const LATE = '!!(document.querySelector(".dt-look") && document.querySelector(".dt-look").__late)';
+
+check('the Duty board\'s lookup keeps the bus chosen and the date typed when a job card made on another device comes in while they are entered', async () => {
+  const t = BOXES[7].t;                                  // the crew manager's tab that holds the lookup
+  /* The crew manager's other tabs are closed first, as on the office PC with the app open once: the tabs of one device
+   * share one copy, and a card one of them takes in is not drawn by the others, so with four open it was any one's. */
+  for (const b of BOXES) if (b.dev === 'crew' && b.t !== t && !b.t.closed) { await b.t.send('Page.close'); b.t.closed = true; }
+  await t.send('Page.bringToFront');
+  // A lookup with nothing in it: to People and back to the Duty board on the nav (a press on the screen already on is
+  // nothing, shell.js go), then Who was on a bus.
+  await go(t, 'people');
+  await go(t, 'duty');
+  await t.pressFor('[data-act="tab"][data-tab="lookup"]', '!!document.querySelector(".dt-look") && !(Router.current().params || {}).bus', 'Who was on a bus');
+  const pk = 'document.querySelector(\'.dt-look [data-picker="dtLookBus"]\')';
+  const box = 'document.querySelector(\'.dt-look [data-picker="dtLookBus"] [data-pk-q]\')';
+  await t.waitFor('!!(' + box + ')', 5000, 'the lookup\'s bus search, empty');
+  await aim(t, box, 'the lookup\'s bus search');
+  await t.type('AR06 KA 44', 50);
+  // The one thing written into the page: a mark on the lookup, which a redraw does not carry over.
+  await t.eval('document.querySelector(".dt-look").__late = true');
+
+  // 1. The card comes in while the bus is being typed: its redraw waits for the box (audit A4).
+  await lateCard('Mirror loose, late 1');
+  await t.send('Page.bringToFront');
+  await t.waitFor(hasCard('Mirror loose, late 1'), 30000, 'the card "Mirror loose, late 1" on the crew manager\'s page');
+  await sleep(500);                                      // a redraw that did not wait would have landed by now (120 ms)
+  assert(await t.eval(LATE + ' && document.activeElement === ' + box), 'a card that came in drew the page again under the bus search,'
+    + ' which has the cursor (audit A4)' + await t.state(Date.now() - 5000, null));
+  await t.type('05', 50);
+  await sleep(300);
+  await t.enter();                                       // the only match: AR06 KA 4405, and the cursor leaves the box
+  // The cursor on the screen's title, where there is nothing to focus: whatever was waiting for a field to let go has now.
+  await t.press('.apphead h1', 'the screen\'s title');
+  await t.waitFor('!' + LATE, 8000, 'the page drawn again, once the bus search had let go of the cursor');
+  const bus1 = await t.eval(pk + '.getAttribute("data-value")');
+  assert(bus1 === 'b-ar-05', 'a card came in while the bus was being typed, and the redraw it brought, once the bus was chosen, took the bus away:'
+    + ' the bus search holds ' + JSON.stringify(bus1) + await t.state(Date.now() - 10000, null));
+
+  // 2. The date typed, the cursor out of it, and a second card comes in.
+  const d = new Date(Date.now() + 19800000);
+  const ymd = d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+  await t.pressEl('document.querySelector(".dt-look-date")', 'the date');
+  await t.type(String(d.getUTCDate()).padStart(2, '0') + String(d.getUTCMonth() + 1).padStart(2, '0') + d.getUTCFullYear(), 80);
+  await t.waitFor('document.querySelector(".dt-look-date").value === ' + JSON.stringify(ymd), 4000, 'the date in its box');
+  await t.press('.apphead h1', 'the screen\'s title');
+  await t.eval('document.querySelector(".dt-look").__late = true');
+  await lateCard('Mirror loose, late 2');
+  await t.send('Page.bringToFront');
+  await t.waitFor(hasCard('Mirror loose, late 2') + ' && !' + LATE, 30000, 'the card "Mirror loose, late 2" on the crew manager\'s page, and the page drawn again');
+  const after = JSON.parse(await t.eval('JSON.stringify({ bus: ' + pk + '.getAttribute("data-value"), date: document.querySelector(".dt-look-date").value,'
+    + ' show: document.querySelector(".dt-look-go").getAttribute("aria-disabled") })'));
+  assert(after.bus === 'b-ar-05' && after.date === ymd && after.show !== 'true', 'a second card came in after the date was typed, and the lookup did not keep'
+    + ' what was in it: ' + JSON.stringify(after) + await t.state(Date.now() - 20000, null));
+  await t.press('.dt-look-go', 'Show');
+  await t.waitFor('!!document.querySelector(".dt-loglist") || (document.getElementById("app").innerText.indexOf("Nobody was recorded on that bus that day") >= 0)', 8000, 'what Show shows');
+  const p = JSON.parse(await t.eval('JSON.stringify(Router.current().params)'));
+  assert(p.bus === 'b-ar-05' && p.date === ymd, 'Show asked for something else: ' + JSON.stringify(p));
+});
+
 K.run({ independent: false });

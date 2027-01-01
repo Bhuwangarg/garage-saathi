@@ -52,7 +52,8 @@ var NextChangelog = (function (root) {
     ['deletedBy', 'Deleted by', 'किसने हटाया'],
     /* a job sent back, an Inbox row put away, and the crew's "not safe to drive" (saathi-next-follow-up) */
     ['reworks', 'Why it was sent back', 'वापस क्यों भेजा'], ['reworkCount', 'Times sent back', 'कितनी बार वापस आया'],
-    ['until', 'Away until', 'कब तक अलग'], ['unsafe', 'Not safe to drive', 'चलाना सुरक्षित नहीं']
+    ['until', 'Away until', 'कब तक अलग'], ['unsafe', 'Not safe to drive', 'चलाना सुरक्षित नहीं'],
+    ['mark', 'Mark', 'हाज़िरी']
   ];
   /* What a kind of record is called in a line: English, Hindi. */
   var THINGS = {
@@ -65,7 +66,7 @@ var NextChangelog = (function (root) {
     attendance: ['attendance', 'हाज़िरी'], dutylog: ['a seat on the duty board', 'ड्यूटी बोर्ड की सीट'], nightlist: ['the list of a night', 'एक रात की सूची'],
     ledger: ['a stock entry', 'स्टॉक एंट्री'], audits: ['a stock count', 'स्टॉक की गिनती'], routes: ['a route', 'रूट'],
     meta: ['the garage\'s settings', 'गैराज की सेटिंग'], inbox: ['an Inbox row', 'इनबॉक्स की लाइन'], users: ['a login', 'लॉगिन'], uploads: ['a stored photo or paper', 'रखी हुई फ़ोटो या काग़ज़'], rbalias: ['a name on redBus', 'redBus पर नाम'],
-    triplog: ['a trip entry', 'ट्रिप एंट्री'], other: ['something else', 'कुछ और']
+    triplog: ['a trip entry', 'ट्रिप एंट्री'], hazri: ['Hazri', 'हाज़िरी'], other: ['something else', 'कुछ और']
   };
   /* A value the app writes in one word of its own: English, Hindi. Any other of these is drawn in plain letters. */
   var SAID = {

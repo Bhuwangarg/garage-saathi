@@ -247,7 +247,7 @@ test('add form: hints come in field order, phone only when typed, licence only f
 test('add form body: licence group, Aadhaar maxlength 14, the bus row says Choose, the photo slot is the counter\'s', () => {
   const b = C.specs.crewAdd({}, ctxFor('crewmanager', null, BASE())).body;
   assert(/cr-lic/.test(b) && /cr-licexp/.test(b) && /autocapitalize="characters"/.test(b));
-  assert(/maxlength="14"/.test(b) && /placeholder="98290 12345"/.test(b));
+  assert(/maxlength="14"/.test(b) && /placeholder="90000 00001"/.test(b));
   assert(/data-act="crPickBus"/.test(b) && />Choose</.test(b));
   assert(/class="ct-slot"/.test(b) && /Photo of the person/.test(b));
   assert(/Emergency contact/.test(b) && /placeholder="Brother"/.test(b) && /Reference/.test(b));

@@ -60,6 +60,7 @@
     audits: 395,
     dutylog: 395,
     nightlist: 395,        // contract §5: the server sends 365, so this is 395
+    hazri: 100,            // crew-hazri-contract.md §11: the server sends 70, so this is 100
   };
 
   /* The data layer and the app state, resolved at CALL time rather than captured
