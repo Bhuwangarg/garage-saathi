@@ -560,7 +560,10 @@ check('C3 and C4: a save from Readings to check and from the bus sheet lands on 
   await top(p, 'bus');
   await p.click('[data-sheet="bus"] [data-control="cal-month"]');
   await top(p, 'dieselCal');
-  await p.click(CAL + ' [data-act="dcDay"][data-args="' + await p.evaluate(() => NextDieselCal.dayKey(Date.now() - 86400000)) + '"]');
+  /* yesterday's fill: on the first of a month that is a day of the month before, and the calendar opens at this one */
+  const y = new Date(Date.now() - 86400000);
+  if (y.getMonth() !== new Date().getMonth()) await lastMonth(p, y.getDate());
+  else await p.click(CAL + ' [data-act="dcDay"][data-args="' + await p.evaluate(() => NextDieselCal.dayKey(Date.now() - 86400000)) + '"]');
   await lands(112, 'from the bus sheet');
   must(await p.evaluate(() => document.querySelectorAll('.k-sheet').length) === 2, 'the calendar is not the second sheet');
 });
