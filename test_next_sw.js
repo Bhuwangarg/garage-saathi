@@ -75,8 +75,14 @@ function srcWith(add, drop) {
   });
 }
 
-/* Timers run a hundred times faster than the worker asks: its waits for an answer are seconds, these are tens of ms. */
-const fast = { setTimeout: (f, ms) => setTimeout(f, Math.max(1, (ms || 0) / 100)), clearTimeout: (t) => clearTimeout(t) };
+/* Timers run a hundred times faster than the worker asks: its waits for an answer are seconds, these are tens of ms.
+ * What this machine has to do itself is not the server's time, so a wait starts once all that is there already has been
+ * handed over. Counted from the moment it was asked for, the worker's 3 s (30 ms here) ran out on a busy machine with the
+ * server's answer lying ready: 53 answers of the download that had just failed were handed over first (1 Jan 2027: check
+ * 3 red in 1 of 2 runs on GitHub, in 6 of 48 with 24 at once here). */
+function later(f, ms) { const t = { on: null, at: setImmediate(() => { t.on = setTimeout(f, ms); }) }; return t; }
+function forget(t) { if (t) { clearImmediate(t.at); clearTimeout(t.on); } }
+const fast = { setTimeout: (f, ms) => later(f, Math.max(1, (ms || 0) / 100)), clearTimeout: forget };
 
 /* ---------------------------------------------------------------- the world: a server, the device's caches */
 
@@ -101,6 +107,7 @@ function world() {
     delivered: 0,            // with slow: the files that came (a download stopped before its turn is not one)
     paused: null,            // with slow, an array: files asked for wait in it, in turn, until they are let go
     late: 0,                 // ms before the server says which build it is (a line slower than the worker's waits)
+    work: 0,                 // ms this machine has to work for each answer, as on a busy one: not the server's time
     add: [],                 // shell entries a deploy adds: its page names them, and they are served
     drop: [],                // shell entries a deploy removes: its page no longer names them, and they are gone
     log: []                  // every address the server was asked for, in order
@@ -175,7 +182,7 @@ function world() {
     if (srv.lose.delete(p)) return Promise.reject(new TypeError('Failed to fetch'));
     const r = serve(href);
     // which build it is, answered at once and arriving `late` ms after (a slow line)
-    if (srv.late && new URL(href).search) return new Promise((res) => setTimeout(() => res(r), srv.late));
+    if (srv.late && new URL(href).search) return new Promise((res) => later(() => res(r), srv.late));
     if (srv.slow && !new URL(href).search) {
       return new Promise((res, rej) => {
         const go = () => {
@@ -190,7 +197,10 @@ function world() {
         if (srv.paused) srv.paused.push(go); else go();
       });
     }
-    return new Promise((res) => setImmediate(() => res(r)));
+    return new Promise((res) => setImmediate(() => {
+      for (const t0 = Date.now(); Date.now() - t0 < srv.work;);
+      res(r);
+    }));
   }
 
   function cacheOf(m, n) {
@@ -401,12 +411,16 @@ check('2. the very next open after a deploy runs the new build, downloading each
   W.srv.log = [];
   allOf(await openApp(W, w, '/next/', 'tab-4'), 'b2c3d4e', 'the warm open after');
   assert.deepStrictEqual(shellAsked(W.srv.log), [], 'the open after the deploy\'s open downloaded the shell again');
+  W.srv.build = 'c3d4e5f';
+  W.srv.late = 20;                                         // 2 s in the worker's time, which waits for 3
+  allOf(await openApp(W, w, '/next/', 'tab-5'), 'c3d4e5f', 'the first open after a deploy the server took 2 s to name');
 });
 
 check('3. a deploy whose files cannot all be taken is never run and never kept: the build kept before opens whole, with signal and without, and the deploy arrives once it can', async () => {
   const W = world(), w = worker(W);
   await install(w);
   W.srv.build = 'b2c3d4e';
+  W.srv.work = 1;            // a busy machine: the files asked for with the one that fails are still being handed over at the last open
   W.srv.fail.add('/next/screens/money.js');
   allOf(await openApp(W, w, '/next/', 'tab-1'), 'a1b2c3d', 'the open of a deploy one of whose files failed');
   assert.ok(!W.stores.has('garage-saathi-next-build-b2c3d4e'), 'the files of a deploy that could not be taken were left in Cache Storage');
@@ -450,6 +464,9 @@ check('5. with no signal, the newest whole build opens, every file from it; and 
   W.srv.down = true;
   allOf(await openApp(W, w, '/next/', 'tab-1'), 'a1b2c3d', 'the open with no signal');
   allOf(await openApp(W, w, '/', 'tab-2'), 'a1b2c3d', 'the open of "/" with no signal');
+  W.srv.down = false;
+  W.srv.hang.add('/v2/seats.js');                          // a signal that carries nothing: the one question is never answered
+  allOf(await openApp(W, w, '/next/', 'tab-3', { noSettle: true }), 'a1b2c3d', 'the open with a signal that carries nothing');
   const W2 = world(), w2 = worker(W2);
   W2.srv.down = true;
   let failed = false;
