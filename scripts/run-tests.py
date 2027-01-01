@@ -32,9 +32,11 @@ import subprocess
 import sys
 import time
 
-# A suite's time limit. GS_TEST_TIMEOUT shortens it, for one thing only: cutting a run off on purpose, to show that
+# A suite's time limit: for one that hangs, so well past what the longest takes. It was 300 s, and on 1 Jan 2027 the
+# longest (test_v2_layout_1024_owner_hi_browser.js) took 287 s on one of GitHub's machines and 189 s on another, the same
+# commit at the same time. GS_TEST_TIMEOUT shortens it, for one thing only: cutting a run off on purpose, to show that
 # what it started does not live on (round 6b, the audit's list of 29 Nov, point 6). The hook never sets it.
-TIMEOUT = int(os.environ.get("GS_TEST_TIMEOUT") or 300)
+TIMEOUT = int(os.environ.get("GS_TEST_TIMEOUT") or 600)
 SLOW_S = 20            # anything over this is reported, so slowness stays visible
 
 # Suites too slow to sit in a pre-push hook, with the measured time and the
@@ -194,6 +196,8 @@ PORT_VARS = {
     # Somebody signs in again on the page left open, and a page opened before its data is read (25 Dec): every place of every
     # role says what it says after a fresh open, and nothing on it moves under a finger.
     "test_next_memory_browser.js": "NEXTMEM_PORT",
+    # A page nobody closes (28 Dec): it moves to a new version by itself, when it is left alone and at no other time.
+    "test_next_left_open_browser.js": "NEXTOPEN_PORT",
     # A bus's or a person's page says what was saved from it, and a form at the desk stands under another sheet (22 Dec).
     "test_next_pages_browser.js": "NEXTPAGES_PORT",
     # Photos on a line that hangs: seven phones on a real server of its own.

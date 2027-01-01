@@ -3,7 +3,8 @@
 The server change of slice N2 is three lines and each can be undone by accident, so each is held here:
 
 1. /next and /next/ answer with next/index.html, and the files under /next/ (the kit, the screens, the fonts, the
-   manifest) are served as plain files.
+   manifest) are served as plain files. The page alone has something written into it: which build it is, by which a page
+   that is left open for days sees that a newer one is out (next/session.js).
 2. "/" is v2's page by default. With NEXT_AT_ROOT unset, or set to anything but 1, a request for "/" is not Saathi
    Next's: the live office app does not change because this feature exists.
 3. With NEXT_AT_ROOT=1, "/" is next/index.html -- and /v2/ is still v2's page, the way back.
@@ -63,7 +64,10 @@ try:
     NEXT = disk("next/index.html")
     V2 = disk("v2/index.html")
 
-    # the page carries the server's build stamp in v2's copy only; compare on the marker that tells the two apart
+    # both pages carry the server's build; compare on the marker that tells the two apart
+    def next_page():
+        return NEXT.replace(b"__GS_BUILD__", S._build_id().encode())
+
     def is_next(body):
         return b'<base href="/next/">' in body
 
@@ -71,11 +75,20 @@ try:
         return b'<base href="/v2/">' in body
 
     check("next/index.html says it is the /next/ document", is_next(NEXT))
+    check("...and has one place for the build, on its <html>", NEXT.count(b"__GS_BUILD__") == 1
+          and b'<html lang="en" data-build="__GS_BUILD__">' in NEXT, NEXT.count(b"__GS_BUILD__"))
 
     st, h, b = get("/next/")
-    check("/next/ serves next/index.html", st == 200 and b == NEXT, (st, b[:80]))
+    check("/next/ serves next/index.html, its build written in", st == 200 and b == next_page(), (st, b[:80]))
     st, h, b = get("/next")
-    check("/next serves next/index.html", st == 200 and b == NEXT, (st, b[:80]))
+    check("/next serves next/index.html", st == 200 and b == next_page(), (st, b[:80]))
+    # /next/index.html is what the worker keeps (next/sw.js INDEX), and the commit is what it asks the server for
+    os.environ["VERCEL_GIT_COMMIT_SHA"] = "abc1234def5678"
+    st, h, b = get("/next/index.html")
+    check("the page the worker keeps says the commit it was deployed from",
+          st == 200 and b'<html lang="en" data-build="abc1234">' in b, b[b.find(b"<html"):][:80])
+    check("...the same that the worker is told", get("/v2/seats.js?build")[1].get("x-gs-build") == "abc1234")
+    os.environ.pop("VERCEL_GIT_COMMIT_SHA")
     st, h, b = get("/next/kit.js")
     check("/next/kit.js is served as the file on disk", st == 200 and b == disk("next/kit.js"), st)
     st, h, b = get("/next/manifest.webmanifest")
@@ -108,11 +121,11 @@ try:
     # ---- switched on: "/" is next, v2 is still at /v2/ ----
     os.environ["NEXT_AT_ROOT"] = "1"
     st, h, b = get("/")
-    check("NEXT_AT_ROOT=1: / is next/index.html", st == 200 and b == NEXT, (st, b[:80]))
+    check("NEXT_AT_ROOT=1: / is next/index.html", st == 200 and b == next_page(), (st, b[:80]))
     st, h, b = get("/v2/")
     check("...and /v2/ is still v2's page", st == 200 and is_v2(b))
     st, h, b = get("/next/")
-    check("...and /next/ still answers", st == 200 and b == NEXT)
+    check("...and /next/ still answers", st == 200 and b == next_page())
     st, h, sw = get("/next/sw.js")
     check("...next/sw.js may now control /", h.get("service-worker-allowed") == "/" and h.get("cache-control") == "no-cache", h)
     st, h, b = get("/next/kit.js")

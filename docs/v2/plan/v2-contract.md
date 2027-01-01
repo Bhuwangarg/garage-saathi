@@ -105,7 +105,7 @@ alerts are not mended so, they are refused.
 | # | Method | Path | Auth | Roles | Request | Success | Errors | Idempotent |
 |---|---|---|---|---|---|---|---|---|
 | 1 ★ | GET | `/health` | — | anyone | — | `200 {ok,db,dbMode,dbOk,commit,build,schemaVersion,protocol,flags,rateLimit{},photos,r2{},gpsIngest,…}` | never non-200 — **the truth is in the body, not the status** | yes |
-| 2 | GET | `/` + static | — | anyone | — | the shell; `s-maxage=600`, `sw.js` `no-cache` | 404 | yes |
+| 2 | GET | `/` + static | — | anyone | — | the shell; `s-maxage=600`, `sw.js` `no-cache`; the page of v2 and of Saathi Next says which build it is (`data-build`), by which one that is left open sees that a newer one is out (28 Dec 2026) | 404 | yes |
 | 3 ★ | GET | `/photos/<32hex>.(jpg\|png\|pdf)`; `/uploads/<…>` the same (22 Dec 2026) | the picture pass, or S | anyone signed in | — | the file, `private, max-age=2592000, immutable`, no CORS header | 401 (a page that says to sign in, for a browser), 404, 502 when the photo store does not answer | yes |
 | 3b ★ | POST | `/photos/out` | — or S, also an ended one | anyone | — | `200 {ok}`; takes the pass away, `Clear-Site-Data: "cache"`. With a good session the pass is that person's; with one that has only run its hours nothing goes: `{ok, kept:true}` | — | yes |
 | 4 ★ | GET | `/roster` | — | anyone | — | `200 {users:[{id,name,role}]}` | — | yes |

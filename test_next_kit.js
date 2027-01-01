@@ -487,6 +487,27 @@ atest('a sheet\'s handle: clean() then closing asks nothing; typing after clean(
   } finally { D.undo(); }
 });
 
+atest('Kit.sheet.typed(): something typed is unsaved in a sheet that is open, the one under another as well', async () => {
+  const D = installDom();
+  try {
+    assert.strictEqual(Kit.sheet.typed(), false, 'nothing is open');
+    const under = Kit.sheet.open({ name: 'under', title: 'T', body: 'b' });
+    assert.strictEqual(Kit.sheet.typed(), false, 'a new sheet is clean');
+    typeIn(under);
+    const over = Kit.sheet.open({ name: 'over', title: 'T', body: 'b' });
+    assert.strictEqual(Kit.sheet.typed(), true, 'typed in the sheet that has another over it');
+    under.clean();
+    assert.strictEqual(Kit.sheet.typed(), false, 'saved since');
+    typeIn(over);
+    assert.strictEqual(Kit.sheet.typed(), true, 'typed in the one on top');
+    over.close();
+    await D.tick(300);
+    assert.strictEqual(Kit.sheet.typed(), false, 'the sheet it was typed in is closed');
+    under.close();
+    await D.tick(300);
+  } finally { D.undo(); }
+});
+
 atest('an `input` from a control marked data-k-saved is a save, not typing: closing asks nothing; any other input still asks (mutant: the kit counts every input)', async () => {
   const D = installDom();
   try {

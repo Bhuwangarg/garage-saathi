@@ -6,7 +6,9 @@
  *   1. a month stepped to in place is, element for element, the same month opened afresh: every tag, attribute and
  *      word, the strips filled on both sides (NextHazriMonth.fillStrips) and attributes taken in any order. Next and
  *      back, the conductors and everybody again, and a sync with a search typed, on the phone and the desk.
- *   2. it was in place: the legend is the same element after each of them, or 1 would only be the old drawing again.
+ *   2. it was in place: the month's bar is the same element after each of them, or 1 would only be the old drawing again.
+ *      (Not the legend: between a month with a night To settle and one without, as every month is on its first night, the
+ *      legend is brought to the element that To settle had.)
  *   3. the keyboard keeps its place as with a drawing anew (kit.js keepPlace): a night To settle reached with Tab stays
  *      the one reached when the night above it is settled by a sync, though its element now holds the next night; the
  *      search box that is typed in keeps the cursor and what was typed.
@@ -71,8 +73,8 @@ const TOOLS = 'window.__hzip = {'
   + ' differ: function (a, b) { if (a === b) return ""; var i = 0; while (i < a.length && a.charAt(i) === b.charAt(i)) i++;'
   + '   return "at " + i + " of " + a.length + "/" + b.length + ": " + JSON.stringify(a.slice(Math.max(0, i - 80), i + 80)) + " against " + JSON.stringify(b.slice(Math.max(0, i - 80), i + 80)); },'
   + ' same: function (k) { return this.differ(this.now(), this.keep[k]); },'
-  + ' tag: function () { this.month().querySelector(".hz-legend").__hzip = 1; return true; },'
-  + ' tagged: function () { var l = this.month().querySelector(".hz-legend"); return !!(l && l.__hzip); },'
+  + ' tag: function () { this.month().firstElementChild.__hzip = 1; return true; },'
+  + ' tagged: function () { return !!this.month().firstElementChild.__hzip; },'
   + ' title: function () { return (this.month().querySelector(".hz-bn") || {}).textContent; },'
   + ' frames: function () { return new Promise(function (ok) { requestAnimationFrame(function () { requestAnimationFrame(function () { setTimeout(function () { ok(true); }, 0); }); }); }); } }; true';
 

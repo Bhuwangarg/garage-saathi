@@ -11677,9 +11677,12 @@ class Handler(BaseHTTPRequestHandler):
         # (X-GS-Build, below): the worker takes a file into its build only when
         # it says the same build, so a deploy landing half-way through its
         # download fails that install instead of mixing two builds.
+        #
+        # And into Saathi Next's document: a page of it that is left open for days
+        # asks with it whether a newer build is out (next/session.js).
         build = _build_id() if segs[0] == "v2" else None
-        if rel in ("v2/index.html", "v2/sw.js"):
-            body = body.replace(b"__GS_BUILD__", build.encode("ascii", "replace"))
+        if rel in ("v2/index.html", "v2/sw.js", "next/index.html"):
+            body = body.replace(b"__GS_BUILD__", (build or _build_id()).encode("ascii", "replace"))
         # The day Saathi Next is the app at "/" (NEXT_AT_ROOT=1), a phone that ever opened v2 still has v2's worker
         # controlling "/", and that worker answers "/" from its own cache: the phone keeps drawing v2 however often
         # it is reloaded. The browser re-fetches this file to look for an update, so here it gets a worker that

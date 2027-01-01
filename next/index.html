@@ -5,8 +5,11 @@
 
      The language this device was last set to is put back BEFORE anything is drawn, so the first paint is already
      in it and the Hindi font is already switched on through :lang(hi). W.setLang (next/words.js) keeps it under
-     this key. -->
-<html lang="en">
+     this key.
+
+     data-build: which build this page is, written in as it is served (sync_server.py _serve_static). A page left open
+     for days asks with it whether a newer one is out (session.js). -->
+<html lang="en" data-build="__GS_BUILD__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">

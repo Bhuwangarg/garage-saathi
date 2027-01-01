@@ -1090,6 +1090,7 @@ var Kit = (function () {
     close: function () { if (stack.length) closeEntry(stack[stack.length - 1], false); },
     top: function () { return stack.length ? handleOf(stack[stack.length - 1]) : null; },
     depth: function () { return sheetCount(); },     /* how many are open; a dialog is not one, nor a page, which is in its sheet's place */
+    typed: function () { return stack.some(function (e) { return e.dirty; }); },     /* closing one of them would ask: something typed is unsaved */
     setHost: function (fn) { sheetHost = fn || null; }
   };
 

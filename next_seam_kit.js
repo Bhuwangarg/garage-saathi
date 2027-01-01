@@ -8,6 +8,7 @@
  *                                  without n), until server.clear():
  *                                    'fail 500'  answers that status          'cut'   closes the line, nothing done
  *                                    'hang'      never answers (till clear)   'mute'  does the work, and the answer is lost
+ *                                    'late 4'    answers as it should, four seconds later
  *   server.asked()                 what was asked since the last time, as [method, path], and forgets it
  *   server.py(code)                runs Python inside the server (S is sync_server, out what comes back)
  *   server.rec(store, id)          a record as the server keeps it, or null
@@ -62,6 +63,9 @@ class H(S.Handler):
             HELD.wait(600)
             return self._drop()
         if kind == "cut": return self._drop()
+        if kind.startswith("late "):
+            time.sleep(float(kind.split()[1]))
+            return serve(self)
         if kind == "mute":
             real, self.wfile = self.wfile, io.BytesIO()
             try: serve(self)

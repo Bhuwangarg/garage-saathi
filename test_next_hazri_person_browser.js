@@ -16,13 +16,15 @@ const path = require('path');
 const kit = require('./v2_browser_kit.js');
 const { launch } = require('./next_cdp.js');
 
-/* The hazri began late in the month before last, so last month can be closed and yesterday stays open. The server
- * stores those nights itself, as it would on their mornings. */
+/* The month before yesterday's is closed and yesterday stays open: on the first night of a month yesterday is the last
+ * night of last month, so it is not last month that is closed then. The hazri began late in the month before the closed
+ * one. The server stores those nights itself, as it would on their mornings. */
 const FIXTURE = `
 import datetime
 ist = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=330)
 tonight = (ist - datetime.timedelta(hours=6)).date()
-last = tonight.replace(day=1) - datetime.timedelta(days=1)
+yesterday = tonight - datetime.timedelta(days=1)
+last = yesterday.replace(day=1) - datetime.timedelta(days=1)
 first = (last.replace(day=1) - datetime.timedelta(days=1)).replace(day=25)
 def night_ms(d, hours):
     return int((datetime.datetime(d.year, d.month, d.day) - datetime.datetime(1970, 1, 1)).total_seconds() * 1000) - 19800000 + hours * 3600000
@@ -78,7 +80,6 @@ mark(last, "a", "absent")
 # late marks on yesterday (made at 23:00, arriving after the night was stored): two the supervisor's own, one not
 cm = row(IDS["cm"])
 cm = {"id": cm[0], "name": cm[1], "role": cm[2]}
-yesterday = tonight - datetime.timedelta(days=1)
 mark(yesterday, "c", "absent", madeAt=night_ms(yesterday, 23))
 mark(yesterday, "d", "absent", madeAt=night_ms(yesterday, 23))
 def mark_as(who, night, crew, what):
@@ -94,7 +95,7 @@ const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
 const TONIGHT = iso(Date.now() + 19800000 - 6 * 3600000);
 const plus = (date, n) => iso(Date.parse(date + 'T00:00:00Z') + n * 86400000);
 const YESTERDAY = plus(TONIGHT, -1);
-const CLOSED = plus(TONIGHT.slice(0, 7) + '-01', -1);           // the last night of last month
+const CLOSED = plus(YESTERDAY.slice(0, 7) + '-01', -1);         // the last night of the closed month
 const PHONE = { width: 360, height: 740 }, DESK = { width: 1366, height: 768 }, SMALL = { width: 1280, height: 720 };
 const SHOTS = process.env.NEXTHZP_SHOTS || '';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
