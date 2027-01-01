@@ -43,6 +43,14 @@ for _k in ("DATABASE_URL", "TURSO_URL", "TURSO_DATABASE_URL"):
     os.environ.pop(_k, None)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import hazri_rules  # noqa: E402
+
+# The hazri judges a mark by its night, so these two are counted from today: the night that is running, and the one
+# before it, which has ended and whose stored night stands in the table (main).
+HZ_NIGHT = hazri_rules.night_of(time.time() * 1000)
+HZ_ENDED = hazri_rules.add_nights(HZ_NIGHT, -1)
+os.environ["HAZRI_FIRST_NIGHT"] = HZ_ENDED
+
 import sync_server as S  # noqa: E402
 
 T = 1700000000000                  # any day; every stamp below is counted from it
@@ -135,6 +143,11 @@ REAL = {
     "meta": dict(key="garage", v=dict(labourRate=100, lateAfter="09:30", lat=26.9, lng=75.8, radius=200),
                  insurers=[dict(id="in1", name="I", email="i@example.com")], policyInsurer=dict(c1="in1")),
     "users": dict(name="A login", role="driver"),
+    # A mark of the crew hazri, before its night ends and, with a reason, after.
+    "hazri": dict(night=HZ_NIGHT, crewId="d1", mark="leave", busId=None, seat=None, until=HZ_NIGHT, reason="r",
+                  item="seated:d1", answer=0, buses=None, over=["hz-%s-aaaa" % HZ_NIGHT], via="night", madeAt=T),
+    "hazri ended": dict(night=HZ_ENDED, crewId="d1", mark="duty", busId="b1", seat="d1", until=None, reason="r",
+                        item="unset", answer=1, buses=["b1"], over=["hz-%s-aaaa" % HZ_ENDED], via="night", madeAt=T),
 }
 # Whose rules are their own in a store. The owner and the supervisor send every store.
 ALSO = {
@@ -143,6 +156,7 @@ ALSO = {
     "crewnotes": (OFFICE,), "rbalias": (CREW,), "gatepasses": (STORE,), "parts": (STORE,), "ledger": (STORE,),
     "purchases": (STORE,), "nightlist": (CREW,), "dutylog": (CREW,), "incidents": (CREW,),
     # The office writes policies whole, and of a bus and the garage's settings only the insurance part (marked so).
+    "hazri": (CREW,), "hazri ended": (CREW,),
     "policies": (OFFICE,), "policies off": (OFFICE,), "policies hand": (OFFICE,), "buses": (OFFICE,), "meta": (OFFICE,),
 }
 ODD = [True, 7, 1.5, "x", {"a": 1}, [[1]], None]
@@ -196,6 +210,8 @@ def named(name, data):
         rid = "cn-%s" % rid.replace("-", "")
     elif store == "meta":
         rid = "garage"                        # the one row of it that is shared
+    elif store == "hazri":
+        rid = "hz-%s-%s" % (REAL[name]["night"], rid)
     return store, rid, mine(store, rid, data)
 
 
@@ -238,7 +254,8 @@ def store_rows(rows):
 def forget(store):
     """Every case of a store off the table; what the others hang on stays."""
     c = sqlite3.connect(S.DB)
-    c.execute("DELETE FROM records WHERE store=? AND id NOT IN ('b1','d1','j1','i1','p1','cl-i1')", (store,))
+    c.execute("DELETE FROM records WHERE store=? AND id NOT IN ('b1','d1','j1','i1','p1','cl-i1',?)",
+              (store, "hn-" + HZ_ENDED))
     c.commit()
     c.close()
 
@@ -285,7 +302,10 @@ def main():
     known = set(S.WRITE_ROLES) - {s for s, roles in S.WRITE_ROLES.items() if not roles}
     check("a real record stands here for every store a phone may write", known <= {n.split(" ")[0] for n in REAL}, str(sorted(known - set(REAL))))
     store_rows([("buses", "b1", REAL["buses"]), ("drivers", "d1", REAL["drivers"]), ("jobcards", "j1", REAL["jobcards"]),
-                ("incidents", "i1", REAL["incidents"]), ("parts", "p1", REAL["parts"]), ("claims", "cl-i1", REAL["claims"])])
+                ("incidents", "i1", REAL["incidents"]), ("parts", "p1", REAL["parts"]), ("claims", "cl-i1", REAL["claims"]),
+                ("hazri", "hn-" + HZ_ENDED, {"id": "hn-" + HZ_ENDED, "night": HZ_ENDED, "list": ["b1"], "buses": {},
+                                             "people": {"d1": {"mark": "off", "rests": "none"}}, "items": [],
+                                             "entries": []})])
 
     ways = ("new", "whole", "change", "put right", "put right by a change")
     bad = {w: [] for w in ways}

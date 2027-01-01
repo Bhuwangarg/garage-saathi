@@ -380,6 +380,24 @@ var App = (function (root) {
           return early ? shown.then(null, function (e) { late(e); return rec; }) : shown;
         });
       },
+      /* Several records of one store as write() writes one: one transaction (DB.putMany), so a cut part way keeps all of
+         them or none, and one read of the store again after it. The crew hazri's Leave of up to 61 nights was a
+         transaction and a whole re-read of the store per night: 61 re-reads, seconds of a PC answering late, and a
+         power cut part way kept the first nights only (review the-floor-1 and the-floor-3). */
+      writeMany: function (store, objs, opts) {
+        var D = root.DB;
+        if (!D || typeof D.putMany !== 'function') return Promise.reject(new Error('no database'));
+        var early = opts && typeof opts.early === 'function' ? opts.early : null;
+        function late(e) { if (typeof console !== 'undefined' && console.error) console.error('[next] after a save', e); }
+        return Promise.resolve(D.putMany(objs.map(function (o) { return { store: store, obj: o }; }))).then(function () {
+          if (early) { try { early(objs); } catch (e) { late(e); } }
+          var shown = new Promise(function (go) { go(root.Cache ? root.Cache.load([store]) : null); }).then(function () {
+            if (sess()) sess().redraw();
+            return objs;
+          });
+          return early ? shown.then(null, function (e) { late(e); return objs; }) : shown;
+        });
+      },
       open: function (name, args, originEl) { return sheet(name, args, originEl); },
       go: function (id) { return go(id); },
       /* { arrived: true }: something came by itself, and a list that stands does not move under a hand (session.js redraw) */

@@ -28,6 +28,15 @@ const vm = require('vm');
 const ROOT = __dirname;
 const DB_SRC = fs.readFileSync(path.join(ROOT, 'v2', 'db.js'), 'utf8');
 const SYNC_FILE = path.join(ROOT, 'v2', 'sync.js');
+/* The stores this build syncs, as v2/sync.js lists them. A copy that has already read each of them from its beginning
+   keeps that list in v2Stores; without it, the first ticks also read the stores newest to this build from 0
+   (readNewStores), one page a tick, and a tick here would ask twice for a reason that is not this file's subject. */
+const ALL_STORES = (function () {
+  const m = /const STORES = \[([\s\S]*?)\];/.exec(fs.readFileSync(SYNC_FILE, 'utf8'));
+  const names = m ? m[1].replace(/\/\/[^\n]*/g, '').match(/'[a-z0-9]+'/gi) || [] : [];
+  return names.map((n) => n.slice(1, -1));
+})();
+if (ALL_STORES.length < 30 || ALL_STORES.indexOf('users') < 0) throw new Error('could not read the store list from v2/sync.js: ' + ALL_STORES.join(','));
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 
 // test_v2_stale.js's IndexedDB: requests answer on a later turn, a transaction completes once all of it has.
@@ -144,7 +153,8 @@ function load() {
   const clock = fakeClock(Date.UTC(2026, 11, 17, 9, 0, 0));
   const idb = newIDB();
   const store = { v2OwnState: JSON.stringify({ settled: true }), v2Token: 'u-sup.sig', v2ClockOffset: '0',
-    v2LastRev: '10', v2Outbox: '[]', v2SyncHeal_pullPaging_v1: '1', v2SyncBackfill_compdefvendtrip_v1: '1' };
+    v2LastRev: '10', v2Outbox: '[]', v2SyncHeal_pullPaging_v1: '1', v2SyncBackfill_compdefvendtrip_v1: '1',
+    v2Stores: JSON.stringify(ALL_STORES) };
   const ls = {
     getItem: (k) => (k in store ? store[k] : null),
     setItem: (k, v) => { store[k] = String(v); },

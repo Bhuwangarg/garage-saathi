@@ -70,6 +70,9 @@ const Sync = (function () {
                   // per-bus marks, and a claim's follow-ups. Ordinary writes, owner and supervisor only; the
                   // server stamps who and when. New stores, so the old app never has them.
                   'policies', 'claimnotes',
+                  // The crew hazri (crew-hazri-contract.md §3): marks made on a phone, and the stored nights and
+                  // closed months the server writes. Without it here a mark made offline would never leave.
+                  'hazri',
                   // redPro data, written only by the server from the office collector.
                   // Pulled, never pushed (the server refuses any client write).
                   'rbservices', 'rbreviews', 'rbcomplaints', 'rbassign',
@@ -1897,6 +1900,25 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       return { ok: true, body: await res.json() };
     } catch (e) { return { offline: true }; }
   }
+  /* The crew hazri's two asks that need the server (crew-hazri-contract.md §10.0): close a month, and read one older
+   * than the device keeps. { ok, body } | { offline } | { failed: status, body }: the body of a refusal is handed on
+   * because Close's 409 names the nights that block it. Neither writes to the device's store. */
+  async function hazriAsk(ask) {
+    if (typeof navigator !== 'undefined' && navigator && navigator.onLine === false) return { offline: true };
+    try {
+      const res = await ask();
+      if (!res.ok) {
+        let body = null;
+        try { body = await res.json(); } catch (e) { /* not JSON: the status says it */ }
+        return { failed: res.status, body };
+      }
+      return { ok: true, body: await res.json() };
+    } catch (e) { return { offline: true }; }
+  }
+  const hazriClose = (ym) => hazriAsk(() => fetch(baseUrl() + '/hazri/close',
+    { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ month: ym }) }));
+  const hazriMonth = (ym) => hazriAsk(() => fetch(ownAnswer('/hazri/month?ym=' + encodeURIComponent(ym)),
+    { headers: authHeaders(), cache: 'no-store' }));
   // A driver/conductor's own redBus reviews, traced on the server (their phone is not sent the
   // reviews themselves). null when offline or signed out: the app keeps showing the last copy.
   async function myReviews() {
@@ -2933,6 +2955,35 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       }
     }
     if (added) savePhotoQ();
+    await requeueMarks(gen);
+  }
+  /* A CREW HAZRI MARK MADE HERE THAT NEVER REACHED THE SERVER (review the-floor-1). The list of what is still to send
+   * is in the small storage, and Chrome writes that to the disk well after IndexedDB has the record (more than 30 s and
+   * less than 60 s, the review measured): a mark made with no signal and a power cut inside that was on the device,
+   * shown as made, and never sent, so nothing that reads the server had it (the month, its Close, the salary sheet).
+   * The server stamps `receivedAt` on every hz- entry it takes, and stores it above the phone's own stamp, so the next
+   * pull brings that copy back here (test_hazri_server.py 3c); one made here and never taken has none. Each of those
+   * goes back on the list, before the first tick, as a photo does above. Not one the server refused (quarantine: it
+   * would only be refused again), nor one already listed here or in another tab. An entry is never changed once
+   * written (contract §5 #3), so sending one the server took and this phone has not pulled yet is a no-op there (3d).
+   * The fault is the data layer's and older than the hazri; the hazri's entries are the ones that carry the stamp to
+   * tell them by. Its cost, Chrome 109 at 6x, the speed suite's 70 stored nights: one read of the store, 67 to 120 ms,
+   * and 128 to 188 ms with 3,500 entries besides; an empty store, as every role but the hazri's has, 2 to 14 ms. */
+  async function requeueMarks(gen) {
+    let rows = [];
+    try { rows = (await DB.all('hazri')) || []; } catch (e) { return; }
+    if (gen !== copyGen) return;
+    readList();
+    let added = 0;
+    for (const r of rows) {
+      if (!r || r._deleted || typeof r.id !== 'string' || r.id.indexOf('hz-') !== 0 || r.receivedAt != null) continue;
+      const key = 'hazri|' + r.id;
+      if (outbox.has(key) || others.has(key) || quarantine[key]) continue;
+      takeUp(key);
+      if (!outboxBy[key] && actor) outboxBy[key] = actor;
+      added++;
+    }
+    if (added) { saveOutbox(); kick(); }
   }
 
   // ---- Offline photo queue --------------------------------------------------
@@ -3707,10 +3758,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * has yesterday's page open never reached it: no premium, no document, no mark, until the next sign-in, and a policy
    * corrected there lost what it could not see for everybody. Each copy keeps the names it has been filled with, and the
    * first start of a build with more reads the new ones from their beginning, behind the cursor. A copy with no names was
-   * filled before there was a list, by a build that knew all but the two of the insurance tracker. */
+   * filled before there was a list, by a build that knew all but the two of the insurance tracker and hazri. */
   function readNewStores() {
     try {
-      const had = parseJson(ls.getItem('v2Stores'), null) || STORES.filter((s) => s !== 'policies' && s !== 'claimnotes');
+      const had = parseJson(ls.getItem('v2Stores'), null) || STORES.filter((s) => s !== 'policies' && s !== 'claimnotes' && s !== 'hazri');
       const fresh = STORES.filter((s) => had.indexOf(s) < 0);
       if (lastRev > 0) fresh.reverse().forEach(addRefetch);
       if (fresh.length || !ls.getItem('v2Stores')) ls.setItem('v2Stores', JSON.stringify(STORES));
@@ -3892,7 +3943,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     quarantine = {}; saveQuarantine(); saveOutbox(); kick();
   }
 
-  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, changePin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, insuranceActive, changelog, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, claimPreview, claimSend, importOldClaims, busRead, busSave, fleet, latest, uploadPhoto,
+  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, changePin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, insuranceActive, changelog, hazriClose, hazriMonth, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, claimPreview, claimSend, importOldClaims, busRead, busSave, fleet, latest, uploadPhoto,
            queuePhoto, uploadError, photoRefused, remove, clearQuarantine, settleOwn,
            // Each person's own copy (audit A3, round 2): the switch, the move from one shared copy, the cap, the
            // sign-out clean-up, and the refused records one by one.

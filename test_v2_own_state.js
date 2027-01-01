@@ -477,10 +477,10 @@ function oldAppState() {
     check('8. a copy an earlier build left wrong: both records are right at the first opening of this one', one.v5 && one.v20 === 'Renamed by the office', JSON.stringify(one));
     check('...a page a tick, without the GPS events, and nothing on the screen went back to "loading"',
       JSON.stringify(one.again.filter((p) => !p.only).map((p) => [p.since, p.defer])) === '[[0,"gpsevents"],[5,"gpsevents"]]' && !one.fell && one.lastRev === 30 && !one.left, JSON.stringify(one));
-    /* This copy keeps no list of the stores it was filled with: it was filled before insurance, by a build that went past these two. */
-    check('...the two stores new since that build are each read once from their beginning, and no other',
-      JSON.stringify(one.again.filter((p) => p.only).map((p) => [p.stores, p.since]).sort()) === '[["claimnotes",0],["policies",0]]'
-        && ['policies', 'claimnotes'].every((n) => parse(s, 'v2Stores', []).indexOf(n) >= 0), JSON.stringify({ again: one.again, stores: s.v2Stores }));
+    /* This copy keeps no list of the stores it was filled with: it was filled before insurance, by a build that went past these two, and hazri. */
+    check('...the three stores new since that build are each read once from their beginning, and no other',
+      JSON.stringify(one.again.filter((p) => p.only).map((p) => [p.stores, p.since]).sort()) === '[["claimnotes",0],["hazri",0],["policies",0]]'
+        && ['policies', 'claimnotes', 'hazri'].every((n) => parse(s, 'v2Stores', []).indexOf(n) >= 0), JSON.stringify({ again: one.again, stores: s.v2Stores }));
     check('...and never again', two.again.length === 0, JSON.stringify(two.again));
   }
 

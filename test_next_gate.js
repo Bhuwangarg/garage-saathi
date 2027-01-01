@@ -47,7 +47,9 @@ const FIXTURE = '\n# ---- test_next_gate.js: a bus and its driver per check, on 
   '    rec("buses", bid, {"regNo": reg, "routeLabel": "Test City A - Test City B", "status": "active", "odometer": 100000})\n' +
   '    rec("drivers", cid, {"name": "Test Driver " + reg[-4:], "phone": "00000 00000", "crewRole": "driver", "status": "active",\n' +
   '        "busId": bid, "driverSlot": 1, "docs": {}, "userId": None})\n' +
-  'tonight = time.strftime("%Y-%m-%d", time.gmtime(now / 1000 + 19800))\n' +
+  /* the list is filed under the hazri night (06:00 to 06:00 IST), as Tonight reads it: by the calendar day these four were
+     not on tonight's list between midnight and six */
+  'tonight = time.strftime("%Y-%m-%d", time.gmtime(now / 1000 + 19800 - 6 * 3600))\n' +
   'rec("nightlist", "nl-" + tonight, {"date": tonight, "buses": {bid: {"running": True} for bid in ' + JSON.stringify(Object.values(BUS)) + '}})\n' +
   'make_user("sup2", "Test Second Supervisor", "supervisor")\n';
 const K = kit({ prefix: 'NEXTGATE', tag: 'gate', root: __dirname, pinUsers: ['u-owner', 'u-sup'], fixture: RR.FIXTURE + FIXTURE, after: RR.AFTER });

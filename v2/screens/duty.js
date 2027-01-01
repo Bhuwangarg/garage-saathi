@@ -803,6 +803,16 @@
   var picks = null;
   var picksFor = '';
 
+  /* THE LOOKUP AS THE PERSON IS FILLING IT IN (CI on 2f7fa3d, 27 Dec 2026), kept for the reason `picks` is. The bus
+   * chosen and the date typed were in the page alone until Show put them in the route, and the lookup was drawn from
+   * the route: a background redraw between the two (in CI, 140 ms after the bus was chosen, the cursor on the picker's
+   * Change; a job card made on another device coming in is one) drew the bus search empty and the date blank again, and
+   * Show stayed greyed over a bus and a date entered. They are written down at each choice and each key (lookReady)
+   * and drawn back. `over` is the route's bus and date they were entered over: Show, or Back to another lookup, moves
+   * the route, and then the route is what is drawn. `null` when nothing is being entered, and whenever the lookup is
+   * not the tab on the screen. test_v2_find_browser.js makes the card come in late, twice. */
+  var look = null;
+
   function isTicked(p) {
     var id = p && p.bus ? String(p.bus.id) : '';
     if (picks && has(picks, id)) return picks[id] === true;
@@ -1020,13 +1030,16 @@
     if (P && typeof P.source === 'function') {
       P.source(LOOK_PICK, arr(v._busByIdList).map(function (b) { return { id: String(b.id), label: String(b.regNo || b.id), find: String(b.id) }; }));
     }
+    // What the person has entered and not yet shown, else what the route asked for (`look`, above).
+    var now = lookNow(L);
     var out = '<div class="dt-look">'
-      + (P && typeof P.html === 'function' ? P.html({ name: LOOK_PICK, label: say('dtPickBus'), value: L.busId || '' }) : '')
+      + (P && typeof P.html === 'function' ? P.html({ name: LOOK_PICK, label: say('dtPickBus'), value: now.bus }) : '')
       + '<input type="date" class="field dt-look-date" aria-label="' + esc(say('dtOnDate'))
-      + '" value="' + esc(L.date || '') + '">'
+      + '" value="' + esc(now.date) + '">'
       + '<button type="button" class="btn dt-look-go" data-act="show"'
-      + (L.ready ? '' : ' aria-disabled="true"') + '>' + esc(say('dtShow')) + '</button>'
+      + (now.bus && now.date ? '' : ' aria-disabled="true"') + '>' + esc(say('dtShow')) + '</button>'
       + '</div>';
+    // The rows are what Show asked for, the route's bus and date, whatever is being entered above them.
     if (!L.ready) return out;
     if (!L.rows.length) {
       // Naming the horizon so the reader does not read "nobody" as "the bus ran
@@ -1065,6 +1078,7 @@
     });
 
     var pane;
+    if (v.tab !== 'lookup') look = null;
     if (v.kind === 'error') {
       pane = typeof root.errorState === 'function'
         ? root.errorState(say('dtError'), retry) : '';
@@ -1575,13 +1589,21 @@
     var pk = d && d.querySelector ? d.querySelector('[data-picker="' + LOOK_PICK + '"]') : null;
     return P && pk ? P.value(pk) : '';
   }
-  // Show is pressable once a bus and a date are both there.
+  function overOf(busId, date) { return (busId == null ? '' : String(busId)) + '|' + (date == null ? '' : String(date)); }
+  // The bus and the date the lookup is drawn with: as the person left them over this route, else the route's own.
+  function lookNow(L) {
+    if (look && look.over !== overOf(L.busId, L.date)) look = null;
+    return look ? { bus: look.bus, date: look.date } : { bus: L.busId || '', date: L.date || '' };
+  }
+  // Show is pressable once a bus and a date are both there. What is there is written down, for the next redraw.
   function lookReady() {
     var d = doc();
     var btn = d && d.querySelector ? d.querySelector('.dt-look-go') : null;
     var date = d && d.querySelector ? d.querySelector('.dt-look-date') : null;
     if (!btn) return;
-    if (lookBus() && date && date.value) btn.removeAttribute('aria-disabled'); else btn.setAttribute('aria-disabled', 'true');
+    var p = paramsNow();
+    look = { over: overOf(p.bus, p.date), bus: lookBus(), date: date ? String(date.value || '') : '' };
+    if (look.bus && look.date) btn.removeAttribute('aria-disabled'); else btn.setAttribute('aria-disabled', 'true');
   }
   function onPick(ev) { var dt = ev && ev.detail; if (dt && dt.name === LOOK_PICK) lookReady(); }
 
@@ -1592,6 +1614,7 @@
     // The read is local and usually instant, but on 418 duty-log rows on a Core
     // 2 Duo it is not: a button that said nothing would be pressed twice.
     if (btn) { btn.setAttribute('aria-disabled', 'true'); btn.textContent = say('dtLooking'); }
+    look = null;                      // shown: the route holds them now
     go({ tab: 'lookup', bus: sel ? sel.value : '', date: date ? date.value : '' });
   }
 
@@ -1730,7 +1753,7 @@
     unmount: unmount,
     // Test seam only, the shape of Router._reset: a node suite cannot reload a
     // classic script per case.
-    _reset: function () { bound = false; loading = false; }
+    _reset: function () { bound = false; loading = false; look = null; }
   };
 
   if (root.Router && typeof root.Router.register === 'function') root.Router.register(ID, api);

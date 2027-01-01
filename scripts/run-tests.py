@@ -287,7 +287,16 @@ def _unread_port_vars():
 # it is measured. A timing check run beside eight competitors reports the pool,
 # not the code, and a gate that goes red for the machine teaches people to ignore
 # it.
-TIMED = {"test_outside_cost.py"}
+#
+# test_next_hazri_speed_browser.js holds crew-hazri-ui.md 15's budgets B1-B8 at
+# 6x. On this machine, same code, same fixture, 27 Dec 2026:
+#
+#   in this pool, 8 workers   killed at 300 s, load 12-27 (twice)   -> TIMEOUT
+#   run by itself             171 s, load 0.2-1.1, 6 budgets missed -> red
+#
+# It judges a figure only below load 6, so in the pool even a run that finished
+# would print "not judged". Here it finishes and is judged. Nothing in it moved.
+TIMED = {"test_outside_cost.py", "test_next_hazri_speed_browser.js"}
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 

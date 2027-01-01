@@ -5,8 +5,9 @@
  * and "Crew manager". Look: docs/v2/plan/juice/desk-driver-tonight.html, the Supervisor Tonight phone.
  *
  * RULES FROM v2, re-implemented (no v2/screens file is loaded):
- *   - tonight's record, and which buses run: v2/night.js (`nl-<IST date>`; a bus runs only on `running === true`; NO
+ *   - tonight's record, and which buses run: v2/night.js (`nl-<date>`; a bus runs only on `running === true`; NO
  *     record is "nobody has decided", which is not the same as "no buses run tonight") and duty.js tonight()/runningIn().
+ *     The date is the hazri night (NextHazri.nightOf, 06:00 to 06:00 IST): until 06:00 this screen keeps the evening.
  *   - who sits where: v2/seats.js, the one seat rule. A bus still needs somebody when Driver 1 OR the conductor is empty
  *     (duty.js needsSomebody): Driver 2 is a relief seat and does not hold the count open.
  *   - a driver is free tonight when they sit on no bus that runs tonight (duty.js tonight() `free`, freeList()).
@@ -14,8 +15,8 @@
  *     row, and (only for a role the server lets write a bus) the bus's v1 field. No `by` is sent: the server stamps it.
  *   - saving the list: duty.js save() -- ONE Night.setRunning per bus whose state changed, so two people picking in the
  *     same minute lose only the buses they disagree about.
- *   - the check for a bus tonight: v2/screens/gate.js currentCheck() (tonight's date, or started within 20 hours: a 20:00
- *     check is still tonight's at 02:00), never a second one for the same bus.
+ *   - the check for a bus tonight: the one whose `night` (stamped by the server, contract 8) is tonight, or until it is
+ *     stamped the one started in this night; never a second one for the same bus.
  *   - the ten items, outcome(), payload(), the release and the send: gate.js GATE_ITEMS, outcome(), payload(), release(),
  *     send(). An item answered "pass" without the photo it needs is NOT answered; a "problem" without a note is not
  *     either. The driver photo must be a HOSTED url, never bytes (gate.js note 5: a data: selfie cannot be patched out).
@@ -68,6 +69,10 @@ var NextTonight = (function (root) {
     flTSeated: { en: '{0} is on {1}', hi: '{0} अब {1} पर है' },
     flTTakenOff: { en: '{0} is off {1}', hi: '{0} अब {1} पर नहीं है' },
     flTSeatFail: { en: 'Not saved. Try again.', hi: 'सेव नहीं हुआ। फिर कोशिश करें।' },
+    /* the hazri's words that only this screen's seat picker says (crew-hazri-ui.md 14.1) */
+    hzMarkedTonight: { en: '{0}: {1} tonight.', hi: '{0}: आज रात {1}।' },
+    hzFreeAbsent: { en: 'Marked Absent tonight', hi: 'आज रात ग़ैरहाज़िर' },
+    hzFreeLeave: { en: 'On leave tonight', hi: 'आज रात अवकाश पर' },
     flTListTitle: { en: 'Which buses run tonight?', hi: 'आज रात कौन सी बसें चलेंगी?' },
     flTListSearch: { en: 'Search a bus number', hi: 'बस नंबर खोजें' },
     flTListSave: { en: 'Save tonight’s list ({0} buses)', hi: 'आज रात की सूची सेव करें ({0} बसें)' },
@@ -142,7 +147,6 @@ var NextTonight = (function (root) {
   });
 
   var HOLD_MS = 1500;                  // v2/screens/gate.js HOLD_MS: the owner's number
-  var WINDOW_MS = 20 * 3600000;        // gate.js WINDOW_MS
   var IST = 19800000;
   var STORES = ['nightlist', 'buses', 'drivers', 'dutylog', 'gatechecks', 'users'];
   var SEAT_KEYS = ['d1', 'd2', 'con'];
@@ -180,8 +184,15 @@ var NextTonight = (function (root) {
     var d = new Date(ms + IST);
     return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes());
   }
-  /* v2/night.js dayKey: the garage's night, IST by a fixed offset, so every phone files tonight under one id. */
+  /* The night everything here is filed under: the hazri's, which runs to 06:00 IST the next morning, so a bus ticked at
+     00:30 lands on the evening's list. Looked up at each call: hazri.js loads after this file, and a node test that
+     loads this file alone keeps the calendar day. */
   function dayKey(ms) {
+    var H = root.NextHazri;
+    return H && H.nightOf ? H.nightOf(ms) : calendarKey(ms);
+  }
+  /* v2/night.js dayKey: the calendar day, IST by a fixed offset. A gate check's `date` is still this (contract 8). */
+  function calendarKey(ms) {
     var N = root.Night;
     if (N && typeof N.dayKey === 'function') return N.dayKey(ms);
     return new Date(ms + IST).toISOString().slice(0, 10);
@@ -202,11 +213,10 @@ var NextTonight = (function (root) {
 
   /* gate.js currentCheck(): the check to carry on with for this bus, in ANY status. */
   function currentCheck(checks, busId, now) {
-    var today = dayKey(now);
+    var tonight = dayKey(now);
     var mine = live(checks).filter(function (c) {
       if (String(c.busId || '') !== String(busId)) return false;
-      var started = num(c.startedAt) || 0;
-      return c.date === today || (now - started) < WINDOW_MS;
+      return (c.night || (num(c.startedAt) ? dayKey(c.startedAt) : '')) === tonight;
     });
     mine.sort(function (a, b) { return (b.startedAt || 0) - (a.startedAt || 0); });
     return mine[0] || null;
@@ -267,7 +277,7 @@ var NextTonight = (function (root) {
     return {
       id: o.id || ('gc-' + at.toString(36) + Math.floor(Math.random() * 1e9).toString(36)),
       busId: String(bus.id), regNo: bus.regNo || '', driverId: String(crew.id), driverName: crew.name || '',
-      startedAt: at, date: dayKey(at), selfie: photo, faceVerified: false,
+      startedAt: at, date: calendarKey(at), selfie: photo, faceVerified: false,
       lat: o.lat == null ? null : o.lat, lng: o.lng == null ? null : o.lng,
       onDutyBoard: o.onDutyBoard === true, status: 'open', items: {}
     };
@@ -360,10 +370,15 @@ var NextTonight = (function (root) {
       var s = seats.bus(b);
       SEAT_KEYS.forEach(function (k) { if (s[k]) taken[String(s[k].id)] = true; });
     });
-    var want = seat === 'con' ? 'conductor' : 'driver';
+    var want = seat === 'con' ? 'conductor' : 'driver', H = root.NextHazri, tonight = dayKey(now);
+    /* somebody already marked away tonight is offered last: he can still be seated, which says he came after all */
+    function away(id) {
+      var m = H ? H.markOf(c, id, tonight) : null;
+      return m === 'absent' || m === 'leave' ? m : null;
+    }
     return live(c.drivers).filter(function (p) { return Sx.active(p) && Sx.roleOf(p) === want && !taken[String(p.id)]; })
-      .map(function (p) { return { id: String(p.id), name: p.name || String(p.id), role: want, face: crewFace(p) }; })
-      .sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
+      .map(function (p) { return { id: String(p.id), name: p.name || String(p.id), role: want, face: crewFace(p), mark: away(String(p.id)) }; })
+      .sort(function (a, b) { return (a.mark ? 1 : 0) - (b.mark ? 1 : 0) || String(a.name).localeCompare(String(b.name)); });
   }
 
   /* ===== Writes ============================================================================================ */
@@ -438,7 +453,10 @@ var NextTonight = (function (root) {
 
   var view = { chip: 'all', q: '' };
 
+  /* One night has one name: the hazri's, when it is loaded. */
   function dateLine(date) {
+    var H = root.NextHazri;
+    if (H && H.nightName) return H.nightName(date);
     var d = new Date(date + 'T12:00:00Z'), loc = W.lang() === 'hi' ? 'hi-IN' : 'en-IN';
     try {
       return d.toLocaleDateString(loc, { weekday: 'long', timeZone: 'UTC' }) + ', ' + d.getUTCDate() + ' ' + d.toLocaleDateString(loc, { month: 'long', timeZone: 'UTC' });
@@ -498,16 +516,22 @@ var NextTonight = (function (root) {
   function copyNow() { return (typeof S !== 'undefined' && S && S.cache) || null; }
   /* -> true while they are being read and one of them is not in memory yet (today.js ensureLoaded says why that is asked) */
   function ensureLoaded(ctx) {
-    var key = ctx.user ? ctx.user.id : '';
+    var key = ctx.user ? ctx.user.id : '', stores = storesFor(ctx);
     if (askedOf !== copyNow()) asked = {};
     if (!asked[key]) {
-      var here = asked, load = ctx.load(STORES);
+      var here = asked, load = ctx.load(stores);
       here[key] = 'out';
       askedOf = copyNow();                     // after the asking: that begins a new copy itself when another person's was open
       load.then(function () { here[key] = 'in'; ctx.redraw(); }, function () { here[key] = ''; });
     }
     var c = cacheNow();
-    return asked[key] === 'out' && STORES.some(function (n) { return c[n] === undefined; });
+    return asked[key] === 'out' && stores.some(function (n) { return c[n] === undefined; });
+  }
+  /* the hazri's records are asked for only by a reader who may see them */
+  function storesFor(ctx) {
+    var H = root.NextHazri;
+    if (!H || !ctx.can('hazri')) return STORES;
+    return STORES.concat(H.STORES.filter(function (s) { return STORES.indexOf(s) < 0; }));
   }
   function cacheNow() { return (typeof S !== 'undefined' && S && S.cache) || {}; }
 
@@ -523,6 +547,8 @@ var NextTonight = (function (root) {
     /* ui.md 7.9: the crew manager's Tonight carries the fuel button; the supervisor adds fuel from Fleet. It is drawn
        whatever the duty board says: a fill at the pump does not wait for tonight's seats to be set (owner, 7 Dec). */
     if (ctx.role === 'crewmanager' && ctx.can('addFuel')) html += '<div class="fl-cta">' + K1.button({ label: tt('flTAddFuel'), icon: 'fuel', kind: 'secondary', act: 'flFuel', control: 'tonight-fuel' }) + '</div>';
+    /* the hazri's row, in every state: it is about earlier nights too */
+    if (!reading && typeof App !== 'undefined' && App.slotRows) html += App.slotGroup('tonightTop', ctx);
     if (state === 'loading') html += K1.skeleton(3);
     else if (state === 'unset' || state === 'none') {
       html += K1.empty({ icon: state === 'none' ? 'moon' : 'warning', title: tt(state === 'none' ? 'flTNoneTitle' : 'flTUnsetTitle'), sub: state === 'unset' ? tt('flTUnsetSub') : '' });
@@ -562,47 +588,81 @@ var NextTonight = (function (root) {
 
   /* ===== Seat picker ======================================================================================= */
 
+  /* args: { busId, seat }, and from a person's night (crew-hazri-ui.md 10) { why, page, backAs }: with `why` the mark is
+     already written there, so nothing is asked and none is written for the man who leaves. */
   function seatSpec(args, ctx) {
     var K1 = K(), busId = String(args.busId), seat = String(args.seat);
     var bus = byId(ctx.rows('buses'), busId) || { regNo: busId };
-    var seats = root.Seats.of(live(ctx.rows('drivers'))).bus(busId);
-    var holder = seats[seat];
+    var reg = bus.regNo || busId;
+    var H = root.NextHazri, U = root.NextHazriUi;
+    var hazri = !!H && !!U && ctx.can('hazri');
+    var busy = false;                                 // one change at a time: a second tap would move two people
+
+    function holderNow() { return root.Seats.of(live(ctx.rows('drivers'))).bus(busId)[seat] || null; }
+    function onList() { return runningIn(recFor({ nightlist: ctx.rows('nightlist') }, dayKey(ctx.now()))).indexOf(busId) >= 0; }
 
     function listBody(q) {
-      var n = String(q || '').toLowerCase().replace(/\s+/g, '');
-      var people = freeList({ nightlist: ctx.rows('nightlist'), drivers: ctx.rows('drivers') }, ctx.now(), busId, seat)
+      var n = String(q || '').toLowerCase().replace(/\s+/g, ''), holder = holderNow();
+      var people = freeList({ nightlist: ctx.rows('nightlist'), drivers: ctx.rows('drivers'), hazri: hazri ? ctx.rows('hazri') : [] }, ctx.now(), busId, seat)
         .filter(function (p) { return !n || String(p.name).toLowerCase().replace(/\s+/g, '').indexOf(n) >= 0; });
       var rowsHtml = people.length ? people.map(function (p) {
-        return K1.row({ act: 'flPick', args: p.id, avatar: { id: p.id, name: p.name, src: p.face }, title: p.name, right: tt(p.role === 'conductor' ? 'flTRoleCon' : 'flTRoleDriver') });
+        var row = { act: 'flPick', args: p.id, avatar: { id: p.id, name: p.name, src: p.face }, title: p.name, right: tt(p.role === 'conductor' ? 'flTRoleCon' : 'flTRoleDriver') };
+        if (p.mark) row.sub = tt(p.mark === 'absent' ? 'hzFreeAbsent' : 'hzFreeLeave');
+        return K1.row(row);
       }).join('') : K1.row({ title: { html: '<span class="k-muted">' + esc(tt('flTNobodyFree')) + '</span>' } });
       return '<div class="k-section"><h2 class="k-section-t">' + esc(tt('flTFree')) + '</h2></div><div class="k-group">' + rowsHtml + '</div>' +
         (holder ? '<div class="k-group fl-takeoff">' + K1.row({ act: 'flOff', title: { html: '<span class="fl-danger">' + esc(tt('flTTakeOff', [holder.name || holder.id])) + '</span>' } }) + '</div>' : '');
     }
 
-    return {
-      name: 'seatPicker', title: tt('flTSeatTitle', [tt(SEAT_WORD[seat]), bus.regNo || busId]), detent: 'large',
+    /* Seats `newId`, or with none takes the holder off. Whoever held the seat leaves it first, so that he is not left on
+       the bus as Driver 2 or in the overflow. On tonight's list a hazri reader is asked why he leaves: the absence is on
+       record with no other step. The mark is written before the seat: he did not come, whatever happens to the seat. */
+    function change(h, newId) {
+      if (busy) return;
+      var holder = holderNow();
+      if (!newId && !holder) return;
+      var person = newId ? byId(ctx.rows('drivers'), newId) : null, newName = (person && person.name) || newId;
+      var leaving = holder && String(holder.id) !== String(newId) ? holder : null;
+      var leavingName = leaving ? leaving.name || leaving.id : '';
+      var asks = !!leaving && hazri && !args.why && onList();
+      function done(ok) { if (!ok) throw new Error('not saved'); return ok; }
+      busy = true;
+      var asked = asks ? U.askWhy(h, { name: leavingName, seatWord: tt(SEAT_WORD[seat]), reg: reg, newName: newId ? newName : undefined }) : Promise.resolve('move');
+      asked.then(function (why) {
+        if (why === null) { busy = false; return; }   // Back, or the sheet closed: nothing is written
+        var marked = why === 'absent' || why === 'leave';
+        var first = marked ? H.write(ctx, { crewId: String(leaving.id), date: dayKey(ctx.now()), mark: why, via: 'seat' }) : Promise.resolve();
+        return first.then(function () { return leaving ? emptySeat(ctx, busId, seat, leaving.id).then(done) : true; })
+          .then(function () { return newId ? fillSeat(ctx, busId, seat, newId).then(done) : true; })
+          /* seating a man marked away tonight writes On duty for him; nothing is asked */
+          .then(function () { return newId && hazri ? H.markSeated(ctx, String(newId), busId, seat) : false; })
+          .then(function (came) {
+            h.close();
+            var said = newId ? tt('flTSeated', [newName, reg]) : tt('flTTakenOff', [leavingName, reg]), marks = [];
+            if (marked) marks.push(tt('hzMarkedTonight', [leavingName, U.markWord(why)]));
+            if (came) marks.push(tt('hzMarkedTonight', [newName, U.markWord('duty')]));
+            K1.toast(marks.length ? said + (W.lang() === 'hi' ? '। ' : '. ') + marks.join(' ') : said);
+          });
+      }).then(null, function () {
+        busy = false;
+        K1.toast(tt('flTSeatFail'));
+        var body = h.el.querySelector('#fl-sp-body'), q = h.el.querySelector('#fl-sp-q');
+        if (body) body.innerHTML = listBody(q ? q.value : '');
+      });
+    }
+
+    var spec = {
+      name: 'seatPicker', title: tt('flTSeatTitle', [tt(SEAT_WORD[seat]), reg]), detent: 'large', page: !!args.page,
       body: K1.search({ id: 'fl-sp-q', placeholder: tt('flTSeatSearch') }) + '<div id="fl-sp-body">' + listBody('') + '</div>',
       onOpen: function (h) {
         var q = h.el.querySelector('#fl-sp-q'), body = h.el.querySelector('#fl-sp-body');
         q.addEventListener('input', function () { body.innerHTML = listBody(q.value); });
-        K1.on(h.el, 'flPick', function (b) {
-          var p = byId(ctx.rows('drivers'), b.args);
-          fillSeat(ctx, busId, seat, b.args).then(function (ok) {
-            if (!ok) { K1.toast(tt('flTSeatFail')); return; }
-            h.close();
-            K1.toast(tt('flTSeated', [(p && p.name) || b.args, bus.regNo || busId]));
-          });
-        });
-        K1.on(h.el, 'flOff', function () {
-          if (!holder) return;
-          emptySeat(ctx, busId, seat, holder.id).then(function (ok) {
-            if (!ok) { K1.toast(tt('flTSeatFail')); return; }
-            h.close();
-            K1.toast(tt('flTTakenOff', [holder.name || holder.id, bus.regNo || busId]));
-          });
-        });
+        K1.on(h.el, 'flPick', function (b) { change(h, String(b.args)); });
+        K1.on(h.el, 'flOff', function () { change(h, null); });
       }
     };
+    if (args.backAs !== undefined) spec.backAs = args.backAs;
+    return spec;
   }
 
   /* ===== Tonight's list ==================================================================================== */
@@ -970,9 +1030,12 @@ var NextTonight = (function (root) {
         });
         K1.on(h.el, 'gDecide', function (b) {
           st.decide = String(b.args); st.reasonErr = false; paint();
-          /* A reason typed for the sending before is in the box, and the box is under the ten items: seen before it is saved. */
+          /* A reason typed for the sending before is in the box, and the box is under the ten items: seen before it is saved.
+             Its card is what is brought into view, not the box: on Chrome 109 the textarea (a scroller itself) came to
+             rest a pixel short, its bottom under the sheet's edge (test_next_gate.js G3, red there every time). */
           var box = st.reason ? h.el.querySelector('#fl-g-reason') : null;
-          if (box) box.scrollIntoView({ block: 'nearest' });
+          var card = box && typeof box.closest === 'function' ? box.closest('.fl-block') : null;
+          if (box) (card || box).scrollIntoView({ block: 'nearest' });
         });
         K1.on(h.el, 'gDecideSave', function () {
           if (st.busy) return;                                 // the second tap of a double tap
@@ -1019,7 +1082,7 @@ var NextTonight = (function (root) {
 
   var api = {
     rows: rows, freeList: freeList, currentCheck: currentCheck, outcome: outcome, payload: payload, decisionOf: decisionOf,
-    gateState: gateState, runningIn: runningIn, dayKey: dayKey, crewOfBus: crewOfBus, fillSeat: fillSeat, emptySeat: emptySeat,
+    gateState: gateState, runningIn: runningIn, dayKey: dayKey, dateLine: dateLine, crewOfBus: crewOfBus, fillSeat: fillSeat, emptySeat: emptySeat,
     view: view, STORES: STORES, GATE_ITEMS: GATE_ITEMS, HOLD_MS: HOLD_MS
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

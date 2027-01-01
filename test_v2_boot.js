@@ -270,8 +270,8 @@ async function main() {
 
   const T = Cache.LOCAL_HISTORY_DAYS;
   const WANT = { gpsevents: 60, triplog: 150, stockmoves: 210, usage: 120,
-                 audits: 395, dutylog: 395, nightlist: 395 };
-  check('LOCAL_HISTORY_DAYS holds all seven rows and nothing else',
+                 audits: 395, dutylog: 395, nightlist: 395, hazri: 100 };
+  check('LOCAL_HISTORY_DAYS holds all eight rows and nothing else',
         Object.keys(T).sort().join() === Object.keys(WANT).sort().join());
   check('…every window is the server\'s send window plus 30 days',
         Object.keys(WANT).every((k) => T[k] === WANT[k]));

@@ -44,6 +44,7 @@ for _k in ("DATABASE_URL", "TURSO_URL", "TURSO_DATABASE_URL"):
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import hazri_rules  # noqa: E402
 import sync_server as S  # noqa: E402
 
 FAILS = []
@@ -165,7 +166,10 @@ def same(label, actor, wire):
     r = S.push(json.loads(wire), actor)
     after = everything()
     moved = ["%s/%s: %s" % (k[0], k[1], difference(before.get(k), after[k]))
-             for k in sorted(after) if after[k] != before.get(k)]
+             for k in sorted(after) if after[k] != before.get(k)
+             # The server's own: a crew hazri night that ended between the two sendings, on this suite's clock, is
+             # stored by the second (sync_server._hazri_close). No phone's sending wrote it.
+             and not (k[0] == "hazri" and k[1].startswith("hn-"))]
     if len(ALERTS) != told:
         moved.append("the office was alerted again")
     check(label, r["applied"] == len(json.loads(wire)) and not r["refused"] and not moved,
@@ -808,10 +812,27 @@ def dict_id(write, rid):
     return write[0], dict(write[1], id=rid)
 
 
+def marks(p):
+    """The crew hazri's mark (crew-hazri-contract.md §12): the phone never had who, when or the night's stamp, and
+    sends its busId-less mark as it made it."""
+    man = "d-hz-%s" % p.x
+    p.lands(OWNER, ("drivers", {"id": man, "name": "Test Arun", "crewRole": "driver", "status": "active"}))
+    night = hazri_rules.night_of(S.now_ms())
+    for who in (OWNER, SUP, CM):
+        rid = "hz-%s-%s-%s" % (night, p.x, who["id"])
+        mark = {"id": rid, "night": night, "crewId": man, "mark": "absent", "over": [], "via": "night",
+                "madeAt": S.now_ms()}
+        wire = p.twice("the %s's mark in the crew hazri" % who["role"], who, ("hazri", mark))
+        if wire:
+            judged("...and another mark under its id is not that write", who, said(wire, mark="off"),
+                   "a hazri mark cannot be changed or deleted once written")
+
+
 for phone in (Phone(False), Phone(True)):
     print("\n%s" % ("As Next sends it, with base and touched where it does" if phone.pair
                     else "As v1 and older phones send it"))
     scenes(phone)
+    marks(phone)
 
 print("\nEvery store a phone writes, by every role that writes it")
 wanted = {(s, r) for s, roles in S.WRITE_ROLES.items() if s not in S.SERVER_INGEST_ONLY for r in roles}
