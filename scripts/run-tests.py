@@ -32,9 +32,11 @@ import subprocess
 import sys
 import time
 
-# A suite's time limit. GS_TEST_TIMEOUT shortens it, for one thing only: cutting a run off on purpose, to show that
+# A suite's time limit: for one that hangs, so well past what the longest takes. It was 300 s, and on 1 Jan 2027 the
+# longest (test_v2_layout_1024_owner_hi_browser.js) took 287 s on one of GitHub's machines and 189 s on another, the same
+# commit at the same time. GS_TEST_TIMEOUT shortens it, for one thing only: cutting a run off on purpose, to show that
 # what it started does not live on (round 6b, the audit's list of 29 Nov, point 6). The hook never sets it.
-TIMEOUT = int(os.environ.get("GS_TEST_TIMEOUT") or 300)
+TIMEOUT = int(os.environ.get("GS_TEST_TIMEOUT") or 600)
 SLOW_S = 20            # anything over this is reported, so slowness stays visible
 
 # Suites too slow to sit in a pre-push hook, with the measured time and the
