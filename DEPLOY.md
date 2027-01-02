@@ -93,6 +93,11 @@ ALTER TABLE records ADD COLUMN IF NOT EXISTS heard TEXT;
 
 Going back to an older build needs nothing undone: it leaves the column alone.
 
+## The buses' positions to Mahalaxmi OS
+
+Off until `MAHALAXMI_OS_URL`, `MAHALAXMI_OS_KEY` and `CRON_SECRET` are set for Production in Vercel and the app is
+redeployed. What they are, how to see that it works and what an alarm means: `docs/v2/plan/bus-track-sender.md`.
+
 ## Local development
 One server: `sync_server.py` serves the app and the sync API from the same port.
 
