@@ -12,7 +12,9 @@ name: Health
 # through exactly the outage it was supposed to catch.
 #
 # A failed scheduled run emails the repository owner, which is the whole alerting
-# this project has. Treat a mail from here as the database being unreachable.
+# this project has. Treat a mail from here as the database being unreachable, or, when
+# the run says so, as the positions sent to Mahalaxmi OS having stopped
+# (docs/v2/plan/bus-track-sender.md): that one mails for an hour and then stays in /health.
 on:
   schedule:
     - cron: '*/10 * * * *'
@@ -40,6 +42,10 @@ jobs:
               sha=$(jq  -r '.commit // "?"'   /tmp/h.json)
               err=$(jq  -r '.dbError // ""'   /tmp/h.json)
               if [ "$dbok" = "true" ]; then
+                if [ "$(jq -r '.busTrack.raise // false' /tmp/h.json)" = "true" ]; then
+                  echo "::error::bus positions to Mahalaxmi OS: $(jq -r '.busTrack.alarm' /tmp/h.json) — see docs/v2/plan/bus-track-sender.md"
+                  exit 1
+                fi
                 echo "OK — db=$mode commit=$sha"
                 exit 0
               fi
