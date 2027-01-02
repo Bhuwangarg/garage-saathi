@@ -63,7 +63,7 @@ for 80 buses with 2 new positions each.
 | 422, 413 or another refusal | That message is never sent again, its buses wait, the others go on. Alarm | Fix the program. Each new deployment tries those buses once more |
 | 409: a used number | The same positions go under a new number 2 minutes later. Alarm | Look why, if it comes again |
 | The timer does not come in (`"timer": false`) | Nothing is sent | Set `CRON_SECRET`, redeploy |
-| The run is killed half way | The next run after 2 minutes sends the same message again | Nothing |
+| The run is killed half way | Within 4 minutes another run sends the same message again | Nothing |
 | Down for more than 47 hours | Older positions are given up | Nothing |
 
 An alarm is a line `ALARM` in the log and `alarm` in `/health`. For its first hour it also fails the GitHub check
@@ -93,4 +93,5 @@ python3 scripts/bustime-import.py import --source site --pickups pickup-master.c
 ```
 
 `check` needs no database and shows what is missing. `import` leaves out stops without coordinates and services with
-fewer than two stops that have them. The sender notices a new timetable within an hour.
+fewer than two stops that have them, so the place told for a town is its first one **that has coordinates**, not always
+its first. The sender notices a new timetable within an hour.
