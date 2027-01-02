@@ -47,6 +47,7 @@ import wa_client
 import claim_mail
 import bustime_store   # bus timing: docs/superpowers/specs/2026-12-21-bus-timing-design.md
 import bustime_jobs
+import bus_track       # our buses' positions to Mahalaxmi OS: docs/v2/plan/bus-track-sender.md
 import insurance_jobs
 import insurance_rules
 import hazri_rules      # the crew hazri: docs/v2/plan/crew-hazri-contract.md
@@ -1158,6 +1159,12 @@ def db():
             bustime_store.ensure_schema(c)
         except Exception as e:                       # a missing feature table must not stop a boot
             print("bus-timing schema skipped: %s" % type(e).__name__)
+        # The sender's tables only once it is switched on, and before _close_tables below, which shuts them.
+        if bus_track.settings(os.environ):
+            try:
+                bus_track.ensure_schema(c)
+            except Exception as e:
+                print("bus-track schema skipped: %s" % type(e).__name__)
         _close_tables(c)
         _SCHEMA_OK = True
     return c
@@ -7616,7 +7623,7 @@ def _changelog_table(c):
 
 # Every table this server makes, the bus timing's from its own module.
 _OWN_TABLES = ("records", "users", "sys", "pushsubs", "alertsubs", "gpslive", "loginfails", "disabledlogins", "aiusage",
-               "ratelimit", "changelog") + bustime_store.TABLES
+               "ratelimit", "changelog") + bustime_store.TABLES + bus_track.TABLES
 
 
 def _close_tables(c):
@@ -10965,6 +10972,50 @@ def bus_tick():
     return 200, out
 
 
+def _bus_db(fn):
+    """fn(connection), with the connection handed back and _lock left before this returns (bus_track.run)."""
+    with _lock:
+        c = db()
+        try:
+            return fn(c)
+        finally:
+            c.close()
+
+
+def _bus_track_timer(auth_header):
+    """The host's timer. Vercel sends CRON_SECRET with every call of vercel.json's `crons` once it is set; the scheduler's
+    token opens the door too, for a run started by hand."""
+    secret = os.environ.get("CRON_SECRET", "").strip()
+    return (len(secret) >= 16 and _secret_eq(auth_header, "Bearer " + secret)
+            or len(AI_CRON_TOKEN) >= 24 and _secret_eq(auth_header, "Bearer " + AI_CRON_TOKEN))
+
+
+def bus_track_run(auth_header):
+    """GET /bus/track, every 2 minutes -> (status, body). Switched off it answers so and asks the database nothing."""
+    cfg = bus_track.settings(os.environ)
+    if cfg is None:
+        return 200, {"ok": True, "on": False}
+    if not _bus_track_timer(auth_header or ""):
+        return 401, {"error": "unauthorized"}
+    try:
+        out = bus_track.run(_bus_db, cfg)
+    except Exception as e:                           # what was stored is stored: the next run goes on from there
+        print("bus-track run failed: %s" % type(e).__name__, flush=True)
+        return 502, {"ok": False, "error": "bus track run failed: %s" % type(e).__name__}
+    print("bus-track: %s" % json.dumps(out), flush=True)
+    return 200, out
+
+
+def _bus_track_health():
+    if bus_track.settings(os.environ) is None:
+        return {"on": False, "note": bus_track.note(os.environ)}
+    timer = len(os.environ.get("CRON_SECRET", "").strip()) >= 16
+    try:
+        return dict(bus_track.health(_bus_db, now_ms()), timer=timer)
+    except Exception as e:
+        return {"on": True, "timer": timer, "error": type(e).__name__}
+
+
 def bus_assign(body):
     b = body if isinstance(body, dict) else {}
     date, sid, reg = _bus_date(b.get("date")), str(b.get("serviceId") or ""), b.get("reg")
@@ -11274,6 +11325,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path.startswith(("/photos/", "/uploads/")):
             return self._photo(path.split("/", 2)[2])       # before _boot(): it needs no database
+        if path == "/bus/track":                            # the host's timer; before _boot() too: switched off it asks nothing
+            return self._send(*bus_track_run(self.headers.get("Authorization")), cache="no-store")
         self._boot()
         u = urlparse(self.path)._replace(path=self._unversion(urlparse(self.path).path))
         if "%00" in u.query or "\x00" in u.query:           # in no text a database keeps, and Postgres raises when asked for it
@@ -11392,7 +11445,10 @@ class Handler(BaseHTTPRequestHandler):
                                      "mailMaxMb": claim_mail.config()["maxMb"],
                                      # Whether the insurance reminders can go out: a yes/no,
                                      # never a number.
-                                     "insuranceWaSet": insurance_wa_set()})
+                                     "insuranceWaSet": insurance_wa_set(),
+                                     # The buses' positions to Mahalaxmi OS: on or off, when it last answered, and
+                                     # an alarm, which health.yml turns into a mail.
+                                     "busTrack": _bus_track_health()})
         # The login screen is built from whoever this device knows about, and a
         # device that has never synced knows only the bundled roster. So a person
         # created on the office laptop had no tile on a new phone, and the tile is

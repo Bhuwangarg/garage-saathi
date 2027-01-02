@@ -19,6 +19,10 @@
     {
       "path": "/health",
       "schedule": "*/2 * * * *"
+    },
+    {
+      "path": "/bus/track",
+      "schedule": "*/2 * * * *"
     }
   ]
 }
